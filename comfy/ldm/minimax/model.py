@@ -571,7 +571,8 @@ class MiniMaxH3Model(nn.Module):
         seed = int(payload.get("seed", 0))
         # every condition intentionally restarts the same RNG stream
         for z in payload.get("cond_video_latents", []):
-            r = patchify_video(z.to(torch.float32), self.patch_size)
+            # keyframe latents share the target's grid, which is padded to the patch the same way
+            r = patchify_video(comfy.ldm.common_dit.pad_to_patch_size(z, self.patch_size).to(torch.float32), self.patch_size)
             if aug < 1.0:
                 gen = torch.Generator("cpu").manual_seed(seed)
                 noise = torch.randn(r.shape, generator=gen, dtype=torch.float32)

@@ -72,6 +72,10 @@ class Guider_PerpNeg(comfy.samplers.CFGGuider):
         self.cfg = cfg
         self.neg_scale = neg_scale
 
+    def writable_conds(self):
+        # predict_noise keeps the negative at cfg 1 unless neg_scale is 0
+        return self.conds
+
     def predict_noise(self, x, timestep, model_options={}, seed=None):
         # in CFGGuider.predict_noise, we call sampling_function(), which uses cfg_function() to compute pos & neg
         # but we'd rather do a single batch of sampling pos, neg, and empty, so we call calc_cond_batch([pos,neg,empty]) directly

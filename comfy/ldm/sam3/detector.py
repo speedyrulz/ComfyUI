@@ -469,7 +469,7 @@ class SAM3Detector(nn.Module):
         masks = self.segmentation_head(query_out, seg_features, encoder_hidden_states=memory, prompt=text_embeddings, prompt_mask=text_mask)
         return box_cxcywh_to_xyxy(pred_boxes), scores, masks, dec_out
 
-    def forward(self, images, text_embeddings=None, text_mask=None, points=None, boxes=None, threshold=0.3, orig_size=None):
+    def forward(self, images, text_embeddings=None, text_mask=None, points=None, boxes=None, threshold=0.3):
         features, positions, _, _ = self._get_backbone_features(images)
 
         if text_embeddings is not None:
@@ -479,11 +479,6 @@ class SAM3Detector(nn.Module):
 
         boxes_xyxy, scores, masks, dec_out = self._detect(
             features, positions, text_embeddings, text_mask, points, boxes)
-
-        if orig_size is not None:
-            oh, ow = orig_size
-            boxes_xyxy = boxes_xyxy * torch.tensor([ow, oh, ow, oh], device=boxes_xyxy.device, dtype=boxes_xyxy.dtype)
-            masks = F.interpolate(masks, size=orig_size, mode="bilinear", align_corners=False)
 
         return {
             "boxes": boxes_xyxy,
