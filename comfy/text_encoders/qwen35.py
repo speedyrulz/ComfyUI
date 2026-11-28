@@ -988,6 +988,10 @@ class Qwen35(BaseLlama, BaseGenerate, torch.nn.Module):
         widths = (4, 3)
         hits = [[0.0] * 8 for _ in range(7)]
         steps, draft_ms, verify_ms = 0, 0.0, 0.0
+        if adaptive and sampling is not None:
+            # Measured times would change the tree, and with it the sampled text, between runs with one seed.
+            # Sampling costs a draft level at 8% of a verify instead (0.07-0.10 measured on Qwen3.5 9B w4a8).
+            draft_ms, verify_ms = 0.08, 1.0
         draft_ranks = torch.zeros((7, 7), device=device, dtype=torch.long) if adaptive else None
         timers = [torch.cuda.Event(enable_timing=True) for _ in range(3)] if adaptive and device.type == "cuda" else None
         clocks = [0.0] * 3
@@ -1158,7 +1162,7 @@ class Qwen35(BaseLlama, BaseGenerate, torch.nn.Module):
                     for level, rank in enumerate(ranks):
                         hits[level][rank] += 1
                     # Do not learn graph capture cost as steady-state execution cost.
-                    if steps > 8:
+                    if steps > 8 and sampling is None:
                         mix = 1.0 if steps == 9 else 0.125
                         draft_ms += mix * ((clocks[1] - clocks[0]) / len(widths) - draft_ms)
                         verify_ms += mix * (clocks[2] - clocks[1] - verify_ms)
