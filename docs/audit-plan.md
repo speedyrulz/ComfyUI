@@ -23,7 +23,7 @@ A logged Qwen edit run with the prompt enhancer (2026-11-28 15:36, 313 s):
 ## Phase 1: bugs
 
 Status 2026-11-28: items 1-4, 7 and 8 are fixed, and 9 for H3 (Qwen's `img_in` is never 4-bit, so it stays). Sage 2.2.0 is back in the venv; the servers need a restart to load it.
-- Item 5 is not fixed. Costing the tree by bytes picked a shallower tree, (7,) instead of the timed (4,3): the measured draft/verify ratio is 0.07-0.10, the byte ratio 0.19. A uniform per position did not make the text tree-independent either: auto and fixed trees diverged at token 7-232, so rows of a verify batch do not compute independently. A reproducible auto mode needs a fixed cost ratio when sampling (about 0.08 on these cards) or a fixed mode.
+- Item 5 is fixed with a fixed draft/verify cost ratio of 0.08 when sampling. Two other approaches failed. Costing the tree by bytes picked a shallower tree, (7,) instead of the timed (4,3): the measured ratio is 0.07-0.10, the byte ratio 0.19. A uniform per position did not make the text tree-independent: auto and fixed trees diverged at token 7-232, so rows of a verify batch do not compute independently. With 0.08, two 1200-token sampled runs match, and they make the same (4,3) -> (3,2,2) switch a timed greedy run makes on the 4060 Ti. Not yet checked on the 5060 Ti.
 - Item 6 waits for M4: no registration failure has been seen below the cap.
 
 Each item is one small commit. "Upstream" marks code the fork does not own: fix it here and open the same fix upstream, so later merges do not conflict.
