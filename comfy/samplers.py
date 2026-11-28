@@ -1217,6 +1217,12 @@ class CFGGuider:
     def predict_noise(self, x, timestep, model_options={}, seed=None):
         return sampling_function(self.inner_model, x, timestep, self.conds.get("negative", None), self.conds.get("positive", None), self.cfg, model_options=model_options, seed=seed)
 
+    def writable_conds(self):
+        # the conds predict_noise evaluates: sampling_function skips the negative at cfg 1, so it gets no writable state
+        if math.isclose(self.cfg, 1.0) and not self.model_options.get("disable_cfg1_optimization", False):
+            return {k: v for k, v in self.conds.items() if k != "negative"}
+        return self.conds
+
     def inner_sample(self, noise, latent_image, device, sampler, sigmas, denoise_mask, callback, disable_pbar, seed, latent_shapes=None):
         self.inner_model.latent_shapes = latent_shapes
 
@@ -1234,7 +1240,7 @@ class CFGGuider:
             sampler,
             comfy.patcher_extension.get_all_wrappers(comfy.patcher_extension.WrappersMP.SAMPLER_SAMPLE, extra_args["model_options"], is_model_options=True)
         )
-        with self.model_patcher.writable_models(self.conds, noise.shape, self.model_options):
+        with self.model_patcher.writable_models(self.writable_conds(), noise.shape, self.model_options):
             samples = executor.execute(self, sigmas, extra_args, callback, noise, latent_image, denoise_mask, disable_pbar)
         return self.inner_model.process_latent_out(samples.to(torch.float32))
 

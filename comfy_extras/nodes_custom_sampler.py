@@ -855,6 +855,10 @@ class Guider_DualCFG(comfy.samplers.CFGGuider):
         middle = node_helpers.conditioning_set_values(middle, {"prompt_type": "negative"})
         self.inner_set_conds({"positive": positive, "middle": middle, "negative": negative})
 
+    def writable_conds(self):
+        # predict_noise skips conds by cfg1/cfg2, not self.cfg
+        return self.conds
+
     def predict_noise(self, x, timestep, model_options={}, seed=None):
         negative_cond = self.conds.get("negative", None)
         middle_cond = self.conds.get("middle", None)
