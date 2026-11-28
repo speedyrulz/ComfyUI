@@ -22,6 +22,10 @@ A logged Qwen edit run with the prompt enhancer (2026-11-28 15:36, 313 s):
 
 ## Phase 1: bugs
 
+Status 2026-11-28: items 1-4, 7 and 8 are fixed, and 9 for H3 (Qwen's `img_in` is never 4-bit, so it stays). Sage 2.2.0 is back in the venv; the servers need a restart to load it.
+- Item 5 is not fixed. Costing the tree by bytes picked a shallower tree, (7,) instead of the timed (4,3): the measured draft/verify ratio is 0.07-0.10, the byte ratio 0.19. A uniform per position did not make the text tree-independent either: auto and fixed trees diverged at token 7-232, so rows of a verify batch do not compute independently. A reproducible auto mode needs a fixed cost ratio when sampling (about 0.08 on these cards) or a fixed mode.
+- Item 6 waits for M4: no registration failure has been seen below the cap.
+
 Each item is one small commit. "Upstream" marks code the fork does not own: fix it here and open the same fix upstream, so later merges do not conflict.
 
 1. **Qwen Image 2.1 K/V cache gets a slot for the negative at CFG 1.** `comfy/samplers.py:1237` passes all conds to `writable_models`, and `model_base.QwenImage21.get_writable_model` sizes a slot for each one, although CFG 1 never evaluates the negative. The unused slot takes no RAM, but it doubles the size the admission check sees, which evicts other models' pins or rejects the cache. Fix: pass only the evaluated conds from `CFGGuider.inner_sample`. Upstream.
