@@ -146,7 +146,10 @@ class ImageToMask(IO.ComfyNode):
     @classmethod
     def execute(cls, image, channel) -> IO.NodeOutput:
         channels = ["red", "green", "blue", "alpha"]
-        mask = image[:, :, :, channels.index(channel)]
+        index = channels.index(channel)
+        if index >= image.shape[-1]:  # an RGB image has no alpha channel: it is fully opaque
+            return IO.NodeOutput(torch.ones(image.shape[:-1], dtype=image.dtype, device=image.device))
+        mask = image[:, :, :, index]
         return IO.NodeOutput(mask)
 
     image_to_mask = execute  # TODO: remove
