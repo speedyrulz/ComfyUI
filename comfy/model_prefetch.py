@@ -141,6 +141,9 @@ def _pin_modules_locked(comfy_modules, device, dtype=None):
     for s in comfy_modules:
         if s._v_relayout:
             continue
+        if isinstance(s, comfy.ops.MixedPrecisionOp) and s._full_precision_mm:
+            # an encode keeps the plain layout; a later quantized matmul pass (generate) relays it out
+            continue
         s._v_relayout = True
         group = s._combined_linear
         if group is not None and s is group.linears[0]:
