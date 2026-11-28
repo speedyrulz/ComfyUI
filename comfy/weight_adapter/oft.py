@@ -226,13 +226,12 @@ class OFTAdapter(WeightAdapterBase):
                     normed_q = q * alpha / q_norm
             # use float() to prevent unsupported type in .inverse()
             r = (I + normed_q).float() @ (I - normed_q).float().inverse()
-            r = r.to(weight)
-            # Create I in weight's dtype for the einsum
-            I_w = torch.eye(block_size, device=weight.device, dtype=weight.dtype)
+            # (R - I) W; strength is applied once below, as in LyCORIS
+            r = (r - I).to(weight)
             _, *shape = weight.shape
             lora_diff = torch.einsum(
                 "k n m, k n ... -> k m ...",
-                (r * strength) - strength * I_w,
+                r,
                 weight.view(block_num, block_size, *shape),
             ).view(-1, *shape)
             if dora_scale is not None:
