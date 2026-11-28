@@ -208,11 +208,12 @@ class SAM3_Detect(io.ComfyNode):
             for text_embeddings, text_mask, max_det in cond_list:
                 results = sam3_model(
                     frame, text_embeddings=text_embeddings, text_mask=text_mask,
-                    boxes=b_boxes, threshold=threshold, orig_size=(H, W))
+                    boxes=b_boxes, threshold=threshold)
 
                 pred_boxes = results["boxes"][0]
+                pred_boxes = pred_boxes * torch.tensor([W, H, W, H], device=pred_boxes.device, dtype=pred_boxes.dtype)
                 scores = results["scores"][0]
-                masks = results["masks"][0]
+                masks = results["masks"][0]  # detector resolution, one per query: only the kept ones are upsampled
 
                 probs = scores.sigmoid()
                 keep = probs > threshold
@@ -232,6 +233,7 @@ class SAM3_Detect(io.ComfyNode):
                         "score": float(score),
                     })
                 for m, box in zip(kept_masks, kept_boxes):
+                    m = F.interpolate(m[None, None], size=(H, W), mode="bilinear", align_corners=False)[0, 0]
                     frame_masks.append(_refine_mask(
                         sam3_model, image[b], m, box, H, W, device, dtype, refine_iterations))
 
