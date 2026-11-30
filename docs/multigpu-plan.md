@@ -16,6 +16,7 @@ The first plan was a placement mode: decide which model lives on which card. Mea
 | Long H3 video, single pass vs context windows | Measured | #15 |
 | Context-window drift | Solved without code: ref2va + character reference | #23, #24 |
 | Outside projects and literature reviewed; Stages 6-8 planned | Planned, nothing measured yet | #25 |
+| Phase A1: faster video encode (batched uint8 conversion; h264 defaults to preset faster, crf 17) | Done | #27 |
 
 ## Key findings
 
@@ -54,7 +55,7 @@ Cheapest first; each step needs a GPU unless marked CPU, and every GPU step need
 
 ### A1. Video encode (CPU only)
 
-In `VideoFromComponents.save_to` (`comfy_api/latest/_input_impl/video_types.py`), convert frames to uint8 in one batched step instead of per frame, and check libx264 threading. Explain the gap between 23.4 s standalone and 55.6 s inside ComfyUI. Measure at 448x576 and 2560x1440.
+**Done (2026-11-30).** Per-frame torch conversion in `VideoFromComponents.save_to` competed with the encoder's threads: a 25 s 448x576 clip took 9-36 s to save depending on load, with the conversion alone taking 2 s. It now converts 8 frames at a time (encoded packets unchanged for 8-bit and 10-bit h264 and ProRes with alpha); in a harness replicating the loop with the medium preset, batched conversion was steady at 7.7-8.5 s against 9-31 s per frame. libx264's default preset (medium) was the rest. Measured in yuv420p on native 25 s clips, veryfast at crf 18 lost 1.4-1.8 dB PSNR against medium at crf 18, so the user chose **faster at crf 17**, which matched medium's PSNR (46.6/44.4 vs 46.5/44.5 dB luma) with files ~10% bigger. At 2560x1440 (upscaled frames, speed only) faster encoded 96 frames in 5.0 s against 6.6-8.2 s for medium, about 15 s saved per 25 s clip; the 20 s gate was set before measuring on a quiet machine and is not met by the preset alone. An explicit preset or crf still wins, and SaveVideo's re-encode crf default moved to 17. The faster/crf 17 default is fork-only in an upstream-owned function: keep it through upstream merges. NVIDIA's hardware encoders (`h264_nvenc`, `hevc_nvenc`) are in the PyAV build but untested.
 
 ### A2. VAE decode (GPU)
 

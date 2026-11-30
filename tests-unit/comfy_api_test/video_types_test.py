@@ -318,6 +318,17 @@ def test_save_to_h264_crf_controls_quality(tmp_path):
     assert os.path.getsize(transcoded) < os.path.getsize(high_quality)
 
 
+def test_save_to_keeps_frame_order_across_conversion_batches(tmp_path):
+    # 11 frames crosses the 8-frame conversion batch; each frame is a flat grey of its own level
+    levels = torch.linspace(0.1, 0.9, 11)
+    images = levels.view(11, 1, 1, 1).expand(11, 32, 32, 3).contiguous()
+    path = str(tmp_path / "order.mp4")
+    VideoFromComponents(VideoComponents(images=images, frame_rate=Fraction(24))).save_to(path, codec=VideoCodec.H264, crf=0)
+    decoded = VideoFromFile(path).get_components().images
+    assert decoded.shape[0] == 11
+    assert torch.allclose(decoded.mean(dim=(1, 2, 3)), levels, atol=0.02)
+
+
 def video_packet_bytes(path):
     with av.open(path) as container:
         return [bytes(packet) for packet in container.demux(container.streams.video[0]) if packet.size]
@@ -1627,6 +1638,12 @@ def _brightest_column(images):
     return images[0].float().mean(dim=(0, 2)).argmax().item()
 
 
+def _bright_columns(images):
+    # the marker is two equally bright columns, so compare both instead of an argmax that codec noise decides
+    columns = images[0].float().mean(dim=(0, 2))
+    return (columns > columns.max() / 2).nonzero().flatten().tolist()
+
+
 def test_cropped_decode_and_save_paths_select_same_pixels(tmp_path):
     source = str(tmp_path / "marker.mp4")
     _create_marker_video(source, marker_x=4)
@@ -1645,7 +1662,7 @@ def test_cropped_decode_and_save_paths_select_same_pixels(tmp_path):
     save_column = _brightest_column(saved_components.images)
     assert save_column in (2, 3)
 
-    assert decode_column == save_column
+    assert _bright_columns(components.images) == _bright_columns(saved_components.images)
 
 
 def test_as_cropped_components_releases_uncropped_storage():
@@ -1669,13 +1686,13 @@ def test_video_encoder_options_applies_h264_preset():
 
     assert video_encoder_options(VideoCodec.H264, None, "ultrafast") == {
         "preset": "ultrafast",
-        "crf": "18",
+        "crf": "17",
     }
     assert video_encoder_options(VideoCodec.H264, 23.0, "ultrafast") == {
         "preset": "ultrafast",
         "crf": "23.0",
     }
-    assert video_encoder_options(VideoCodec.H264, 23.0, None) == {"crf": "23.0"}
+    assert video_encoder_options(VideoCodec.H264, 23.0, None) == {"preset": "faster", "crf": "23.0"}
     assert video_encoder_options(VideoCodec.AV1, None, "ultrafast") == {"crf": "24"}
     assert video_encoder_options(VideoCodec.AV1, 0, "ultrafast") == {
         "svtav1-params": "lossless=1"
