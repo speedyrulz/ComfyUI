@@ -1638,6 +1638,12 @@ def _brightest_column(images):
     return images[0].float().mean(dim=(0, 2)).argmax().item()
 
 
+def _bright_columns(images):
+    # the marker is two equally bright columns, so compare both instead of an argmax that codec noise decides
+    columns = images[0].float().mean(dim=(0, 2))
+    return (columns > columns.max() / 2).nonzero().flatten().tolist()
+
+
 def test_cropped_decode_and_save_paths_select_same_pixels(tmp_path):
     source = str(tmp_path / "marker.mp4")
     _create_marker_video(source, marker_x=4)
@@ -1656,7 +1662,7 @@ def test_cropped_decode_and_save_paths_select_same_pixels(tmp_path):
     save_column = _brightest_column(saved_components.images)
     assert save_column in (2, 3)
 
-    assert decode_column == save_column
+    assert _bright_columns(components.images) == _bright_columns(saved_components.images)
 
 
 def test_as_cropped_components_releases_uncropped_storage():
@@ -1680,13 +1686,13 @@ def test_video_encoder_options_applies_h264_preset():
 
     assert video_encoder_options(VideoCodec.H264, None, "ultrafast") == {
         "preset": "ultrafast",
-        "crf": "18",
+        "crf": "17",
     }
     assert video_encoder_options(VideoCodec.H264, 23.0, "ultrafast") == {
         "preset": "ultrafast",
         "crf": "23.0",
     }
-    assert video_encoder_options(VideoCodec.H264, 23.0, None) == {"crf": "23.0"}
+    assert video_encoder_options(VideoCodec.H264, 23.0, None) == {"preset": "faster", "crf": "23.0"}
     assert video_encoder_options(VideoCodec.AV1, None, "ultrafast") == {"crf": "24"}
     assert video_encoder_options(VideoCodec.AV1, 0, "ultrafast") == {
         "svtav1-params": "lossless=1"

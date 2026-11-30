@@ -336,10 +336,11 @@ def video_encoder_options(
     if codec == VideoCodec.PRORES:
         return {"profile": "hq" if pix_fmt is not None and pix_fmt.startswith("yuv422p") else "4444", "alpha_bits": "16"}
     if crf is None:
-        crf = 24 if codec == VideoCodec.AV1 else 18
+        crf = 24 if codec == VideoCodec.AV1 else 17
     options = {}
-    if preset is not None and codec == VideoCodec.H264:
-        options["preset"] = preset
+    if codec == VideoCodec.H264:
+        # faster at crf 17 matches libx264's default (medium) at crf 18 in PSNR and encodes ~1.5x faster
+        options["preset"] = preset if preset is not None else "faster"
     if codec == VideoCodec.AV1 and crf == 0:
         options["svtav1-params"] = "lossless=1"
     else:

@@ -39,9 +39,9 @@ class VideoInput(ABC):
 
         bit_depth requests the encoded bit depth; unsupported depths use the encoder's highest
         supported depth with a warning. None keeps the video's native depth where supported.
-        crf selects the H.264 or AV1 constant rate factor; None uses 18 for H.264 or 24 for AV1 when encoding.
+        crf selects the H.264 or AV1 constant rate factor; None uses 17 for H.264 or 24 for AV1 when encoding.
         preset selects the H.264 encoder speed/compression trade-off (e.g. "ultrafast");
-        None uses the encoder default. Ignored for other codecs.
+        None uses "faster". Ignored for other codecs.
         chroma_subsampling selects 444, 422, or 420. None keeps the video's requested or native
         subsampling; unspecified tensor inputs use 444 for ProRes and 420 for H.264/AV1.
         An explicit choice forces re-encoding. Unsupported choices use the closest supported mode
