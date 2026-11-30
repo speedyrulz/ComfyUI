@@ -16,7 +16,7 @@ The first plan was a placement mode: decide which model lives on which card. Mea
 | Long H3 video, single pass vs context windows | Measured | #15 |
 | Context-window drift | Solved without code: ref2va + character reference | #23, #24 |
 | Outside projects and literature reviewed; Stages 6-8 planned | Planned, nothing measured yet | #25 |
-| Phase A1: faster video encode (batched uint8 conversion; h264 defaults to preset faster, crf 17) | Done | PR_NUMBER |
+| Phase A1: faster video encode (batched uint8 conversion; h264 defaults to preset faster, crf 17) | Done | #27 |
 
 ## Key findings
 
