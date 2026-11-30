@@ -2,6 +2,8 @@
 
 2026-11-14. Target machine: RTX 5060 Ti 16 GB plus RTX 4060 Ti 16 GB under WSL. The design is written so it also works for other mixed-generation NVIDIA pairs.
 
+Revised 2026-11-30 after a review of outside multi-GPU projects (Comfy-H3-MultiStream, comfyui-mesh, Raylight) and a literature search: new verdicts in §2, the order of work at the top of §4, and Stages 6-8 for H3 speed. Sources are in §6.
+
 ## Decisions
 
 - **Usage:** mostly single interactive images and long video jobs, so per-run time comes first. The core of the mode is placement and residency (which model lives on which card). Sampling is split across cards only where the work allows it.
@@ -28,6 +30,8 @@
 - Torch and nvidia-smi number the cards in opposite orders. The mode names GPUs by device name, never by bare index.
 - The 4060 Ti loads weights at well under half the 5060 Ti's rate. It is a good home for models that load once and stay resident, and a poor one for models that are swapped in every run.
 - The 4060 Ti's chipset link probably shares the chipset uplink with any chipset-attached NVMe. Check which M.2 slot holds the models drive.
+- On 2026-11-29 the 4060 Ti's link had trained down to PCIe 3.0 x1 (both `nvidia-smi -q` and Windows `DEVPKEY_PciDevice_CurrentLinkWidth` agreed, under load). After a hardware fix it read x4 again on 2026-11-30. At idle `nvidia-smi` shows Gen1; that is power saving. Check the width before any benchmark that moves data to that card (see "Checks for every stage").
+- MiniMax H3 has 50 DiT blocks with 56 heads of 128 (`comfy/ldm/minimax/model.py`), hidden size 5376.
 
 ### Your reference workflows
 
@@ -63,15 +67,21 @@ Missing: batch and context-window splitting, automatic placement, thread safety 
 | Batch split (batch ≥ 2) | **Yes, Stage 4** | Speedup is about 2/r, where r is the 4060 Ti/5060 Ti step-time ratio: Qwen ~1.6x, H3 ~1.37x. A second candidate image costs about 25-45% more time instead of 100%. |
 | Context-window split (long video) | **Yes, Stage 4** | Windows are independent within a step and currently run one after another. Only applies to videos long enough to use Context Windows; your 73-frame H3 video runs as a single window. |
 | CFG split | **Exists** | For CFG > 1 workflows only. |
-| Tiled VAE decode across both GPUs | **Maybe, Stage 5** | Worth it only if video decode is a large share of a run. |
+| Tiled VAE decode across both GPUs | **Reuse upstream, Stage 5** | Worth it only if video decode is a large share of a run (it is at 25 s: about a third). Upstream PR #18032 (open, 2026-11-27) adds multi-GPU H3 temporal-chunk decode with a parity test; test it rather than build our own. |
 | Tiled low-denoise refine/upscale | **Maybe, Stage 5** | Full-generation tiling duplicated subjects (2026-11-05). At low denoise the layout is already fixed. |
 | Model prefetch while the other card runs PE/TE | **Maybe, Stage 5** | Helps cold loads only. Once Stage 2 keeps models resident, there is little left to hide. |
 | Two workers for queues | **Yes, no code** | Measured 1.80x on Krea 2 when each worker takes the next job when it is free. |
 | Parallel branches within one prompt ("lanes") | **Not planned** | Your workflows are single chains. It is a large executor change that upstream merges would keep conflicting with. |
 | Cross-prompt pipelining | **Not planned** | Queues are rare and two workers cover them. |
 | Layer (pipeline) split for models > 16 GB | **Marginal** | No speedup at batch 1. It only removes weight streaming, which already mostly overlaps compute on the 5060 Ti, and half the layers would run on the slower card. |
-| Tensor or sequence parallel; DistriFusion patch parallel | **No** | Each block moves about 100 MB across a 1.9 GB/s link. 60 blocks ≈ 3 s of transfer per step, against the ~2.3 s per card that splitting would save. |
+| Tensor or sequence parallel (Ulysses) | **No for images and short clips; measure for long dense clips, Stage 7** | The 2026-11-14 estimate (about 100 MB per block, 3 s per step) holds for a 4 MP image. Long clips differ: attention grows with the square of the tokens while the exchange grows linearly. Comfy-H3-MultiStream measured 1.33x at 192 frames and 1.70x at 243 frames (75,794 tokens) on 2x RTX 5060 Ti, PCIe 3.0 x8 each, moving about 67 GB per step at 192 frames. Scaled to the 4060 Ti's 2.5 GB/s link and r ≈ 1.4, the estimate is about break-even to 1.15x at about 40k tokens and slower on the 73-frame clip. |
+| DistriFusion / PipeFusion (stale-activation patch or pipeline parallel) | **No** | They need warm-up steps; the authors say DistriFusion may fail at extremely few steps and PipeFusion is less effective for few-step models. Tested at 20-50 steps. |
+| AsyncDiff (stage split, each stage uses the previous step's input) | **Unlikely, gate first, Stage 8** | One crossing per stage per step suits a slow link, but every published result uses 25-100 steps, and its speedup falls as steps drop. No few-step or distilled test exists. A cheap probe decides. |
 | Step-parallel sampling (ParaDiGMS) | **No** | Spends 2-3x the compute to save time with many GPUs. Two GPUs and 4-8 step schedules gain nothing. |
+| 4-bit DiT resident on the 5060 Ti | **Yes, test first, Stage 6** | The pruned int8 file (21 GB) streams on a 16 GB card. Public pruned NVFP4 files are 12.5 GB. Gain comes from less streaming, not FP4 math: where both formats fit in VRAM, NVFP4 measured only 5-12% faster than int8 ConvRot, and attention is about 70% of an H3 step. NVFP4 is native on the 5060 Ti only. |
+| Step caching (TeaCache, MagCache, EasyCache) at 4-8 steps | **Small or none** | Adjacent steps differ most in short distilled schedules. Community guides put the start of a gain at about 7-10 steps. The Stage 8 probe measures it for H3. |
+| NVENC-compressed transfers (comfyui-mesh) | **No** | The codec round trip is about 95 ms per 25 MB (about 0.26 GB/s), slower than either PCIe link. comfyui-mesh is also a sequential layer split with no H3 support. |
+| Raylight (Ray + xDiT Ulysses / FSDP) | **No for one render** | Same Ulysses split over NCCL, measured 1.45x slower than one GPU on 2x 5060 Ti at 192 frames (MultiStream docs, older Raylight). Its data-parallel mode duplicates the two-worker queue. Its installer replaces NCCL and pins older torch, so never install it into the live venv. |
 | Using 4060 Ti VRAM as weight storage for the 5060 Ti | **No** | 4060 Ti → 5060 Ti runs at 1.9 GB/s through RAM, while pinned RAM → 5060 Ti runs at 5.8 GB/s. |
 
 ## 3. Design rules
@@ -86,6 +96,20 @@ Missing: batch and context-window splitting, automatic placement, thread safety 
 - No network code. The runner talks only to the local server, and an outside LLM is used through an exported file.
 
 ## 4. Stages
+
+### Order of work (2026-11-30)
+
+Cheapest first, and measure before building. Steps 1-3 need no code, but each needs a GPU (ask first) and steps 2-3 need both servers stopped.
+
+1. **Stage 6.0**, NVFP4 on the 5060 Ti: profile the int8 run, then try a public pruned NVFP4 file.
+2. **Stage 8.0**, step-similarity probe: one hook script on one GPU. It decides Stage 8, step caching, and residual compression in Stage 7.
+3. **Stage 7.0**, stock Comfy-H3-MultiStream on a long dense clip in a separate test server, compared with the best single-GPU setup from step 1.
+4. **Stage 5**, VAE decode: test upstream PR #18032 on a 25 s clip.
+5. **Stage 4b**, then **4a**: context-window split, then batch split.
+6. **Stage 7.1**: MultiStream changes, only if Stage 7.0 passes its gate.
+7. **Stage 8.1**: AsyncDiff simulation, only if Stage 8.0 passes its gate.
+
+Stages 2 and 3 (placement) stay parked: Stage 1 found placement changes run time by less than the enhancer's noise.
 
 ### Stage 1: Benchmark runner and advisor export (no core changes)
 
@@ -166,6 +190,10 @@ Text generation on the non-default GPU through Select CLIP Device crashed in `cu
 
 Both parts reuse the existing per-GPU threads and model clones from MultiGPU CFG Split. The existing node keeps its id and gets the display name "MultiGPU Work Split". Under `--multigpu`, Stage 3 applies it automatically when a second copy fits.
 
+**Upstream status (checked 2026-11-30).** The work-unit system (PR #7063, merged 2026-05-26) is what MultiGPU CFG Split runs on; its work unit is a conditioning, so it does nothing at CFG 1. H3 context windows (PR #17425, merged 2026-10-30) still run one window at a time, and no upstream PR splits windows or batches across GPUs, so 4a and 4b duplicate nothing. Check whether `_calc_cond_batch_multigpu` applies `relative_speed` or divides evenly before relying on it. For three or more windows per step, a pull queue (each GPU takes the next window when free, as PR #18031 does for VAE tiles) balances an unequal pair without a speed ratio.
+
+**Interaction with Stage 6.** NVFP4 runs only on the 5060 Ti, so a window split would put NVFP4 windows and int8 windows in the same video. Either run int8 on both cards for a split, or add a seam test (frame sheets around each window start) for the mixed case. RAM: a 12.5 GB NVFP4 copy plus a 21 GB int8 copy, under WSL's ~40% pinned limit.
+
 **4a. Batch split (batch ≥ 2).** In `_calc_cond_batch_multigpu`, when there are fewer work units than devices and the cond batch is > 1, split along dim 0: `input_x`, `mult`, and the batch-aligned conditioning tensors. Add a batch-narrowing helper to `comfy/conds.py` for the cond types that repeat to batch size. List-type conds such as reference latents need checking per model. Weight the split with the existing `load_balance_devices()`, using speeds from the plan or benchmark history. Expected at batch 2: Qwen ~1.6x (int8 file), H3 ~1.37x. Your current Qwen file has NVFP4 MLP layers that the 4060 Ti emulates, so for that file Stage 3 decides whether a split still pays.
 
 **4b. Context-window split (long video).** `IndexListContextHandler.execute()` evaluates windows one by one. Hand each GPU a share of the windows per step, weighted by speed, with its own copy of `transformer_options` (it currently writes `context_window` into a shared dict). Then combine the results on the main thread in window order, so output does not depend on thread timing. Expected ≈ 2/r for an even window count, about 1.37x at H3's ratio. Check upstream first, given the unused `device` parameters.
@@ -206,14 +234,70 @@ Both parts reuse the existing per-GPU threads and model clones from MultiGPU CFG
 
 ### Stage 5: Experiments, each gated by Stage 1-4 data
 
-- **Tiled VAE decode across both GPUs** for video: run tiles from the existing tiled decode on both cards with a VAE copy on each. Build only if decode is more than about 10% of an H3 t2v run.
+- **VAE decode across both GPUs** for video: at 25 s, decode plus CreateVideo take 85-100 s, about a third of the run, so this now qualifies. Do not build our own: upstream PRs #18031 (MultiGPUVAE node, tiled decode with a pull queue) and #18032 (H3 temporal-chunk decode, sequential overlap blend, parity max_diff 0.0) were both open on 2026-11-30 with no timings. Cherry-pick #18032 into a test branch and time a 25 s ref2va decode on both GPUs against one. Comfy-H3-MultiStream's split decode measured 19.3 → 12.3 s for 90 frames on two equal cards, and saved about 8% of a 243-frame job on three. Measure CreateVideo separately: it is not GPU work.
 - **Model prefetch:** warm the diffusion model on the 5060 Ti while PE/TE run on the 4060 Ti. Needs a model-management lock, and a check that aimdo can fill VRAM outside a forward pass. Build only if cold-load time is still more than about 10% of a run after Stage 3.
 - **Tiled low-denoise refine/upscale:** a helper node that builds overlapping, feathered area conds for the existing scheduler, for a Klein upscale at denoise 0.2-0.4. Use ConditioningSetArea, not ...Percentage, which crashes on 3D latents.
 - **Layer split** for models above 16 GB: only if streaming stalls take more than about 20% of a step on the 5060 Ti.
 
+### Stage 6: 4-bit H3 DiT resident on the 5060 Ti
+
+**Goal:** stop streaming the DiT every step on the 5060 Ti by using a 4-bit file that mostly fits in 16 GB, with quality checked against int8.
+
+**6.0 Measure first (no code).**
+- Profile the current int8 run on the 5060 Ti: sampler s/step, and how much of each step waits on weight streaming (aimdo logs, PCIe RX throughput during sampling, or a step with weights forced resident on a short clip). This gives the most that ending streaming can save before anything is downloaded. Rough ceiling from earlier numbers: the 73-frame t2v runs about 5 s/step; if about 8 GB streams per step at 5.8 GB/s and does not overlap, ending that saves up to about 1.4 s/step (≈ 25%); with the overlap dynamic VRAM already gets, less.
+- Then download one public pruned NVFP4 file (ask first: 12.5 GB). `lilcheaty/MiniMax-H3-NVFP4` has `minimax_h3_fl2va_pruned_nvfp4.safetensors` and `minimax_h3_ref2va_pruned_nvfp4.safetensors` (12,528,636,800 bytes each), quantized in one pass from bf16 with no calibration (qkv, out_proj, fc1, fc2 of all 50 blocks in NVFP4; AdaLN, norms and embedders kept). `coolthor/MiniMax-H3-pruned-NVFP4` is a second source.
+- Check the file uses the same pruned layout (AdaLN lookup table) the turbo LoRA expects, and whether a runtime LoRA on NVFP4 weights falls back to a slower path.
+- Run with the runner, `--runs 3`: H3 t2v 73 frames 1344x768, H3 image 4 MP, and a 25 s ref2va with 243 / 39 windows. Record s/step, peak VRAM, and bytes still streamed. A similar 12.8 GB file (pottokao FastH3) peaked at 13.7 GB on a 16 GB card at 480p and did not fit at 768p, so expect some streaming at 1344x768.
+- **Quality:** fixed seeds, frame sheets side by side with int8, plus PSNR/SSIM against the int8 render (a consistency measure, not ground truth). Listen to the audio. No public H3 4-bit file has a quality benchmark; PulseQuant measured simulated W4A4 H3 at only 12.6-14.2 dB PSNR against bf16, so judge by eye.
+
+**Gate:** keep NVFP4 if it is at least 10% faster per run on the 73-frame clip and passes the side-by-side check.
+
+**6.1 Own conversion, only if the public files are double-lossy or fail quality.** Convert from the pruned bf16 checkpoint (about 40 GB download, ask first), not from the int8 file. comfy-kitchen's NVFP4 layout quantizes in seconds without calibration. Recipes to compare: all four linears per block in NVFP4, or NVFP4 only in the MLPs of blocks 2-46 with int8 qkv/out (the rockerBOO recipe).
+
+**6.2 SVDQuant / W4A4, only if 6.0 shows FP4 math would matter.** Official Nunchaku supports image models only. The closest H3 build is pottokao's FastH3 (rotated NVFP4 W4A4, 4-step distilled), at about 5.7 s/step at 480p on a 16 GB 5070 Ti. A community calibration found text and audio rows (1.4% of tokens) take up to 12.7x more error when calibrated on video rows only. Treat as research.
+
+**Consequences:** the 4060 Ti cannot run NVFP4 natively (2-3.6x slower per layer emulated). From here on, the "best single-GPU setup" every multi-GPU stage is compared with is NVFP4 on the 5060 Ti if 6.0 passes. A resident file on the 4060 Ti would be int8 or W4A8; int4 gives residency but no compute gain.
+**Test:** as 6.0. **Size:** no code for 6.0 and 6.1 beyond a conversion script.
+
+### Stage 7: Sequence split with Comfy-H3-MultiStream (long dense clips only)
+
+**Goal:** find out whether splitting one long render across both cards beats the best single-GPU setup, and improve it only if it is close.
+
+**7.0 Stock pack, measured (no code).**
+- Install `martonsagi/Comfy-H3-MultiStream` (GPL-3.0) only into a separate test server's `--base-directory` with both GPUs visible, never into the live `custom_nodes`. Stop both servers first. Bypass `h3-optimizations`, whose wrappers and object patches will likely conflict.
+- Workloads: 243 frames 1344x768 dense, 8 steps (MultiStream's reference job), and 25 s at 0.25 MP with sparse attention.
+- Variants: single GPU without the pack (int8, and NVFP4 if Stage 6 passed); split with `shares 1,0.7`, `exchange host`, `exchange_chunks 8`; the same with `vram_block_cache` (needs `dynamic_vram` off) to stop the 4060 Ti re-copying weights each step; the same with `sparse_attention`. Record the per-rank exchange time from the step log line.
+- Set the weight caches' `cache_ram_reserve_gb`: they pin with `cudaHostRegister` outside ComfyUI's 40% WSL cap.
+- Output from mixed cards is not bit-identical to single-GPU output.
+
+**Gate:** go to 7.1 only if the split is at least 1.15x faster than the best single-GPU setup on the 243-frame dense job.
+
+**7.1 Changes, in a private fork of the pack (separate repo, GPL-3.0), in this order.**
+- **A. Overlap the exchange with compute.** Start the next all-to-all while the current chunk computes, on separate copy streams; CoCoDiff overlaps V's all-to-all with the Q/K projection, norm and RoPE. Today `exchange_chunks` overlaps upload with download only. Datacenter-PCIe results hide about 40% of communication, so expect about 4-5 s of a 9-13 s exchange to disappear.
+- **B. FP8 exchange with per-row scales**, opt-in. Halves the bytes. FastUSP states under 0.1% relative error on K/V but gives no end-to-end quality metric, so measure PSNR against the bf16 exchange.
+- **C. Weights on the slow card.** Keep part of the DiT resident on the 4060 Ti, or shard each block's weights between the ranks, so it stops re-copying 15-18 GB per step over 2.5 GB/s.
+- **D. Attention-only offload** to the 4060 Ti (it computes a share of heads; the 5060 Ti keeps every projection and MLP). Prototype only if C leaves weight copies as the bottleneck. No DiT work on this exists.
+- Set the 4060 Ti's share by the lower of its compute speed and its link speed, measured, not 1/r alone.
+- CompactFusion's compressed step-to-step residuals (2-bit, about 8x less traffic) were shown for ring and patch parallelism at many steps; consider them only if the Stage 8.0 probe shows small step-to-step changes.
+
+**Expected:** A + B together, about 1.2-1.35x over the best single-GPU setup on long dense clips (estimate, unmeasured). Nothing for the 73-frame clip or images.
+**Test:** 7.0 workloads before and after each change; PSNR against stock output for B. **Size:** medium, in the forked pack's `multistream/split.py`.
+
+### Stage 8: Few-step asynchronous parallelism (AsyncDiff), gate first
+
+**Goal:** decide cheaply whether a stage split that uses the previous step's activations can work at H3's 4-8 steps.
+
+**8.0 Step-similarity probe (no core code).** A script that hooks the 50 blocks, runs the 73-frame t2v and a 25 s 0.25 MP clip at 4 and 8 turbo steps on one GPU, and records for each block boundary the relative change `‖h_t − h_{t−1}‖ / ‖h_t‖` and the cosine between adjacent steps. The same numbers answer whether step caching or CompactFusion-style residual compression could work.
+
+**Gate:** AsyncDiff is worth simulating only if the change at a candidate stage boundary (for example after block 29, about a 59/41 split) stays small after the first step. Prior evidence points against it: AsyncDiff's speedup on SD2.1 fell from 4.3x at 100 steps to 3.4x at 25, with 3-11 warm-up steps out of 50, and no test exists below 25 steps or on a distilled model.
+
+**8.1 Single-GPU simulation, only if 8.0 passes.** Run the stale-input schedule on one GPU (stage 2 fed with stage 1's output from the previous step) and compare frames with the normal render. Only then build a two-GPU prototype with an uneven layer split. AsyncDiff's code (`czg1225/AsyncDiff`, Apache-2.0) has no DiT support and no update since September 2024.
+**Size:** small for 8.0 and 8.1.
+
 ### Checks for every stage
 
 - Runner baseline before the change and comparison after, using the stage's on/off switch.
+- Before any benchmark that moves data to the 4060 Ti, check its link width: `nvidia-smi --query-gpu=name,pcie.link.width.current --format=csv` should show x4 while the card is busy.
 - Paths that stay on the same card must give bit-identical images with fixed seeds. Paths that move to the other card get a side-by-side check and the warning.
 - Unit tests in `tests-unit/` for the pure logic: plan parsing, the placement cost model, batch and window slicing.
 - WSL: watch for more frequent transient aimdo `cuMemSetAccess` errors with two devices.
@@ -241,6 +325,24 @@ Illustrative only; Stage 1 results produce the real one.
 
 The runner reports in this format and the advisor is asked to answer in it, so a recommendation can be saved directly as the plan.
 
-## 6. Advisor system prompt (draft)
+## 6. Sources (2026-11-30 review)
+
+Figures marked as measured come from the source named; the outside papers and model cards were not re-measured here.
+
+- Comfy-H3-MultiStream, `docs/performance.md` and README: https://github.com/martonsagi/Comfy-H3-MultiStream
+- comfyui-mesh: https://github.com/shootthesound/comfyui-mesh; codec: https://github.com/shootthesound/torch-nvenc-compress
+- Raylight: https://github.com/komikndr/raylight (issues #108 WSL OOM, #117 mixed GPUs)
+- Upstream ComfyUI PRs #7063, #17425 (merged), #18031, #18032 (open): https://github.com/Comfy-Org/ComfyUI/pulls
+- H3 NVFP4 files: https://huggingface.co/lilcheaty/MiniMax-H3-NVFP4, https://huggingface.co/coolthor/MiniMax-H3-pruned-NVFP4, https://huggingface.co/pottokao/MiniMax-H3-FastH3-NVFP4-rotated, https://huggingface.co/rockerBOO/minimax-h3-nvfp4-convrot
+- PulseQuant, 4-bit video DiTs incl. H3: https://arxiv.org/abs/2609.33384
+- CompactFusion, residual compression for parallel diffusion: https://arxiv.org/abs/2507.17511
+- FastUSP: https://arxiv.org/abs/2602.10940
+- CoCoDiff, Ulysses communication for DiTs: https://arxiv.org/abs/2604.14561
+- STADI, heterogeneous multi-GPU diffusion: https://arxiv.org/abs/2509.04719
+- AsyncDiff: https://github.com/czg1225/AsyncDiff (NeurIPS 2024)
+- Few-step caching targets: https://arxiv.org/abs/2610.03577
+- DualParal: https://arxiv.org/abs/2505.21070; Video-Infinity: https://arxiv.org/abs/2406.16260
+
+## 7. Advisor system prompt (draft)
 
 > You configure a ComfyUI multi-GPU placement plan. You get a hardware profile (GPU names, compute capability, VRAM, native weight formats, host link bandwidth, whether P2P exists) and benchmark results: per-variant total time, per-node times, peak VRAM per GPU, cold and warm runs. Rules: prefer measured numbers to assumptions; never place a model on a GPU without native support for its weight format unless the results show it is still faster; a model that does not fit in VRAM is streamed over the host link each step, so link bandwidth matters for it; a GPU with a slow link is a good home only for models that stay resident; card-to-card copies go through system RAM; the same seed gives different images on different GPUs, so say when a choice moves sampling to another card. Output (1) a JSON plan in the given schema, (2) for each choice, the measured numbers behind it, (3) at most three extra variants worth benchmarking, with the expected gain. Do not recommend splitting one image's sampling across GPUs except through batch or context-window splitting.
