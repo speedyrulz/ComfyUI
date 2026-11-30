@@ -185,6 +185,21 @@ Both parts reuse the existing per-GPU threads and model clones from MultiGPU CFG
 - At 25 s, VAE decode plus CreateVideo take 85-100 s, about a third of the run. That is a single-GPU target worth checking before splitting windows.
 - Window split estimate: 3 windows per step split 2 + 1 (the 4060 Ti takes one) gives step time 2w instead of 3w, about 1.5x on the sampler only. It needs a second 21 GB DiT copy in RAM, and WSL can pin only ~40% of RAM.
 
+**Window drift (2026-11-30).** Same setup, 25 s, seeds 7 and 11, judged on one-frame-per-second sheets. ref2va used MiniMax H3 Reference To Video with one reference image (a full-body frame from the fl2va seed 7 run) and `<Picture 1>` in the prompt; the 4-step turbo LoRA (trained on fl2va) works on ref2va.
+
+| Model | Windows (frames / overlap) | Seed 7 | Seed 11 |
+|---|---|---|---|
+| fl2va, text only | 243 / 39 | trousers turn to jeans at ~10 s, coat lengthens at ~19 s | consistent (selfie close-up) |
+| fl2va, text only | 362 / 124 | trousers turn to jeans at ~13 s | hood and beanie gone at ~11 s |
+| ref2va + reference | 243 / 39 | consistent throughout | consistent throughout |
+| ref2va + reference | 362 / 124 | consistent, white shoes appear at ~20 s | consistent identity, coat smears from ~5 s |
+
+- Drift is attributes the prompt leaves open changing where a new window takes over. Longer windows only move it. The seams themselves blend smoothly: no frame-to-frame jump above 2.7x the median, none at a window edge.
+- Reference images are passed to every window (`_window_payload` crops only keyframes), so ref2va plus a reference anchors identity with no code change. First/last-frame guides on fl2va reach only the windows they fall in.
+- Use ref2va with a character reference and 243 / 39 windows (MiniMax H3 Context Windows, pyramid, FreeNoise on). The reference holds only what it shows (shoes it did not show still changed), so it or the prompt must cover whatever should stay fixed.
+- Limits: the reference showed the same scene the prompt describes, and both ref2va seeds came out nearly the same shot, so this is closer to one sample per setting. Untested: a character-only reference with a different scene, ref2va without a reference, audio across seams, and the real workflow (character LoRA, 50-step base, 2560x1440 refine).
+- Sampler time was 1:55-2:10 per warm run for every configuration. The first run after server start spent ~16 min in its first sampling step; cause not identified (the first ref2va run, also a fresh 21 GB file, was normal).
+
 **Test:** Qwen and H3 at batch 2 and 4; a long H3 video with Context Windows. Work done on the primary must be bit-identical to single-GPU output. Also check VRAM and RAM with two model copies, interrupt during a split, and the patch nodes (Spectrum, BlockSparseAttention, Qwen cache, RulZ sparse) on the cloned model.
 **Size:** medium, in `samplers.py`, `conds.py`, `context_windows.py` and `multigpu.py`.
 
