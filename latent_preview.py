@@ -104,8 +104,13 @@ def get_previewer(device, latent_format):
             if taesd_decoder_path:
                 if latent_format.taesd_decoder_name in VIDEO_TAES:
                     taesd = VAE(comfy.utils.load_torch_file(taesd_decoder_path))
-                    taesd.first_stage_model.show_progress_bar = False
-                    previewer = TAEHVPreviewerImpl(taesd, compile_preview=latent_format.compile_preview)
+                    if taesd.first_stage_model is None:
+                        # Not a video TAE that VAE() recognises (for example the 2D taeh3 that custom
+                        # preview nodes load themselves): fall back to latent2rgb instead of failing the run.
+                        logging.warning("Warning: {} is not a video tiny VAE ComfyUI can load, using latent2rgb previews instead.".format(taesd_decoder_path))
+                    else:
+                        taesd.first_stage_model.show_progress_bar = False
+                        previewer = TAEHVPreviewerImpl(taesd, compile_preview=latent_format.compile_preview)
                 else:
                     taesd = TAESD(None, taesd_decoder_path, latent_channels=latent_format.latent_channels).to(device)
                     previewer = TAESDPreviewerImpl(taesd)
