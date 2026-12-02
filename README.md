@@ -40,6 +40,8 @@ python main.py
 
 Then open http://127.0.0.1:8188. For AMD, Intel, Apple silicon and other hardware, model folders, and ComfyUI-Manager, see [Installation](https://github.com/speedyrulz/ComfyUI/wiki/Installation).
 
+Python 3.12 to 3.14 are recommended. Python 3.15 works but there may be dependency and custom nodes issues. torch 2.7 is minimally supported and cu130 or above is required on Nvidia 20 series and above; if your pytorch is more than 6 months old, please update it.
+
 ## Features
 
 Everything upstream ComfyUI offers, including:
