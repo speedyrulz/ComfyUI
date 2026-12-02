@@ -21,7 +21,6 @@ returned alongside the embeddings as "minimax_token_tags".
 """
 
 import hashlib
-import logging
 import numbers
 import os
 
