@@ -61,3 +61,20 @@ def test_b1_encode_tiled_working_cases_unchanged(size, tile_x, tile_y, overlap):
         expected = _old_encode_tiled(pixels, tile_x, tile_y, overlap)
     assert torch.isfinite(expected).all()
     assert torch.equal(out, expected)
+
+
+def test_a3_1_diffusion_model_fallback_keeps_options(monkeypatch):
+    seen = {}
+
+    def fake_load(sd, model_options={}, metadata=None, disable_dynamic=False):
+        seen.update(model_options=model_options, metadata=metadata, disable_dynamic=disable_dynamic)
+        return "model"
+
+    monkeypatch.setattr(comfy.sd, "load_diffusion_model_state_dict", fake_load)
+    monkeypatch.setattr(comfy.sd.model_detection, "model_config_from_unet", lambda *args, **kwargs: None)
+    options = {"dtype": torch.float16, "load_device": torch.device("cpu")}
+    out = comfy.sd.load_state_dict_guess_config({"x.weight": torch.zeros(2, 2)}, model_options=options, metadata={"a": "b"}, disable_dynamic=True)
+    assert out[0] == "model"
+    assert seen["model_options"] is options
+    assert seen["disable_dynamic"] is True
+    assert seen["metadata"] is None
