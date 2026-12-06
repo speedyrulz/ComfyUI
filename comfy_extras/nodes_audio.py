@@ -362,7 +362,9 @@ class PreviewAudio(IO.ComfyNode):
 def f32_pcm(wav: torch.Tensor) -> torch.Tensor:
     """Convert audio to float 32 bits PCM format."""
     if wav.dtype.is_floating_point:
-        return wav
+        return wav.float()
+    elif wav.dtype == torch.uint8:
+        return (wav.float() - 128) / 128
     elif wav.dtype == torch.int16:
         return wav.float() / (2 ** 15)
     elif wav.dtype == torch.int32:
@@ -425,7 +427,8 @@ class LoadAudio(IO.ComfyNode):
         image_path = folder_paths.get_annotated_filepath(audio)
         m = hashlib.sha256()
         with open(image_path, 'rb') as f:
-            m.update(f.read())
+            for chunk in iter(lambda: f.read(1 << 20), b''):
+                m.update(chunk)
         return m.digest().hex()
 
     @classmethod

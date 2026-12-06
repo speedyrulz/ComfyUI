@@ -590,7 +590,8 @@ class LoadLatent:
         image_path = folder_paths.get_annotated_filepath(latent)
         m = hashlib.sha256()
         with open(image_path, 'rb') as f:
-            m.update(f.read())
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                m.update(chunk)
         return m.digest().hex()
 
     @classmethod
@@ -1333,7 +1334,7 @@ class RepeatLatentBatch:
             masks = samples["noise_mask"]
             if masks.shape[0] < s_in.shape[0]:
                 masks = masks.repeat((math.ceil(s_in.shape[0] / masks.shape[0]),) + ((1,) * (masks.ndim - 1)))[:s_in.shape[0]]
-            s["noise_mask"] = samples["noise_mask"].repeat((amount,) + ((1,) * (samples["noise_mask"].ndim - 1)))
+            s["noise_mask"] = masks.repeat((amount,) + ((1,) * (masks.ndim - 1)))
         if "batch_index" in s:
             offset = max(s["batch_index"]) - min(s["batch_index"]) + 1
             s["batch_index"] = s["batch_index"] + [x + (i * offset) for i in range(1, amount) for x in s["batch_index"]]
@@ -1810,7 +1811,8 @@ class LoadImage:
         image_path = folder_paths.get_annotated_filepath(image)
         m = hashlib.sha256()
         with open(image_path, 'rb') as f:
-            m.update(f.read())
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                m.update(chunk)
         return m.digest().hex()
 
     @classmethod
@@ -2051,23 +2053,20 @@ class ImagePadForOutpaint:
         )
 
         if feathering > 0 and feathering * 2 < d2 and feathering * 2 < d3:
+            i = torch.arange(d2).unsqueeze(1)
+            j = torch.arange(d3)
+            d = torch.full((d2, d3), feathering)
+            if top != 0:
+                d = torch.minimum(d, i)
+            if bottom != 0:
+                d = torch.minimum(d, d2 - i)
+            if left != 0:
+                d = torch.minimum(d, j)
+            if right != 0:
+                d = torch.minimum(d, d3 - j)
 
-            for i in range(d2):
-                for j in range(d3):
-                    dt = i if top != 0 else d2
-                    db = d2 - i if bottom != 0 else d2
-
-                    dl = j if left != 0 else d3
-                    dr = d3 - j if right != 0 else d3
-
-                    d = min(dt, db, dl, dr)
-
-                    if d >= feathering:
-                        continue
-
-                    v = (feathering - d) / feathering
-
-                    t[i, j] = v * v
+            v = (feathering - d).double() / feathering
+            t = (v * v).float()
 
         mask[top:top + d2, left:left + d3] = t
 

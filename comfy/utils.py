@@ -210,7 +210,7 @@ def load_torch_file(ckpt, safe_load=False, device=None, return_metadata=False):
                     if return_metadata:
                         metadata = f.metadata()
         except Exception as e:
-            if len(e.args) > 0:
+            if len(e.args) > 0 and isinstance(e.args[0], str):
                 message = e.args[0]
                 if "HeaderTooLarge" in message:
                     raise _invalid_safetensors_error(message, ckpt)

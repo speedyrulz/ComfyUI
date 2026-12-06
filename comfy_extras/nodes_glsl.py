@@ -784,7 +784,7 @@ class GLSLShader(io.ComfyNode):
         # Prepare batches
         image_batches = []
         for batch_idx in range(batch_size):
-            batch_images = [img_tensor[batch_idx].cpu().numpy().astype(np.float32) for img_tensor in image_list]
+            batch_images = [img_tensor[min(batch_idx, len(img_tensor) - 1)].cpu().numpy().astype(np.float32) for img_tensor in image_list]
             image_batches.append(batch_images)
 
         all_batch_outputs = _render_shader_batch(

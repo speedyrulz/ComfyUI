@@ -339,9 +339,7 @@ class MiniMaxH3ReferenceToVideo(io.ComfyNode):
             if vw * vh < cw * ch:
                 cw = max(CANVAS_MULTIPLE, round(vw / CANVAS_MULTIPLE) * CANVAS_MULTIPLE)
                 ch = max(CANVAS_MULTIPLE, round(vh / CANVAS_MULTIPLE) * CANVAS_MULTIPLE)
-            frames = _resize(video_frames, cw, ch, "disabled")
-            if frames.shape[0] > frame_count:
-                frames = frames[:frame_count]
+            frames = _resize(video_frames[:frame_count], cw, ch, "disabled")
             n = frames.shape[0]
             if n < 5:
                 raise ValueError("MiniMax H3 reference videos need at least 5 frames (~0.2s at 24 fps)")

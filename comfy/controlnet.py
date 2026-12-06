@@ -476,7 +476,6 @@ class ControlLora(ControlNet):
         return c
 
     def cleanup(self):
-        del self.control_model
         self.control_model = None
         super().cleanup()
 

@@ -1467,6 +1467,10 @@ class VideoFromComponents(VideoInput):
         pix_fmt = video_pixel_format(output_codec, bit_depth, chroma_subsampling, has_alpha)
         save_alpha = pix_fmt.startswith("yuva")
         high_bit_depth = av.VideoFormat(pix_fmt).components[0].bits > 8
+        width_alignment = 2 if output_codec == VideoCodec.H264 and pix_fmt.startswith(("yuv420p", "yuv422p")) else 1
+        height_alignment = 2 if output_codec == VideoCodec.H264 and pix_fmt.startswith("yuv420p") else 1
+        out_width = self.__components.images.shape[2] - self.__components.images.shape[2] % width_alignment
+        out_height = self.__components.images.shape[1] - self.__components.images.shape[1] % height_alignment
         with av.open(path, **open_kwargs) as output:
             # Add metadata before writing any streams
             if metadata is not None:
@@ -1476,8 +1480,8 @@ class VideoFromComponents(VideoInput):
             frame_rate = Fraction(round(self.__components.frame_rate * 1000), 1000)
             # Create a video stream
             video_stream = output.add_stream(VIDEO_ENCODERS[output_codec], rate=frame_rate)
-            video_stream.width = self.__components.images.shape[2]
-            video_stream.height = self.__components.images.shape[1]
+            video_stream.width = out_width
+            video_stream.height = out_height
             video_stream.pix_fmt = pix_fmt
             video_stream.options = video_encoder_options(output_codec, crf, preset, pix_fmt)
             if color_space is not None:
@@ -1514,6 +1518,7 @@ class VideoFromComponents(VideoInput):
                     chunk = torch.cat((chunk[..., :3], self.__components.alpha[start:start + batch].reshape(*chunk.shape[:3], 1).to(chunk)), dim=-1)
                 elif not save_alpha:
                     chunk = chunk[..., :3]
+                chunk = chunk[:, :out_height, :out_width]
                 if high_bit_depth:
                     # Keep 16-bit precision until conversion to the encoder's pixel format.
                     imgs = (chunk.float() * 65535).clamp(0, 65535).cpu().numpy().astype(np.uint16)

@@ -1441,7 +1441,7 @@ class Wan22ImageToVideoLatent(io.ComfyNode):
 
         if start_image is None:
             out_latent = {}
-            out_latent["samples"] = latent
+            out_latent["samples"] = latent.repeat((batch_size, ) + (1,) * (latent.ndim - 1))
             return io.NodeOutput(out_latent)
 
         mask = torch.ones([latent.shape[0], 1, ((length - 1) // 4) + 1, latent.shape[-2], latent.shape[-1]], device=comfy.model_management.intermediate_device())
@@ -1563,6 +1563,9 @@ class WanInfiniteTalkToVideo(io.ComfyNode):
 
         if previous_frames is not None and previous_frames.shape[0] < motion_frame_count:
             raise ValueError("Not enough previous frames provided.")
+
+        if start_image is None and previous_frames is None:
+            raise ValueError("Either start_image or previous_frames must be provided.")
 
         if mode["mode"] == "two_speakers":
             audio_encoder_output_2 = mode["audio_encoder_output_2"]

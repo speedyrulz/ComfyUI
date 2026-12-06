@@ -766,7 +766,7 @@ class WanDancerEncodeAudio(io.ComfyNode):
         )
         audio_feature = torch.from_numpy(audio_feature).unsqueeze(0).to(comfy.model_management.intermediate_device())
 
-        fps = float(base_fps / int(audio_feature.shape[1] / video_frames + 0.5))
+        fps = float(base_fps / max(int(audio_feature.shape[1] / video_frames + 0.5), 1))
 
         audio_encoder_output = {
             "audio_feature": audio_feature,
@@ -822,7 +822,7 @@ class WanDancerVideo(io.ComfyNode):
                 concat_mask[:, :, :((start_image.shape[0] - 1) // 4) + 1] = 0.0
             else:
                 concat_mask = 1 - mask[:length].unsqueeze(0)
-                concat_mask = comfy.utils.common_upscale(concat_mask, concat_latent_image.shape[-2], concat_latent_image.shape[-1], "nearest-exact", "disabled")
+                concat_mask = comfy.utils.common_upscale(concat_mask, concat_latent_image.shape[-1], concat_latent_image.shape[-2], "nearest-exact", "disabled")
                 concat_mask = torch.cat([torch.repeat_interleave(concat_mask[:, 0:1], repeats=4, dim=1), concat_mask[:, 1:]], dim=1)
                 concat_mask = concat_mask.view(1, concat_mask.shape[1] // 4, 4, concat_latent_image.shape[-2], concat_latent_image.shape[-1]).transpose(1, 2)
 

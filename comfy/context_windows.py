@@ -793,7 +793,7 @@ class IndexListContextHandler(ContextHandlerABC):
 
             # get resized conds for window
             model_options["transformer_options"]["context_window"] = window
-            sub_timestep = window.get_tensor(timestep, dim=0)
+            sub_timestep = window.get_tensor(timestep, dim=0) if self.dim == 0 else timestep
             sub_conds = [self.get_resized_cond(cond, x, window) for cond in conds]
 
             # if multimodal, patch latent_shapes in conds for correct unpacking in model
@@ -1072,7 +1072,7 @@ def create_weights_overlap_linear(length: int, full_length: int, idxs: list[int]
     # blend right-side on all except last window
     if max(idxs) < full_length-1:
         ramp_down = torch.linspace(1, 1e-37, context_overlap)
-        weights_torch[-context_overlap:] = ramp_down
+        weights_torch[length - context_overlap:] = ramp_down
     return weights_torch
 
 class ContextFuseMethods:

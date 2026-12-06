@@ -1402,7 +1402,7 @@ def model_config_from_unet(state_dict, unet_key_prefix, use_base_if_no_match=Fal
 
     # Detect per-layer quantization (mixed precision)
     quant_config = comfy.utils.detect_layer_quantization(state_dict, unet_key_prefix)
-    if quant_config:
+    if quant_config and model_config is not None:
         model_config.quant_config = quant_config
         logging.info("Detected mixed precision quantization")
 

@@ -269,6 +269,7 @@ class EasyCacheHolder:
         if self.first_cond_uuid in uuids and not is_audio:
             self.total_steps_skipped += 1
         cache_diffs = self.uuid_cache_diffs_audio if is_audio else self.uuid_cache_diffs
+        x = x.clone()
         batch_offset = x.shape[0] // len(uuids)
         for i, uuid in enumerate(uuids):
             # slice out only what is relevant to this cond
@@ -332,7 +333,7 @@ class EasyCacheHolder:
         return False
 
     def reset(self):
-        self.relative_transformation_rate = 0.0
+        self.relative_transformation_rate = None
         self.cumulative_change_rate = 0.0
         self.initial_step = True
         self.skip_current_step = False
@@ -469,7 +470,7 @@ class LazyCacheHolder:
         return False
 
     def reset(self):
-        self.relative_transformation_rate = 0.0
+        self.relative_transformation_rate = None
         self.cumulative_change_rate = 0.0
         self.initial_step = True
         self.output_change_rates = []

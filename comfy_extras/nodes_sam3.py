@@ -417,8 +417,8 @@ class SAM3_TrackPreview(io.ComfyNode):
         filepath = os.path.join(temp_dir, filename)
         with av.open(filepath, mode='w') as output:
             stream = output.add_stream('h264', rate=Fraction(round(fps * 1000), 1000))
-            stream.width = W
-            stream.height = H
+            stream.width = W - W % 2
+            stream.height = H - H % 2
             stream.pix_fmt = 'yuv420p'
 
             frame_cpu = torch.empty(H, W, 3, dtype=torch.uint8)
@@ -466,7 +466,7 @@ class SAM3_TrackPreview(io.ComfyNode):
                 else:
                     frame_cpu.copy_(frame.clamp_(0, 1).mul_(255).byte())
 
-                vframe = av.VideoFrame.from_ndarray(frame_np, format='rgb24')
+                vframe = av.VideoFrame.from_ndarray(frame_np[:stream.height, :stream.width], format='rgb24')
                 output.mux(stream.encode(vframe.reformat(format='yuv420p')))
             output.mux(stream.encode(None))
         return io.NodeOutput(ui=ui.PreviewVideo([ui.SavedResult(filename, "", io.FolderType.temp)]))

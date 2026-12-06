@@ -459,11 +459,16 @@ def load_embed(embedding_name, embedding_directory, embedding_size, embed_key=No
                 embed = torch.load(embed_path, weights_only=True, map_location="cpu")
             except:
                 embed_out = safe_load_embed_zip(embed_path)
+                if embed_out is None:
+                    raise
     except Exception:
         logging.warning("{}\n\nerror loading embedding, skipping loading: {}".format(traceback.format_exc(), embedding_name))
         return None
 
     if embed_out is None:
+        if not isinstance(embed, (dict, list)):
+            logging.warning("invalid embedding, skipping loading: {}".format(embedding_name))
+            return None
         if 'string_to_param' in embed:
             values = embed['string_to_param'].values()
             embed_out = next(iter(values))

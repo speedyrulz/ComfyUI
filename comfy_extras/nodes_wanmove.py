@@ -311,7 +311,7 @@ class WanMoveTracksFromCoords(io.ComfyNode):
         if track_mask is None:
             track_visibility = torch.ones((track_length, num_tracks), dtype=torch.bool, device=device)
         else:
-            track_visibility = (track_mask > 0).any(dim=(1, 2)).unsqueeze(-1)
+            track_visibility = (track_mask > 0).any(dim=(1, 2)).unsqueeze(-1).expand(-1, num_tracks)
 
         out_track_info = {}
         out_track_info["track_path"] = tracks
@@ -422,7 +422,7 @@ class GenerateTracks(io.ComfyNode):
         if track_mask is None:
             track_visibility = torch.ones((track_length, num_tracks), dtype=torch.bool, device=device)
         else:
-            track_visibility = (track_mask > 0).any(dim=(1, 2)).unsqueeze(-1)
+            track_visibility = (track_mask > 0).any(dim=(1, 2)).unsqueeze(-1).expand(-1, num_tracks)
 
         out_track_info = {}
         out_track_info["track_path"] = tracks
@@ -505,8 +505,7 @@ class WanMoveTrackToVideo(io.ComfyNode):
                 track_visibility = tracks.get("track_visibility", torch.ones((length, num_tracks), dtype=torch.bool, device=device))
 
                 track_pos = create_pos_embeddings(tracks_path, track_visibility, [4, 8, 8], height, width, track_num=num_tracks)
-                track_pos = comfy.utils.resize_to_batch_size(track_pos.unsqueeze(0), batch_size)
-                concat_latent_image_pos = replace_feature(concat_latent_image, track_pos, strength)
+                concat_latent_image_pos = replace_feature(concat_latent_image, track_pos.unsqueeze(0), strength)
             else:
                 concat_latent_image_pos = concat_latent_image
 

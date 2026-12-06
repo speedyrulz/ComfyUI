@@ -405,7 +405,7 @@ def draw_loss_graph(loss_map, steps):
     draw = ImageDraw.Draw(img)
 
     min_loss, max_loss = min(loss_map.values()), max(loss_map.values())
-    scaled_loss = [(l - min_loss) / (max_loss - min_loss) for l in loss_map.values()]
+    scaled_loss = [(l - min_loss) / ((max_loss - min_loss) or 1.0) for l in loss_map.values()]
 
     prev_point = (0, height - int(scaled_loss[0] * height))
     for i, l in enumerate(scaled_loss[1:], start=1):
@@ -686,7 +686,8 @@ def _load_existing_lora(existing_lora):
 
     lora_path = folder_paths.get_full_path_or_raise("loras", existing_lora)
     # Extract steps from filename like "trained_lora_10_steps_20250225_203716"
-    existing_steps = int(existing_lora.split("_steps_")[0].split("_")[-1])
+    steps_text = existing_lora.split("_steps_")[0].split("_")[-1]
+    existing_steps = int(steps_text) if "_steps_" in existing_lora and steps_text.isdigit() else 0
     existing_weights = {}
     if lora_path:
         existing_weights = comfy.utils.load_torch_file(lora_path)
@@ -1441,7 +1442,7 @@ class LossGraphNode(io.ComfyNode):
         draw = ImageDraw.Draw(img)
 
         min_loss, max_loss = min(loss_values), max(loss_values)
-        scaled_loss = [(l - min_loss) / (max_loss - min_loss) for l in loss_values]
+        scaled_loss = [(l - min_loss) / ((max_loss - min_loss) or 1.0) for l in loss_values]
 
         steps = len(loss_values)
 

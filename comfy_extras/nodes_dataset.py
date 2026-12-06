@@ -148,18 +148,26 @@ def _decode_selected_frames(video: Input.Video, indices: list[int]) -> Input.Vid
     """
     indices_sorted = sorted(set(indices))
     max_idx = indices_sorted[-1]
+    start_time = 0.0
+    if isinstance(video, InputImpl.VideoFromFile):
+        start_time, _ = video.get_active_trim_window()
     source = video.get_stream_source()
 
     frames_by_idx: dict[int, torch.Tensor] = {}
     with av.open(source, mode="r") as container:
         stream = container.streams.video[0]
         wanted = set(indices_sorted)
-        for frame_idx, frame in enumerate(container.decode(stream)):
+        start_pts = int(start_time / stream.time_base)
+        frame_idx = 0
+        for frame in container.decode(stream):
+            if start_pts and frame.pts < start_pts:
+                continue
             if frame_idx in wanted:
                 img = frame.to_ndarray(format="rgb24")
                 frames_by_idx[frame_idx] = torch.from_numpy(img.copy()).float() / 255.0
             if frame_idx >= max_idx:
                 break
+            frame_idx += 1
 
     stacked = torch.stack([frames_by_idx[i] for i in indices])
     return InputImpl.VideoFromComponents(
@@ -264,7 +272,7 @@ class LoadImageTextDataSetFromFolderNode(io.ComfyNode):
                 )
 
         caption_file_path = [
-            f.replace(os.path.splitext(f)[1], ".txt") for f in image_files
+            os.path.splitext(f)[0] + ".txt" for f in image_files
         ]
         captions = []
         for caption_file in caption_file_path:
@@ -437,7 +445,7 @@ def save_images_to_folder(image_list, output_dir, prefix="image", overwrite=True
         else:
             _, _, counter, _, resolved_prefix = folder_paths.get_save_image_path(prefix, output_dir)
             filename = f"{resolved_prefix}_{counter:05}_{idx:05d}.png"
-        filepath = os.path.join(output_dir, filename)
+        filepath = secure_subfolder_path(output_dir, filename)
         img.save(filepath)
         saved_files.append(filename)
 
@@ -547,8 +555,8 @@ class SaveImageTextDataSetToFolderNode(io.ComfyNode):
         # Save captions
         if texts:
             for idx, (filename, caption) in enumerate(zip(saved_files, texts)):
-                caption_filename = filename.replace(".png", ".txt")
-                caption_path = os.path.join(output_dir, caption_filename)
+                caption_filename = os.path.splitext(filename)[0] + ".txt"
+                caption_path = secure_subfolder_path(output_dir, caption_filename)
                 with open(caption_path, "w", encoding="utf-8") as f:
                     f.write(caption)
 
@@ -2087,6 +2095,14 @@ class LoadTrainingDataset(io.ComfyNode):
                 if f.startswith("shard_") and f.endswith(".pkl")
             ]
         )
+
+        # Shards left over from an earlier, larger save are not listed in the metadata
+        metadata_path = os.path.join(dataset_dir, "metadata.json")
+        if os.path.exists(metadata_path):
+            with open(metadata_path, "r") as f:
+                num_shards = json.load(f).get("num_shards")
+            if num_shards is not None:
+                shard_files = [f"shard_{i:04d}.pkl" for i in range(num_shards)]
 
         if not shard_files:
             raise ValueError(f"No shard files found in {dataset_dir}")
