@@ -136,23 +136,21 @@ class TemporalScoreRescaling(io.ComfyNode):
             sigma = args["sigma"]
             curr_model = args["model"]
 
-            # No rescaling (r = 1) or no noise
-            if tsr_k == 1 or sigma == 0:
+            # No rescaling (r = 1)
+            if tsr_k == 1:
                 return denoised
 
+            sigma = sigma.view(sigma.shape[:1] + (1,) * (denoised.ndim - 1))
             model_sampling = curr_model.current_patcher.get_model_object("model_sampling")
             half_log_snr = sigma_to_half_log_snr(sigma, model_sampling)
             snr = (2 * half_log_snr).exp()
-
-            # No rescaling needed (r = 1)
-            if snr == 0:
-                return denoised
 
             rescaling_r = compute_tsr_rescaling_factor(snr, tsr_k, tsr_variance)
 
             # Derived from scaled_denoised = (x - r * sigma * noise) / alpha
             alpha = sigma * half_log_snr.exp()
-            return torch.lerp(x / alpha, denoised, rescaling_r)
+            # No noise or no rescaling needed (r = 1)
+            return torch.where((sigma == 0) | (snr == 0), denoised, torch.lerp(x / alpha, denoised, rescaling_r))
 
         m = model.clone()
         m.set_model_sampler_post_cfg_function(temporal_score_rescaling)
