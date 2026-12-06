@@ -1,3 +1,4 @@
+import io
 import os
 
 import av
@@ -126,6 +127,14 @@ def test_y1_random_sample_of_trimmed_video_comes_from_trimmed_clip(video_path):
     cropped = nd.VideoTemporalCropNode.execute(InputImpl.VideoFromFile(video_path), 20, 10).result[0]
     sampled = nd.VideoFrameSampleNode.execute(cropped, 5, "random", 3).result[0]
     assert all(20 <= n <= 29 for n in _frame_numbers(sampled))
+
+
+def test_y1_uniform_sample_of_in_memory_video_trimmed_from_the_end(video_path):
+    with open(video_path, "rb") as f:
+        video = InputImpl.VideoFromFile(io.BytesIO(f.read()), start_time=-1.0)
+    sampled = nd.VideoFrameSampleNode.execute(video, 5, "uniform", 0).result[0]
+    assert len(_frame_numbers(sampled)) == 5
+    assert all(30 <= n <= 39 for n in _frame_numbers(sampled))
 
 
 def test_y1_uniform_sample_of_untrimmed_video_unchanged(video_path):

@@ -148,10 +148,10 @@ def _decode_selected_frames(video: Input.Video, indices: list[int]) -> Input.Vid
     """
     indices_sorted = sorted(set(indices))
     max_idx = indices_sorted[-1]
-    source = video.get_stream_source()
     start_time = 0.0
     if isinstance(video, InputImpl.VideoFromFile):
         start_time, _ = video.get_active_trim_window()
+    source = video.get_stream_source()
 
     frames_by_idx: dict[int, torch.Tensor] = {}
     with av.open(source, mode="r") as container:
