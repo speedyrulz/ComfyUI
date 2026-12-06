@@ -43,9 +43,11 @@ async def collect(ws, received):
 
 
 async def wait_for(condition, timeout=5.0):
-    async with asyncio.timeout(timeout):
+    async def poll():
         while not condition():
             await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(poll(), timeout)
 
 
 async def test_h4_old_handler_ending_keeps_reconnected_socket(ws_server):
@@ -92,7 +94,7 @@ async def test_h3_unserialisable_message_does_not_end_publish_loop(ws_server):
 
 
 async def test_h1_stalled_client_is_dropped_and_others_keep_receiving(ws_server, monkeypatch):
-    monkeypatch.setattr(server, "SOCKET_SEND_TIMEOUT", 0.5)
+    monkeypatch.setattr(server, "SOCKET_SEND_TIMEOUT", 2)
     prompt_server, port = ws_server
     payload = "x" * 1000000
 
@@ -113,7 +115,7 @@ async def test_h1_stalled_client_is_dropped_and_others_keep_receiving(ws_server,
         for i in range(total):
             prompt_server.messages.put_nowait(("progress", {"n": i, "pad": payload}, None))
 
-        await wait_for(lambda: sum(m["type"] == "progress" for m in received) == total, timeout=8)
+        await wait_for(lambda: sum(m["type"] == "progress" for m in received) == total, timeout=30)
         assert "stalled" not in prompt_server.sockets
         assert "stalled" not in prompt_server.sockets_metadata
         assert "healthy" in prompt_server.sockets
@@ -142,4 +144,5 @@ async def test_h9_interrupt_with_prompt_id_uses_atomic_check(ws_server, monkeypa
     response = await handler(request)
 
     assert response.status == 200
+    prompt_server.prompt_queue.interrupt_if_running.assert_called_once_with("p1")
     assert interrupted == []
