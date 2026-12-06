@@ -766,7 +766,7 @@ class WanDancerEncodeAudio(io.ComfyNode):
         )
         audio_feature = torch.from_numpy(audio_feature).unsqueeze(0).to(comfy.model_management.intermediate_device())
 
-        fps = float(base_fps / int(audio_feature.shape[1] / video_frames + 0.5))
+        fps = float(base_fps / max(int(audio_feature.shape[1] / video_frames + 0.5), 1))
 
         audio_encoder_output = {
             "audio_feature": audio_feature,
