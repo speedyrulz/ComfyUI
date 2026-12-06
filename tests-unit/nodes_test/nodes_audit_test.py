@@ -14,6 +14,22 @@ import folder_paths  # noqa: E402
 import nodes  # noqa: E402
 
 
+def test_x8_repeat_latent_batch_uses_expanded_mask():
+    latent = torch.rand(4, 4, 8, 8)
+    masks = torch.rand(3, 1, 8, 8)
+    out = nodes.RepeatLatentBatch().repeat({"samples": latent, "noise_mask": masks}, 2)[0]
+    assert out["samples"].shape[0] == 8
+    per_latent = torch.cat((masks, masks[:1]))
+    assert torch.equal(out["noise_mask"], torch.cat((per_latent, per_latent)))
+
+
+def test_x8_repeat_latent_batch_full_mask_batch_unchanged():
+    latent = torch.rand(2, 4, 8, 8)
+    masks = torch.rand(2, 1, 8, 8)
+    out = nodes.RepeatLatentBatch().repeat({"samples": latent, "noise_mask": masks}, 3)[0]
+    assert torch.equal(out["noise_mask"], masks.repeat(3, 1, 1, 1))
+
+
 def _old_expand_image(image, left, top, right, bottom, feathering):
     d1, d2, d3, d4 = image.size()
     new_image = torch.ones((d1, d2 + top + bottom, d3 + left + right, d4), dtype=torch.float32) * 0.5
