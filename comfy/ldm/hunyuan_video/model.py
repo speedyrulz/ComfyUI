@@ -492,9 +492,9 @@ class HunyuanVideo(nn.Module):
         bs = x.shape[0]
         if len(self.patch_size) == 3:
             img_ids = self.img_ids(x)
-            txt_ids = torch.zeros((bs, context.shape[1], 3), device=x.device, dtype=x.dtype)
+            txt_ids = torch.zeros((bs, context.shape[1], 3), device=x.device, dtype=torch.float32)
         else:
             img_ids = self.img_ids_2d(x)
-            txt_ids = torch.zeros((bs, context.shape[1], 2), device=x.device, dtype=x.dtype)
+            txt_ids = torch.zeros((bs, context.shape[1], 2), device=x.device, dtype=torch.float32)
         out = self.forward_orig(x, img_ids, context, txt_ids, attention_mask, timestep, y, txt_byt5, clip_fea, guidance, guiding_frame_index, ref_latent, disable_time_r=disable_time_r, control=control, transformer_options=transformer_options)
         return out
