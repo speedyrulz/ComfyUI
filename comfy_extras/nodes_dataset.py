@@ -449,7 +449,7 @@ def save_images_to_folder(image_list, output_dir, prefix="image", overwrite=True
         else:
             _, _, counter, _, resolved_prefix = folder_paths.get_save_image_path(prefix, output_dir)
             filename = f"{resolved_prefix}_{counter:05}_{idx:05d}.png"
-        filepath = os.path.join(output_dir, filename)
+        filepath = secure_subfolder_path(output_dir, filename)
         img.save(filepath)
         saved_files.append(filename)
 
@@ -560,7 +560,7 @@ class SaveImageTextDataSetToFolderNode(io.ComfyNode):
         if texts:
             for idx, (filename, caption) in enumerate(zip(saved_files, texts)):
                 caption_filename = filename.replace(".png", ".txt")
-                caption_path = os.path.join(output_dir, caption_filename)
+                caption_path = secure_subfolder_path(output_dir, caption_filename)
                 with open(caption_path, "w", encoding="utf-8") as f:
                     f.write(caption)
 
