@@ -917,22 +917,23 @@ def free_memory(memory_required, device, keep_loaded=[], for_dynamic=False, pins
                 shift_model.currently_used = False
 
     can_unload_sorted = sorted(can_unload)
-    for x in can_unload_sorted:
-        i = x[-1]
-        memory_to_free = 1e32
-        if not DISABLE_SMART_MEMORY or device is None:
-            memory_to_free = 0 if device is None else memory_required - get_free_memory(device)
-            if current_loaded_models[i].model.is_dynamic() and for_dynamic:
-                #don't actually unload dynamic models for the sake of other dynamic models
-                #as that works on-demand.
-                memory_required -= current_loaded_models[i].model.loaded_size()
-                memory_to_free = 0
-        if memory_to_free > 0 and current_loaded_models[i].model_unload(memory_to_free):
-            logging.debug(f"Unloading {current_loaded_models[i].model.model.__class__.__name__}")
-            unloaded_model.append(i)
-
-    for i in sorted(unloaded_model, reverse=True):
-        unloaded_models.append(current_loaded_models.pop(i))
+    try:
+        for x in can_unload_sorted:
+            i = x[-1]
+            memory_to_free = 1e32
+            if not DISABLE_SMART_MEMORY or device is None:
+                memory_to_free = 0 if device is None else memory_required - get_free_memory(device)
+                if current_loaded_models[i].model.is_dynamic() and for_dynamic:
+                    #don't actually unload dynamic models for the sake of other dynamic models
+                    #as that works on-demand.
+                    memory_required -= current_loaded_models[i].model.loaded_size()
+                    memory_to_free = 0
+            if memory_to_free > 0 and current_loaded_models[i].model_unload(memory_to_free):
+                logging.debug(f"Unloading {current_loaded_models[i].model.model.__class__.__name__}")
+                unloaded_model.append(i)
+    finally:
+        for i in sorted(unloaded_model, reverse=True):
+            unloaded_models.append(current_loaded_models.pop(i))
 
     if not for_dynamic and pins_required > 0:
         ensure_pin_budget(pins_required)
