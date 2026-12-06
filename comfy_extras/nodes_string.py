@@ -350,7 +350,7 @@ class RegexExtract(io.ComfyNode):
             elif mode == "First Group":
                 match = re.search(regex_pattern, string, flags)
                 if match and len(match.groups()) >= group_index:
-                    result = match.group(group_index)
+                    result = match.group(group_index) or ""
                 else:
                     result = ""
 
@@ -359,7 +359,7 @@ class RegexExtract(io.ComfyNode):
                 results = []
                 for match in matches:
                     if match.groups() and len(match.groups()) >= group_index:
-                        results.append(match.group(group_index))
+                        results.append(match.group(group_index) or "")
                 result = join_delimiter.join(results)
             else:
                 result = ""
