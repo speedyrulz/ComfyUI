@@ -125,6 +125,8 @@ class ModelFileManager:
             return None
         if not os.path.isdir(folder):
             return None
+        if os.path.getmtime(folder) != model_file_list_cache[1]:
+            return None
         for x in model_file_list_cache[1]:
             time_modified = model_file_list_cache[1][x]
             folder = x
@@ -142,7 +144,7 @@ class ModelFileManager:
         include_hidden_files = False
 
         result: list[str] = []
-        dirs: dict[str, float] = {directory: os.path.getmtime(directory)}
+        dirs: dict[str, float] = {}
 
         for dirpath, subdirs, filenames in os.walk(directory, followlinks=True, topdown=True):
             subdirs[:] = [d for d in subdirs if d not in excluded_dir_names]
