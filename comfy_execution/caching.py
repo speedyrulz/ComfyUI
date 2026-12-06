@@ -461,6 +461,7 @@ class LRUCache(BasicCache):
                 del self.used_generation[key]
                 if key in self.children:
                     del self.children[key]
+        self.used_generation = {k: v for k, v in self.used_generation.items() if k in self.cache}
         self._clean_subcaches()
 
     async def get(self, node_id):
@@ -534,6 +535,8 @@ class RAMPressureCache(LRUCache):
         await super().set_prompt(dynprompt, node_ids, is_changed_cache)
 
     def clean_unused(self):
+        self.used_generation = {k: v for k, v in self.used_generation.items() if k in self.cache}
+        self.timestamps = {k: v for k, v in self.timestamps.items() if k in self.cache}
         self._clean_subcaches()
 
     async def set(self, node_id, value):
