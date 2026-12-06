@@ -846,7 +846,7 @@ def predict_eps_sigma(model, input, sigma_in, **kwargs):
 def sample_unipc(model, noise, sigmas, extra_args=None, callback=None, disable=False, variant='bh1'):
         timesteps = sigmas.clone()
         if sigmas[-1] == 0:
-            timesteps = sigmas[:]
+            timesteps = sigmas.clone()
             timesteps[-1] = 0.001
         else:
             timesteps = sigmas.clone()
