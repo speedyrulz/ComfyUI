@@ -116,9 +116,12 @@ def _remove_sensitive_from_queue(queue: list) -> list:
     return [item[:5] for item in queue]
 
 
+SOCKET_SEND_TIMEOUT = 10
+
+
 async def send_socket_catch_exception(function, message):
     try:
-        await function(message)
+        await asyncio.wait_for(function(message), SOCKET_SEND_TIMEOUT)
     except (aiohttp.ClientError, aiohttp.ClientPayloadError, ConnectionResetError, BrokenPipeError, ConnectionError) as err:
         logging.warning("send error: {}".format(err))
 
@@ -295,6 +298,7 @@ class PromptServer():
         self.app = web.Application(client_max_size=max_upload_size, middlewares=middlewares)
         self.sockets = dict()
         self.sockets_metadata = dict()
+        self.closing_sockets = set()
         self.web_root = (
             FrontendManager.init_frontend(args.front_end_version)
             if args.front_end_root is None
@@ -389,8 +393,9 @@ class PromptServer():
                         except Exception as e:
                             logging.error(f"Error processing WebSocket message: {e}")
             finally:
-                self.sockets.pop(sid, None)
-                self.sockets_metadata.pop(sid, None)
+                if self.sockets.get(sid) is ws:
+                    self.sockets.pop(sid, None)
+                    self.sockets_metadata.pop(sid, None)
             return ws
 
         @routes.get("/")
@@ -1269,19 +1274,8 @@ class PromptServer():
             # Check if a specific prompt_id was provided for targeted interruption
             prompt_id = json_data.get('prompt_id')
             if prompt_id:
-                currently_running, _ = self.prompt_queue.get_current_queue()
-
-                # Check if the prompt_id matches any currently running prompt
-                should_interrupt = False
-                for item in currently_running:
-                    # item structure: (number, prompt_id, prompt, extra_data, outputs_to_execute)
-                    if item[1] == prompt_id:
-                        logging.info(f"Interrupting prompt {prompt_id}")
-                        should_interrupt = True
-                        break
-
-                if should_interrupt:
-                    nodes.interrupt_processing()
+                if self.prompt_queue.interrupt_if_running(prompt_id):
+                    logging.info(f"Interrupting prompt {prompt_id}")
                 else:
                     logging.info(f"Prompt {prompt_id} is not currently running, skipping interrupt")
             else:
@@ -1486,15 +1480,29 @@ class PromptServer():
 
         await self.send_bytes(BinaryEventTypes.PREVIEW_IMAGE_WITH_METADATA, combined_data, sid=sid)
 
+    async def send_to_socket(self, ws, function, message):
+        try:
+            await send_socket_catch_exception(function, message)
+        except asyncio.TimeoutError:
+            logging.warning("Dropping websocket client that stopped reading")
+            for sid in [sid for sid, s in self.sockets.items() if s is ws]:
+                del self.sockets[sid]
+                self.sockets_metadata.pop(sid, None)
+            # The peer will never answer the close handshake, so closing must not hold up the other clients
+            close_task = self.loop.create_task(ws.close(drain=False))
+            self.closing_sockets.add(close_task)
+            close_task.add_done_callback(self.closing_sockets.discard)
+
     async def send_bytes(self, event, data, sid=None):
         message = self.encode_bytes(event, data)
 
         if sid is None:
             sockets = list(self.sockets.values())
             for ws in sockets:
-                await send_socket_catch_exception(ws.send_bytes, message)
+                await self.send_to_socket(ws, ws.send_bytes, message)
         elif sid in self.sockets:
-            await send_socket_catch_exception(self.sockets[sid].send_bytes, message)
+            ws = self.sockets[sid]
+            await self.send_to_socket(ws, ws.send_bytes, message)
 
     async def send_json(self, event, data, sid=None):
         message = {"type": event, "data": data}
@@ -1502,9 +1510,10 @@ class PromptServer():
         if sid is None:
             sockets = list(self.sockets.values())
             for ws in sockets:
-                await send_socket_catch_exception(ws.send_json, message)
+                await self.send_to_socket(ws, ws.send_json, message)
         elif sid in self.sockets:
-            await send_socket_catch_exception(self.sockets[sid].send_json, message)
+            ws = self.sockets[sid]
+            await self.send_to_socket(ws, ws.send_json, message)
 
     def send_sync(self, event, data, sid=None):
         if self.workflow_metadata:
@@ -1532,7 +1541,10 @@ class PromptServer():
     async def publish_loop(self):
         while True:
             msg = await self.messages.get()
-            await self.send(*msg)
+            try:
+                await self.send(*msg)
+            except Exception:
+                logging.exception(f"Failed to send websocket message {msg[0]}")
 
     async def start(self, address, port, verbose=True, call_on_start=None):
         await self.start_multi_address([(address, port)], call_on_start=call_on_start)
