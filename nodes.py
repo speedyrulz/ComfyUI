@@ -590,7 +590,8 @@ class LoadLatent:
         image_path = folder_paths.get_annotated_filepath(latent)
         m = hashlib.sha256()
         with open(image_path, 'rb') as f:
-            m.update(f.read())
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                m.update(chunk)
         return m.digest().hex()
 
     @classmethod
@@ -1810,7 +1811,8 @@ class LoadImage:
         image_path = folder_paths.get_annotated_filepath(image)
         m = hashlib.sha256()
         with open(image_path, 'rb') as f:
-            m.update(f.read())
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                m.update(chunk)
         return m.digest().hex()
 
     @classmethod
