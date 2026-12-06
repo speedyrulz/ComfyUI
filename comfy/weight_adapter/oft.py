@@ -239,7 +239,7 @@ class OFTAdapter(WeightAdapterBase):
                     dora_scale,
                     weight,
                     lora_diff,
-                    alpha,
+                    1.0,
                     strength,
                     intermediate_dtype,
                     function,
