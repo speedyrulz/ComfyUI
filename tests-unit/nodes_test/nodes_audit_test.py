@@ -14,6 +14,58 @@ import folder_paths  # noqa: E402
 import nodes  # noqa: E402
 
 
+def _old_expand_image(image, left, top, right, bottom, feathering):
+    d1, d2, d3, d4 = image.size()
+    new_image = torch.ones((d1, d2 + top + bottom, d3 + left + right, d4), dtype=torch.float32) * 0.5
+    new_image[:, top:top + d2, left:left + d3, :] = image
+    mask = torch.ones((d2 + top + bottom, d3 + left + right), dtype=torch.float32)
+    t = torch.zeros((d2, d3), dtype=torch.float32)
+    if feathering > 0 and feathering * 2 < d2 and feathering * 2 < d3:
+        for i in range(d2):
+            for j in range(d3):
+                dt = i if top != 0 else d2
+                db = d2 - i if bottom != 0 else d2
+                dl = j if left != 0 else d3
+                dr = d3 - j if right != 0 else d3
+                d = min(dt, db, dl, dr)
+                if d >= feathering:
+                    continue
+                v = (feathering - d) / feathering
+                t[i, j] = v * v
+    mask[top:top + d2, left:left + d3] = t
+    return (new_image, mask.unsqueeze(0))
+
+
+@pytest.mark.parametrize("shape,pad", [
+    ((1, 64, 64, 3), (16, 16, 16, 16, 10)),
+    ((1, 64, 64, 3), (0, 0, 24, 0, 7)),
+    ((1, 48, 80, 3), (0, 8, 0, 0, 13)),
+    ((1, 48, 80, 3), (8, 0, 0, 32, 3)),
+    ((1, 64, 64, 3), (16, 16, 16, 16, 0)),
+    ((1, 64, 64, 3), (16, 16, 16, 16, 32)),
+    ((1, 64, 64, 3), (16, 16, 16, 16, 40)),
+    ((1, 40, 96, 3), (8, 8, 8, 8, 19)),
+    ((2, 56, 72, 3), (24, 0, 8, 16, 21)),
+    ((2, 56, 72, 3), (0, 0, 0, 0, 5)),
+])
+def test_p27_pad_for_outpaint_matches_loop(shape, pad, monkeypatch):
+    image = torch.rand(shape, generator=torch.Generator().manual_seed(0))
+    expected = _old_expand_image(image, *pad)
+    t_calls = []
+    real_setitem = torch.Tensor.__setitem__
+
+    def count_setitem(self, key, value):
+        t_calls.append(key)
+        return real_setitem(self, key, value)
+
+    monkeypatch.setattr(torch.Tensor, "__setitem__", count_setitem)
+    out = nodes.ImagePadForOutpaint().expand_image(image, *pad)
+    monkeypatch.undo()
+    assert torch.equal(out[0], expected[0])
+    assert torch.equal(out[1], expected[1])
+    assert len(t_calls) <= 2  # image paste and mask paste, no per-pixel writes
+
+
 class _ReadRecorder:
     def __init__(self, f, sizes):
         self.f = f

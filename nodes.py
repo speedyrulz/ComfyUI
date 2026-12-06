@@ -2053,23 +2053,20 @@ class ImagePadForOutpaint:
         )
 
         if feathering > 0 and feathering * 2 < d2 and feathering * 2 < d3:
+            i = torch.arange(d2).unsqueeze(1)
+            j = torch.arange(d3)
+            d = torch.full((d2, d3), feathering)
+            if top != 0:
+                d = torch.minimum(d, i)
+            if bottom != 0:
+                d = torch.minimum(d, d2 - i)
+            if left != 0:
+                d = torch.minimum(d, j)
+            if right != 0:
+                d = torch.minimum(d, d3 - j)
 
-            for i in range(d2):
-                for j in range(d3):
-                    dt = i if top != 0 else d2
-                    db = d2 - i if bottom != 0 else d2
-
-                    dl = j if left != 0 else d3
-                    dr = d3 - j if right != 0 else d3
-
-                    d = min(dt, db, dl, dr)
-
-                    if d >= feathering:
-                        continue
-
-                    v = (feathering - d) / feathering
-
-                    t[i, j] = v * v
+            v = (feathering - d).double() / feathering
+            t = (v * v).float()
 
         mask[top:top + d2, left:left + d3] = t
 
