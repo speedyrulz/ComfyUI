@@ -149,17 +149,29 @@ def _decode_selected_frames(video: Input.Video, indices: list[int]) -> Input.Vid
     indices_sorted = sorted(set(indices))
     max_idx = indices_sorted[-1]
     source = video.get_stream_source()
+    start_time, crop = 0.0, None
+    if isinstance(video, InputImpl.VideoFromFile):
+        start_time, _ = video.get_active_trim_window()
+        crop = video.get_active_crop_rect()
 
     frames_by_idx: dict[int, torch.Tensor] = {}
     with av.open(source, mode="r") as container:
         stream = container.streams.video[0]
         wanted = set(indices_sorted)
-        for frame_idx, frame in enumerate(container.decode(stream)):
+        start_pts = int(start_time / stream.time_base)
+        frame_idx = 0
+        for frame in container.decode(stream):
+            if start_pts and frame.pts < start_pts:
+                continue
             if frame_idx in wanted:
                 img = frame.to_ndarray(format="rgb24")
+                if crop is not None:
+                    x, y, w, h = crop
+                    img = img[y:y + h, x:x + w]
                 frames_by_idx[frame_idx] = torch.from_numpy(img.copy()).float() / 255.0
             if frame_idx >= max_idx:
                 break
+            frame_idx += 1
 
     stacked = torch.stack([frames_by_idx[i] for i in indices])
     return InputImpl.VideoFromComponents(
@@ -264,7 +276,7 @@ class LoadImageTextDataSetFromFolderNode(io.ComfyNode):
                 )
 
         caption_file_path = [
-            f.replace(os.path.splitext(f)[1], ".txt") for f in image_files
+            os.path.splitext(f)[0] + ".txt" for f in image_files
         ]
         captions = []
         for caption_file in caption_file_path:
@@ -2087,6 +2099,14 @@ class LoadTrainingDataset(io.ComfyNode):
                 if f.startswith("shard_") and f.endswith(".pkl")
             ]
         )
+
+        # Shards left over from an earlier, larger save are not listed in the metadata
+        metadata_path = os.path.join(dataset_dir, "metadata.json")
+        if os.path.exists(metadata_path):
+            with open(metadata_path, "r") as f:
+                num_shards = json.load(f).get("num_shards")
+            if num_shards is not None:
+                shard_files = [f"shard_{i:04d}.pkl" for i in range(num_shards)]
 
         if not shard_files:
             raise ValueError(f"No shard files found in {dataset_dir}")
