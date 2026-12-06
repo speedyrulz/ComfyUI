@@ -8,9 +8,9 @@ from comfy_api.latest._input_impl.video_types import VideoFromComponents, VideoF
 from comfy_api.latest._util import VideoCodec, VideoComponents, VideoContainer
 
 
-def _save(tmp_path, images, name="out.mp4", **kwargs):
+def _save(tmp_path, images, name="out.mp4", codec=VideoCodec.H264, **kwargs):
     path = str(tmp_path / name)
-    VideoFromComponents(VideoComponents(images=images, frame_rate=Fraction(24))).save_to(path, format=VideoContainer.MP4, codec=VideoCodec.H264, **kwargs)
+    VideoFromComponents(VideoComponents(images=images, frame_rate=Fraction(24))).save_to(path, format=VideoContainer.MP4, codec=codec, **kwargs)
     return path
 
 
@@ -29,6 +29,11 @@ def test_e3_save_to_odd_size_crops_to_chroma_alignment(tmp_path, height, width):
 
 def test_e3_save_to_odd_size_keeps_444(tmp_path):
     path = _save(tmp_path, torch.rand(3, 33, 35, 3), chroma_subsampling="444")
+    assert VideoFromFile(path).get_dimensions() == (35, 33)
+
+
+def test_e3_save_to_odd_size_keeps_av1(tmp_path):
+    path = _save(tmp_path, torch.rand(3, 33, 35, 3), codec=VideoCodec.AV1)
     assert VideoFromFile(path).get_dimensions() == (35, 33)
 
 

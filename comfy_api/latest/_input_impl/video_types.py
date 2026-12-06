@@ -1467,8 +1467,8 @@ class VideoFromComponents(VideoInput):
         pix_fmt = video_pixel_format(output_codec, bit_depth, chroma_subsampling, has_alpha)
         save_alpha = pix_fmt.startswith("yuva")
         high_bit_depth = av.VideoFormat(pix_fmt).components[0].bits > 8
-        width_alignment = 2 if output_codec != VideoCodec.PRORES and pix_fmt.startswith(("yuv420p", "yuv422p")) else 1
-        height_alignment = 2 if output_codec != VideoCodec.PRORES and pix_fmt.startswith("yuv420p") else 1
+        width_alignment = 2 if output_codec == VideoCodec.H264 and pix_fmt.startswith(("yuv420p", "yuv422p")) else 1
+        height_alignment = 2 if output_codec == VideoCodec.H264 and pix_fmt.startswith("yuv420p") else 1
         out_width = self.__components.images.shape[2] - self.__components.images.shape[2] % width_alignment
         out_height = self.__components.images.shape[1] - self.__components.images.shape[1] % height_alignment
         with av.open(path, **open_kwargs) as output:
