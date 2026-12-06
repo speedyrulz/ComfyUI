@@ -51,7 +51,6 @@ def load_hypernetwork_patch(path, strength):
             while i < len(linears):
                 lin_name = linears[i]
                 last_layer = (i == (len(linears) - 1))
-                penultimate_layer = (i == (len(linears) - 2))
 
                 lin_weight = attn_weights['{}.weight'.format(lin_name)]
                 lin_bias = attn_weights['{}.bias'.format(lin_name)]
@@ -69,9 +68,6 @@ def load_hypernetwork_patch(path, strength):
                     ln = torch.nn.LayerNorm(ln_weight.shape[0])
                     ln.load_state_dict({"weight": ln_weight, "bias": ln_bias})
                     layers.append(ln)
-                if use_dropout:
-                    if (not last_layer) and (not penultimate_layer or last_layer_dropout):
-                        layers.append(torch.nn.Dropout(p=0.3))
                 i += 1
 
             output.append(torch.nn.Sequential(*layers))
