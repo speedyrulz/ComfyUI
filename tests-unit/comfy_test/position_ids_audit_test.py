@@ -14,6 +14,8 @@ from comfy.ldm.chroma_radiance.model import ChromaRadiance
 from comfy.ldm.flux.controlnet import ControlNetFlux
 from comfy.ldm.qwen_image.model import QwenImageTransformer2DModel
 from comfy.ldm.wan.model import WanModel
+from comfy.ldm.wan.model_wandancer import WanDancerModel
+from comfy.ldm.wan.uni3c import WanUni3CControlnet
 
 BF16 = torch.bfloat16
 
@@ -192,3 +194,54 @@ def test_d3_wan_rope_fractional_scale_uses_float32_positions():
     exact = old_wan_freqs(stub, 1, 16, 40, device=torch.device("cpu"), dtype=torch.float32, transformer_options=options)
     assert torch.equal(new, exact)
     assert not torch.equal(old_wan_freqs(stub, 1, 16, 40, device=torch.device("cpu"), dtype=BF16, transformer_options=options), exact)
+
+
+def old_wandancer_freqs(stub, t, h, w, fps, dtype, t_start=0):
+    t_len = ((t + (stub.patch_size[0] // 2)) // stub.patch_size[0])
+    h_len = ((h + (stub.patch_size[1] // 2)) // stub.patch_size[1])
+    w_len = ((w + (stub.patch_size[2] // 2)) // stub.patch_size[2])
+    img_ids = torch.zeros((t_len, h_len, w_len, 3), dtype=dtype)
+    if int(fps + 0.5) != 30:
+        time_scale = 30.0 / fps
+        positions_new = torch.arange(t_len, dtype=dtype) * time_scale + t_start
+        positions_new[-1] = t_start + (int(time_scale * t_len + 0.5) - 1)
+        img_ids[:, :, :, 0] = img_ids[:, :, :, 0] + positions_new.reshape(-1, 1, 1)
+    else:
+        img_ids[:, :, :, 0] = img_ids[:, :, :, 0] + torch.linspace(t_start, t_start + (t_len - 1), steps=t_len, dtype=dtype).reshape(-1, 1, 1)
+    img_ids[:, :, :, 1] = img_ids[:, :, :, 1] + torch.linspace(0, h_len - 1, steps=h_len, dtype=dtype).reshape(1, -1, 1)
+    img_ids[:, :, :, 2] = img_ids[:, :, :, 2] + torch.linspace(0, w_len - 1, steps=w_len, dtype=dtype).reshape(1, 1, -1)
+    return stub.rope_embedder(img_ids.reshape(1, -1, 3)).movedim(1, 2)
+
+
+def wandancer_freqs(stub, t, h, w, fps):
+    return WanDancerModel.rope_encode(stub, t, h, w, fps=fps, device=torch.device("cpu"), dtype=BF16)
+
+
+def test_d3_wandancer_rope_unchanged_for_exact_positions():
+    stub = wan_stub()
+    for fps in (30, 24):
+        assert torch.equal(wandancer_freqs(stub, 21, 32, 48, fps), old_wandancer_freqs(stub, 21, 32, 48, fps, BF16))
+
+
+def test_d3_wandancer_rope_uses_float32_positions():
+    stub = wan_stub()
+    new = wandancer_freqs(stub, 21, 32, 48, 25)
+    assert torch.equal(new, old_wandancer_freqs(stub, 21, 32, 48, 25, torch.float32))
+    assert not torch.equal(old_wandancer_freqs(stub, 21, 32, 48, 25, BF16), new)
+
+
+def old_uni3c_freqs(stub, t_len, h_len, w_len, dtype):
+    img_ids = torch.zeros((t_len, h_len, w_len, 3), dtype=dtype)
+    img_ids[:, :, :, 0] = img_ids[:, :, :, 0] + torch.arange(t_len, dtype=dtype).reshape(-1, 1, 1)
+    img_ids[:, :, :, 1] = img_ids[:, :, :, 1] + torch.arange(h_len, dtype=dtype).reshape(1, -1, 1)
+    img_ids[:, :, :, 2] = img_ids[:, :, :, 2] + torch.arange(w_len, dtype=dtype).reshape(1, 1, -1)
+    return stub.rope_embedder(img_ids.reshape(1, -1, 3)).movedim(1, 2)
+
+
+def test_d3_uni3c_rope_exact_above_256():
+    stub = wan_stub()
+    small = WanUni3CControlnet.rope_encode(stub, 5, 30, 40, device=torch.device("cpu"), dtype=BF16)
+    assert torch.equal(small, old_uni3c_freqs(stub, 5, 30, 40, BF16))
+    new = WanUni3CControlnet.rope_encode(stub, 1, 2, 300, device=torch.device("cpu"), dtype=BF16)
+    assert torch.equal(new, old_uni3c_freqs(stub, 1, 2, 300, torch.float32))
+    assert not torch.equal(old_uni3c_freqs(stub, 1, 2, 300, BF16), new)
