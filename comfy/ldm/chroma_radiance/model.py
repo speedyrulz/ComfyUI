@@ -313,14 +313,14 @@ class ChromaRadiance(Chroma):
         h_len = (img.shape[-2] // self.patch_size)
         w_len = (img.shape[-1] // self.patch_size)
 
-        img_ids = torch.zeros((h_len, w_len, 3), device=x.device, dtype=x.dtype)
-        img_ids[:, :, 1] = img_ids[:, :, 1] + torch.linspace(0, h_len - 1, steps=h_len, device=x.device, dtype=x.dtype).unsqueeze(1)
-        img_ids[:, :, 2] = img_ids[:, :, 2] + torch.linspace(0, w_len - 1, steps=w_len, device=x.device, dtype=x.dtype).unsqueeze(0)
+        img_ids = torch.zeros((h_len, w_len, 3), device=x.device, dtype=torch.float32)
+        img_ids[:, :, 1] = img_ids[:, :, 1] + torch.linspace(0, h_len - 1, steps=h_len, device=x.device, dtype=torch.float32).unsqueeze(1)
+        img_ids[:, :, 2] = img_ids[:, :, 2] + torch.linspace(0, w_len - 1, steps=w_len, device=x.device, dtype=torch.float32).unsqueeze(0)
         img_ids = repeat(img_ids, "h w c -> b (h w) c", b=bs)
-        txt_ids = torch.zeros((bs, context.shape[1], 3), device=x.device, dtype=x.dtype)
+        txt_ids = torch.zeros((bs, context.shape[1], 3), device=x.device, dtype=torch.float32)
         # Radiance after 2026-05-22 uses sequential txt_ids instead of zeros
         if params.use_sequential_txt_ids:
-            txt_ids[:, :, 0] = torch.arange(context.shape[1], device=x.device, dtype=x.dtype).unsqueeze(0).expand(bs, -1)
+            txt_ids[:, :, 0] = torch.arange(context.shape[1], device=x.device, dtype=torch.float32).unsqueeze(0).expand(bs, -1)
 
         img_out = self.forward_orig(
             img,
