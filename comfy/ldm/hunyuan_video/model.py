@@ -311,6 +311,7 @@ class HunyuanVideo(nn.Module):
         patches_replace = transformer_options.get("patches_replace", {})
 
         initial_shape = list(img.shape)
+        patched_shape = [-(-size // patch) for size, patch in zip(initial_shape[-len(self.patch_size):], self.patch_size)]
         # running on sequences img
         img = self.img_in(img)
         vec = self.time_in(timestep_embedding(timesteps, 256, time_factor=1.0).to(img.dtype))
@@ -328,7 +329,7 @@ class HunyuanVideo(nn.Module):
             ref_latent = self.img_in(ref_latent)
             img = torch.cat([ref_latent, img], dim=-2)
             ref_latent_ids[..., 0] = -1
-            ref_latent_ids[..., 2] += (initial_shape[-1] // self.patch_size[-1])
+            ref_latent_ids[..., 2] += patched_shape[-1]
             img_ids = torch.cat([ref_latent_ids, img_ids], dim=-2)
 
         if guiding_frame_index is not None:
@@ -338,7 +339,7 @@ class HunyuanVideo(nn.Module):
                 vec = torch.cat([(vec_ + token_replace_vec).unsqueeze(1), (vec_ + vec).unsqueeze(1)], dim=1)
             else:
                 vec = torch.cat([(token_replace_vec).unsqueeze(1), (vec).unsqueeze(1)], dim=1)
-            frame_tokens = (initial_shape[-1] // self.patch_size[-1]) * (initial_shape[-2] // self.patch_size[-2])
+            frame_tokens = patched_shape[-1] * patched_shape[-2]
             modulation_dims = [(0, frame_tokens, 0), (frame_tokens, None, 1)]
             modulation_dims_txt = [(0, None, 1)]
         else:
@@ -447,16 +448,15 @@ class HunyuanVideo(nn.Module):
 
         img = self.final_layer(img, vec, modulation_dims=modulation_dims)  # (N, T, patch_size ** 2 * out_channels)
 
-        shape = initial_shape[-len(self.patch_size):]
-        for i in range(len(shape)):
-            shape[i] = shape[i] // self.patch_size[i]
-        img = img.reshape([img.shape[0]] + shape + [self.out_channels] + self.patch_size)
+        img = img.reshape([img.shape[0]] + patched_shape + [self.out_channels] + self.patch_size)
         if img.ndim == 8:
             img = img.permute(0, 4, 1, 5, 2, 6, 3, 7)
-            img = img.reshape(initial_shape[0], self.out_channels, initial_shape[2], initial_shape[3], initial_shape[4])
+            img = img.reshape(initial_shape[0], self.out_channels, patched_shape[0] * self.patch_size[0], patched_shape[1] * self.patch_size[1], patched_shape[2] * self.patch_size[2])
+            img = img[:, :, :initial_shape[2], :initial_shape[3], :initial_shape[4]]
         else:
             img = img.permute(0, 3, 1, 4, 2, 5)
-            img = img.reshape(initial_shape[0], self.out_channels, initial_shape[2], initial_shape[3])
+            img = img.reshape(initial_shape[0], self.out_channels, patched_shape[0] * self.patch_size[0], patched_shape[1] * self.patch_size[1])
+            img = img[:, :, :initial_shape[2], :initial_shape[3]]
         return img
 
     def img_ids(self, x):
