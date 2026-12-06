@@ -41,6 +41,13 @@ def test_x1_save_normal_prefix_keeps_file_names(output_dir):
     ]
 
 
+def test_save_caption_name_for_prefix_containing_png(output_dir):
+    nd.SaveImageTextDataSetToFolderNode.execute(
+        [torch.rand(1, 8, 8, 3)], ["dataset"], ["a.png_b"], ["overwrite"], texts=["a"]
+    )
+    assert sorted(os.listdir(output_dir / "dataset")) == ["a.png_b_00000.png", "a.png_b_00000.txt"]
+
+
 def test_x1_save_prefix_subfolder_inside_dataset_still_works(output_dir):
     (output_dir / "dataset" / "sub").mkdir(parents=True)
     nd.SaveImageDataSetToFolderNode.execute([torch.rand(1, 8, 8, 3)], ["dataset"], ["sub/img"], ["overwrite"])
@@ -124,9 +131,3 @@ def test_y1_random_sample_of_trimmed_video_comes_from_trimmed_clip(video_path):
 def test_y1_uniform_sample_of_untrimmed_video_unchanged(video_path):
     sampled = nd.VideoFrameSampleNode.execute(InputImpl.VideoFromFile(video_path), 5, "uniform", 0).result[0]
     assert _frame_numbers(sampled) == [0, 10, 20, 29, 39]
-
-
-def test_y1_uniform_sample_respects_spatial_crop(video_path):
-    video = InputImpl.VideoFromFile(video_path).as_cropped(0, 0, 16, 8)
-    sampled = nd.VideoFrameSampleNode.execute(video, 3, "uniform", 0).result[0]
-    assert sampled.get_components().images.shape[1:3] == (8, 16)

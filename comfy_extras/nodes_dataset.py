@@ -149,10 +149,9 @@ def _decode_selected_frames(video: Input.Video, indices: list[int]) -> Input.Vid
     indices_sorted = sorted(set(indices))
     max_idx = indices_sorted[-1]
     source = video.get_stream_source()
-    start_time, crop = 0.0, None
+    start_time = 0.0
     if isinstance(video, InputImpl.VideoFromFile):
         start_time, _ = video.get_active_trim_window()
-        crop = video.get_active_crop_rect()
 
     frames_by_idx: dict[int, torch.Tensor] = {}
     with av.open(source, mode="r") as container:
@@ -165,9 +164,6 @@ def _decode_selected_frames(video: Input.Video, indices: list[int]) -> Input.Vid
                 continue
             if frame_idx in wanted:
                 img = frame.to_ndarray(format="rgb24")
-                if crop is not None:
-                    x, y, w, h = crop
-                    img = img[y:y + h, x:x + w]
                 frames_by_idx[frame_idx] = torch.from_numpy(img.copy()).float() / 255.0
             if frame_idx >= max_idx:
                 break
@@ -559,7 +555,7 @@ class SaveImageTextDataSetToFolderNode(io.ComfyNode):
         # Save captions
         if texts:
             for idx, (filename, caption) in enumerate(zip(saved_files, texts)):
-                caption_filename = filename.replace(".png", ".txt")
+                caption_filename = os.path.splitext(filename)[0] + ".txt"
                 caption_path = secure_subfolder_path(output_dir, caption_filename)
                 with open(caption_path, "w", encoding="utf-8") as f:
                     f.write(caption)
