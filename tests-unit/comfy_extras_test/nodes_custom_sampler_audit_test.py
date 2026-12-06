@@ -24,7 +24,7 @@ def test_s10_split_sigmas_denoise_zero_keeps_all_steps_high():
 def test_s10_split_sigmas_denoise_nonzero_unchanged(length):
     sigmas = torch.linspace(14.6, 0.0, length)
     steps = max(length - 1, 0)
-    for denoise in [i / 100 for i in range(101)]:
+    for denoise in [i / 100 for i in range(151)]:
         total_steps = round(steps * denoise)
         if total_steps == 0:
             continue
