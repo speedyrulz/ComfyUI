@@ -399,7 +399,7 @@ async def advise_report(args):
         await server.connect()
         reply = await ask_advisor(server, args, request)
     (report_dir / "advisor_reply.md").write_text(reply, encoding="utf-8")
-    print(reply)
+    print(reply)  # noqa: T201
 
 
 async def benchmark(args, graph, out_dir):
@@ -410,9 +410,9 @@ async def benchmark(args, graph, out_dir):
         loaders = find_loaders(graph, object_info)
         variants = [("baseline", {})] + ([parse_variant(v, loaders) for v in args.variant] if args.variant else auto_variants(loaders, gpus))
         if args.list:
-            print("GPUs:\n" + "\n".join(f"  gpu:{d['index']} {gpu_name(d)}" for d in gpus))
-            print("Loaders:\n" + "\n".join(f"  {l['label']}  ({l['class_type']} #{l['id']})" for l in loaders))
-            print("Variants:\n" + "\n".join(f"  {name}: {placement}" for name, placement in variants))
+            print("GPUs:\n" + "\n".join(f"  gpu:{d['index']} {gpu_name(d)}" for d in gpus))  # noqa: T201
+            print("Loaders:\n" + "\n".join(f"  {l['label']}  ({l['class_type']} #{l['id']})" for l in loaders))  # noqa: T201
+            print("Variants:\n" + "\n".join(f"  {name}: {placement}" for name, placement in variants))  # noqa: T201
             return
         if len(gpus) < 2 and len(variants) > 1:
             raise SystemExit("The server sees one GPU. Start it with --default-device N instead of --cuda-device N.")
@@ -421,7 +421,7 @@ async def benchmark(args, graph, out_dir):
             raise SystemExit(f"The server has no {', '.join(missing)} node.")
         keys = seed_inputs(graph)
         if not keys:
-            print("No seed inputs found, so warm runs will mostly hit the cache.")
+            print("No seed inputs found, so warm runs will mostly hit the cache.")  # noqa: T201
         seed = graph[keys[0][0]]["inputs"][keys[0][1]] if keys else 0
         primary = f"gpu:{gpus[0]['index']}"
 
@@ -430,7 +430,7 @@ async def benchmark(args, graph, out_dir):
         report = {"workflow": Path(args.workflow).name, "server": args.server, "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
                   "set": args.set, "runs": args.runs, "notes": args.notes, "gpus": gpus, "loaders": loaders, "variants": results}
         for i, (name, placement) in enumerate(variants, 1):
-            print(f"[{i}/{len(variants)}] {name}")
+            print(f"[{i}/{len(variants)}] {name}")  # noqa: T201
             idle_vram = await server.free(report.get("idle_vram"))
             if i == 1:
                 report["idle_vram"] = idle_vram
@@ -442,7 +442,7 @@ async def benchmark(args, graph, out_dir):
                     timeout = 3 * results[0]["cold"] + 60
                 run = await server.run(with_seed(variant_graph, keys, seed + k), timeout)
                 run["cold"] = k == 0
-                print(f"  {'cold' if k == 0 else 'warm'}: {seconds(run['total'])}" + (f"  failed: {run['error']}" if run["error"] else ""))
+                print(f"  {'cold' if k == 0 else 'warm'}: {seconds(run['total'])}" + (f"  failed: {run['error']}" if run["error"] else ""))  # noqa: T201
                 runs.append(run)
                 if run["error"]:
                     break
@@ -452,12 +452,12 @@ async def benchmark(args, graph, out_dir):
             results.append(variant)
             # written after every variant so a stopped sweep still leaves a report
             request = write_reports(report, out_dir)
-        print(f"\n{results_markdown(report)}\n\nReports written to {out_dir}")
+        print(f"\n{results_markdown(report)}\n\nReports written to {out_dir}")  # noqa: T201
         if args.advisor:
-            print("Asking the advisor model")
+            print("Asking the advisor model")  # noqa: T201
             reply = await ask_advisor(server, args, request)
             (out_dir / "advisor_reply.md").write_text(reply, encoding="utf-8")
-            print(f"\n{reply}")
+            print(f"\n{reply}")  # noqa: T201
 
 
 async def two_workers(args, graph, out_dir):
@@ -471,15 +471,15 @@ async def two_workers(args, graph, out_dir):
             raise SystemExit("Two-worker mode needs a seed input so every job runs.")
         seed = graph[keys[0][0]]["inputs"][keys[0][1]]
 
-        print("Warm-up run on each server")
+        print("Warm-up run on each server")  # noqa: T201
         await asyncio.gather(*(run_ok(s, with_seed(graph, keys, seed)) for s in servers))
 
-        print(f"{args.jobs} jobs on {servers[0].address}")
+        print(f"{args.jobs} jobs on {servers[0].address}")  # noqa: T201
         start = time.perf_counter()
         single_jobs = [(await run_ok(servers[0], with_seed(graph, keys, seed + 1 + k)))["total"] for k in range(args.jobs)]
         single = time.perf_counter() - start
 
-        print(f"{args.jobs} jobs across {len(servers)} servers, each taking the next job when it is free")
+        print(f"{args.jobs} jobs across {len(servers)} servers, each taking the next job when it is free")  # noqa: T201
         queue = asyncio.Queue()
         for k in range(args.jobs):
             queue.put_nowait(seed + 1 + args.jobs + k)
@@ -504,7 +504,7 @@ async def two_workers(args, graph, out_dir):
               f"\nSpeedup over this run: {single / parallel:.2f}x. Long queue: {steady:.2f} jobs per minute, {steady * statistics.median(single_jobs) / 60:.2f}x. The same seed gives a different image on each GPU."]
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "two_workers.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print("\n".join(lines) + f"\n\nReport written to {out_dir}")
+    print("\n".join(lines) + f"\n\nReport written to {out_dir}")  # noqa: T201
 
 
 def main():
