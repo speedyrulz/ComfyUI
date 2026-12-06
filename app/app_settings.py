@@ -30,8 +30,10 @@ class AppSettings():
     def save_settings(self, request, settings):
         file = self.user_manager.get_request_user_filepath(
             request, "comfy.settings.json")
-        with open(file, "w") as f:
+        tmp_file = file + ".tmp"
+        with open(tmp_file, "w") as f:
             f.write(json.dumps(settings, indent=4))
+        os.replace(tmp_file, file)
 
     def add_routes(self, routes):
         @routes.get("/settings")
@@ -49,8 +51,8 @@ class AppSettings():
 
         @routes.post("/settings")
         async def post_settings(request):
-            settings = self.get_settings(request)
             new_settings = await request.json()
+            settings = self.get_settings(request)
             self.save_settings(request, {**settings, **new_settings})
             return web.Response(status=200)
 
@@ -59,7 +61,8 @@ class AppSettings():
             setting_id = request.match_info.get("id", None)
             if not setting_id:
                 return web.Response(status=400)
+            value = await request.json()
             settings = self.get_settings(request)
-            settings[setting_id] = await request.json()
+            settings[setting_id] = value
             self.save_settings(request, settings)
             return web.Response(status=200)
