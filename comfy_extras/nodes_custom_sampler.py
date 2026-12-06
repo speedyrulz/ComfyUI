@@ -245,7 +245,7 @@ class SplitSigmasDenoise(io.ComfyNode):
     def execute(cls, sigmas, denoise) -> io.NodeOutput:
         steps = max(sigmas.shape[-1] - 1, 0)
         total_steps = round(steps * denoise)
-        sigmas1 = sigmas[:-(total_steps)]
+        sigmas1 = sigmas[:sigmas.shape[-1] - total_steps]
         sigmas2 = sigmas[-(total_steps + 1):]
         return io.NodeOutput(sigmas1, sigmas2)
 
@@ -1142,7 +1142,7 @@ class ManualSigmas(io.ComfyNode):
 
     @classmethod
     def execute(cls, sigmas) -> io.NodeOutput:
-        sigmas = re.findall(r"[-+]?(?:\d*\.*\d+)", sigmas)
+        sigmas = re.findall(r"[-+]?(?:\d*\.*\d+)(?:[eE][-+]?\d+)?", sigmas)
         sigmas = [float(i) for i in sigmas]
         sigmas = torch.FloatTensor(sigmas)
         return io.NodeOutput(sigmas)
