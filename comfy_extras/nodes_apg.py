@@ -5,8 +5,9 @@ from comfy_api.latest import ComfyExtension, io
 
 
 def project(v0, v1):
-    v1 = torch.nn.functional.normalize(v1, dim=[-1, -2, -3])
-    v0_parallel = (v0 * v1).sum(dim=[-1, -2, -3], keepdim=True) * v1
+    dims = list(range(1, v1.ndim))
+    v1 = torch.nn.functional.normalize(v1, dim=dims)
+    v0_parallel = (v0 * v1).sum(dim=dims, keepdim=True) * v1
     v0_orthogonal = v0 - v0_parallel
     return v0_parallel, v0_orthogonal
 
@@ -80,7 +81,7 @@ class APG(io.ComfyNode):
                 guidance = running_avg
 
             if norm_threshold > 0:
-                guidance_norm = guidance.norm(p=2, dim=[-1, -2, -3], keepdim=True)
+                guidance_norm = guidance.norm(p=2, dim=list(range(1, guidance.ndim)), keepdim=True)
                 scale = torch.minimum(
                     torch.ones_like(guidance_norm),
                     norm_threshold / guidance_norm
