@@ -84,6 +84,8 @@ class BOFTAdapter(WeightAdapterBase):
                     normed_q = q * alpha / q_norm
             # use float() to prevent unsupported type in .inverse()
             r = (I + normed_q).float() @ (I - normed_q).float().inverse()
+            if strength != 1:
+                r = r * strength + (1 - strength) * I
             r = r.to(weight)
             inp = org = weight
 
@@ -92,8 +94,6 @@ class BOFTAdapter(WeightAdapterBase):
                 bi = r[i]
                 g = 2
                 k = 2**i * r_b
-                if strength != 1:
-                    bi = bi * strength + (1 - strength) * I
                 inp = (
                     inp.unflatten(0, (-1, g, k))
                     .transpose(1, 2)

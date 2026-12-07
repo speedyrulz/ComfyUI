@@ -147,3 +147,17 @@ def test_c9_boft_dora_keeps_rotation(alpha, caplog):
         merged = _merge(BOFTAdapter(set(), (blocks, None, alpha, m)), weight, 1.0)
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
     torch.testing.assert_close(merged, plain * m / (_row_norm(plain) + EPS))
+
+
+@pytest.mark.parametrize("dtype,tol", [(torch.bfloat16, 5e-2), (torch.float16, 1e-2)])
+def test_boft_half_weight_strength(dtype, tol, caplog):
+    weight = _randn(8, 6, seed=11)
+    adapter = BOFTAdapter(set(), (_randn(2, 2, 4, 4, seed=12) * 0.3, None, None, None))
+    reference = _merge(adapter, weight, 0.5)
+    half = weight.to(dtype)
+    with caplog.at_level(logging.ERROR):
+        merged = _merge(adapter, half, 0.5)
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert merged.dtype == dtype
+    assert not torch.equal(merged, half)
+    torch.testing.assert_close(merged.float(), reference, atol=tol, rtol=tol)
