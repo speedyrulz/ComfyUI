@@ -234,6 +234,10 @@ class OFTAdapter(WeightAdapterBase):
                 r,
                 weight.view(block_num, block_size, *shape),
             ).view(-1, *shape)
+            if dora_scale is None:
+                lora_diff = strength * lora_diff
+            if rescale is not None:
+                lora_diff = (rescale * lora_diff).addcmul_(rescale - 1, weight)
             if dora_scale is not None:
                 weight = weight_decompose(
                     dora_scale,
@@ -245,7 +249,7 @@ class OFTAdapter(WeightAdapterBase):
                     function,
                 )
             else:
-                weight += function((strength * lora_diff).type(weight.dtype))
+                weight += function(lora_diff.type(weight.dtype))
         except Exception as e:
             logging.error("ERROR {} {} {}".format(self.name, key, e))
         return weight

@@ -2,6 +2,7 @@ import logging
 
 import pytest
 import torch
+import torch.nn.functional as F
 
 from comfy.cli_args import args as cli_args
 
@@ -76,6 +77,51 @@ def _oft(shape, rescale=True, dora_scale=None, alpha=None, seed=5):
     weight = _randn(*shape, seed=6)
     rho = _randn(shape[0], *[1] * (len(shape) - 1), seed=7).abs() + 0.5 if rescale else None
     return OFTAdapter(set(), (blocks, rho, alpha, dora_scale)), weight, blocks, rho
+
+
+def _oft_expected(weight, blocks, rho, strength):
+    rot = strength * _rotation(blocks) + (1 - strength) * torch.eye(weight.shape[0])
+    out = (rot @ weight.flatten(1)).reshape(weight.shape)
+    return out if rho is None else rho * out
+
+
+@pytest.mark.parametrize("strength", [1.0, 0.5])
+@pytest.mark.parametrize("shape", [(8, 6), (8, 6, 3, 3)])
+def test_c6_oft_rescale_applied(shape, strength):
+    adapter, weight, blocks, rho = _oft(shape)
+    torch.testing.assert_close(_merge(adapter, weight, strength), _oft_expected(weight, blocks, rho, strength))
+
+
+def test_c6_oft_rescale_matches_bypass():
+    adapter, weight, _, _ = _oft((8, 6))
+    x = _randn(1, 6, seed=8)
+    adapter.multiplier = 0.5
+    torch.testing.assert_close(F.linear(x, _merge(adapter, weight, 0.5)), adapter.g(F.linear(x, weight)))
+
+
+def test_c6_oft_rescale_bf16_weight():
+    adapter, weight, blocks, rho = _oft((8, 6))
+    weight = weight.to(torch.bfloat16)
+    merged = _merge(adapter, weight, 1.0)
+    assert merged.dtype == torch.bfloat16
+    torch.testing.assert_close(merged.float(), _oft_expected(weight.float(), blocks, rho, 1.0), atol=5e-2, rtol=2e-2)
+
+
+@pytest.mark.parametrize("strength", [1.0, 0.5])
+@pytest.mark.parametrize("shape", [(8, 6), (8, 6, 3, 3)])
+def test_c6_oft_without_rescale_unchanged(shape, strength):
+    adapter, weight, blocks, _ = _oft(shape, rescale=False)
+    torch.testing.assert_close(_merge(adapter, weight, strength), _oft_expected(weight, blocks, None, strength))
+
+
+@pytest.mark.parametrize("strength", [1.0, 0.5])
+def test_c6_oft_rescale_with_dora(strength):
+    # input-axis DoRA: a per-row rescale would cancel in an output-axis norm
+    m = _randn(1, 6, seed=9).abs() + 0.5
+    adapter, weight, blocks, rho = _oft((8, 6), dora_scale=m)
+    full = _oft_expected(weight, blocks, rho, 1.0)
+    expected = weight + strength * (full * m / (_col_norm(full) + EPS) - weight)
+    torch.testing.assert_close(_merge(adapter, weight, strength), expected)
 
 
 @pytest.mark.parametrize("alpha", [0, None])
