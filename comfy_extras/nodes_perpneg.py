@@ -13,7 +13,8 @@ def perp_neg(x, noise_pred_pos, noise_pred_neg, noise_pred_nocond, neg_scale, co
     pos = noise_pred_pos - noise_pred_nocond
     neg = noise_pred_neg - noise_pred_nocond
 
-    perp = neg - ((torch.mul(neg, pos).sum())/(torch.norm(pos)**2)) * pos
+    dims = list(range(1, pos.ndim))
+    perp = neg - ((torch.mul(neg, pos).sum(dim=dims, keepdim=True))/(torch.linalg.vector_norm(pos, dim=dims, keepdim=True)**2)) * pos
     perp_neg = perp * neg_scale
     cfg_result = noise_pred_nocond + cond_scale*(pos - perp_neg)
     return cfg_result
