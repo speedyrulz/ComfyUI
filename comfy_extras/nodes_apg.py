@@ -90,7 +90,7 @@ class APG(io.ComfyNode):
             guidance_parallel, guidance_orthogonal = project(guidance, cond)
             modified_guidance = guidance_orthogonal + eta * guidance_parallel
 
-            modified_cond = (uncond + modified_guidance) + (cond - uncond) / cond_scale
+            modified_cond = uncond + (modified_guidance * (cond_scale - 1) + (cond - uncond)) / cond_scale
 
             return [modified_cond, uncond] + args["conds_out"][2:]
 
