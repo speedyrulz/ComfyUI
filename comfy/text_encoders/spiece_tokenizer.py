@@ -33,7 +33,7 @@ class SPieceTokenizer:
             special_tokens_pattern = '|'.join(re.escape(token) for token in self.special_tokens.keys())
             if special_tokens_pattern and re.search(special_tokens_pattern, string):
                 parts = re.split(f'({special_tokens_pattern})', string)
-                result = []
+                result = [self.tokenizer.bos_id()] if self.add_bos else []
                 for part in parts:
                     if not part:
                         continue
@@ -42,6 +42,8 @@ class SPieceTokenizer:
                     else:
                         encoded = self.tokenizer.encode(part, add_bos=False, add_eos=False)
                         result.extend(encoded)
+                if self.add_eos:
+                    result.append(self.tokenizer.eos_id())
                 return {"input_ids": result}
 
         out = self.tokenizer.encode(string)
