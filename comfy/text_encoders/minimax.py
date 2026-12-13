@@ -136,6 +136,7 @@ class PH3ImageQwen3VL(MiniMaxQwen3VL):
 
     def forward(self, *args, apply_connector=True, **kwargs):
         out = super().forward(*args, **kwargs)
+        out[1][:, -1] = out[0]  # The P-H3 connector expects the normalized final layer.
         if not apply_connector:  # the prefix cache joins prefix and suffix states first: the connector replaces token 0 with a sink
             return out
         return (out[0], self.text_connector(out[1])) + tuple(out[2:])
