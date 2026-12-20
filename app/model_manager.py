@@ -1,4 +1,5 @@
 import os
+import asyncio
 import base64
 import json
 import time
@@ -10,6 +11,13 @@ from aiohttp import web
 from PIL import Image
 from io import BytesIO
 from folder_paths import map_legacy, filter_files_extensions, filter_files_content_types
+
+
+def encode_webp(image) -> bytes:
+    with Image.open(image) as img:
+        img_bytes = BytesIO()
+        img.save(img_bytes, format="WEBP")
+        return img_bytes.getvalue()
 
 
 class ModelFileManager:
@@ -94,13 +102,11 @@ class ModelFileManager:
                 return web.Response(status=403)
 
             try:
-                with Image.open(default_preview) as img:
-                    img_bytes = BytesIO()
-                    img.save(img_bytes, format="WEBP")
-                    img_bytes.seek(0)
-                    return web.Response(body=img_bytes.getvalue(), content_type="image/webp")
-            except:
+                # WEBP encoding takes 0.1-1 s for a typical preview: keep it off the event loop.
+                webp = await asyncio.to_thread(encode_webp, default_preview)
+            except Exception:
                 return web.Response(status=404)
+            return web.Response(body=webp, content_type="image/webp")
 
     def get_model_file_list(self, folder_name: str):
         folder_name = map_legacy(folder_name)
