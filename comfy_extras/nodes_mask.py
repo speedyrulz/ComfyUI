@@ -333,7 +333,8 @@ class FeatherMask(IO.ComfyNode):
         ramp_dtype = torch.float64 if output.dtype == torch.float64 else torch.float32
 
         def ramp(n):
-            return (torch.arange(1, n + 1, dtype=torch.float64, device=output.device) / n).to(ramp_dtype)
+            # float64 on the CPU (MPS has no float64), rounded like the old Python scalars
+            return (torch.arange(1, n + 1, dtype=torch.float64) / n).to(device=output.device, dtype=ramp_dtype)
 
         if left > 0:
             output[:, :, :left] *= ramp(left)

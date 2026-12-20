@@ -143,6 +143,33 @@ def test_signature_missing_ancestor_is_never_equal(node_classes):
     assert asyncio.run(build()).get_data_key("5") != asyncio.run(build()).get_data_key("5")
 
 
+class ObjectIsChanged:
+    async def get(self, node_id):
+        return object() if node_id == "1" else None
+
+
+def test_signature_unhashable_ancestor_keeps_siblings_apart(node_classes):
+    # Two identical siblings of an ancestor whose IS_CHANGED value cannot be hashed:
+    # the old algorithm never let their keys compare equal, so neither may the memoized one.
+    prompt = FakePrompt({
+        "1": {"class_type": "AuditPlain", "inputs": {"a": 1}},
+        "2": {"class_type": "AuditPlain", "inputs": {"in": ["1", 0]}},
+        "3": {"class_type": "AuditPlain", "inputs": {"in": ["1", 0]}},
+    })
+    ids = list(prompt.nodes)
+    is_changed = ObjectIsChanged()
+
+    async def build(cls):
+        keys = cls(prompt, ids, is_changed)
+        await keys.add_keys(ids)
+        return keys
+
+    old = asyncio.run(build(ReferenceSignature))
+    new = asyncio.run(build(CacheKeySetInputSignature))
+    assert old.get_data_key("2") != old.get_data_key("3")
+    assert new.get_data_key("2") != new.get_data_key("3")
+
+
 def _old_string_to_seed(data):
     crc = 0xFFFFFFFF
     for byte in data:

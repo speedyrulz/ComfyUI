@@ -67,6 +67,13 @@ def to_hashable(obj):
         # TODO - Support other objects like tensors?
         return Unhashable()
 
+def _contains_unhashable(obj):
+    if isinstance(obj, Unhashable):
+        return True
+    if isinstance(obj, (frozenset, tuple)):
+        return any(_contains_unhashable(i) for i in obj)
+    return False
+
 class CacheKeySetID(CacheKeySet):
     def __init__(self, dynprompt, node_ids, is_changed_cache):
         super().__init__(dynprompt, node_ids, is_changed_cache)
@@ -127,7 +134,9 @@ class CacheKeySetInputSignature(CacheKeySet):
                     parts.append((key, inputs[key][0], inputs[key][1]))
                 else:
                     parts.append(to_hashable((key, inputs[key])))
-            self.immediate_signatures[node_id] = parts
+            # Unhashable placeholders must stay distinct per signature, as before.
+            if not any(_contains_unhashable(p) for p in parts):
+                self.immediate_signatures[node_id] = parts
         # Links are resolved per root node, the rest was hashed once.
         return frozenset(zip(itertools.count(), [to_hashable((p[0], ("ANCESTOR", ancestor_order_mapping[p[1]], p[2]))) if type(p) is tuple else p for p in parts]))
 
