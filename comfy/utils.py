@@ -1132,10 +1132,14 @@ def lanczos(samples, width, height):
     #the below API is strict and expects grayscale to be squeezed
     if samples.ndim == 4:
         samples = samples.squeeze(1) if samples.shape[1] == 1 else samples.movedim(1, -1)
-    images = [Image.fromarray(np.clip(255. * image.cpu().numpy(), 0, 255).astype(np.uint8)) for image in samples]
-    images = [image.resize((width, height), resample=Image.Resampling.LANCZOS) for image in images]
-    images = [torch.from_numpy(t).movedim(-1, 0) if (t := np.array(image).astype(np.float32) / 255.0).ndim == 3 else torch.from_numpy(t) for image in images]
-    result = torch.stack(images)
+    result = None
+    for i, sample in enumerate(samples):
+        image = Image.fromarray(np.clip(255. * sample.cpu().numpy(), 0, 255).astype(np.uint8))
+        image = image.resize((width, height), resample=Image.Resampling.LANCZOS)
+        t = torch.from_numpy(t).movedim(-1, 0) if (t := np.array(image).astype(np.float32) / 255.0).ndim == 3 else torch.from_numpy(t)
+        if result is None:
+            result = torch.empty((len(samples),) + t.shape, dtype=t.dtype)
+        result[i] = t
     return result.to(samples.device, samples.dtype)
 
 def common_upscale(samples, width, height, upscale_method, crop):

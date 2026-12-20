@@ -37,7 +37,8 @@ def add_exchange_cache(dest, cache_in, new_input, dim=2):
             lead_in_dest.add_(lead_in_source)
         body, new_input = split2(new_input, dest.shape[dim], dim)
         dest.add_(body)
-    return torch_cat_if_needed([cache_in, new_input], dim=dim)
+    cache = torch_cat_if_needed([cache_in, new_input], dim=dim)
+    return cache.clone() if cache is new_input else cache
 
 class Encoder(nn.Module):
     r"""
