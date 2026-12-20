@@ -447,7 +447,6 @@ class AutoencoderKLCogVideoX(nn.Module):
             temporal_compression_ratio=temporal_compression_ratio,
         )
 
-        self.num_latent_frames_batch_size = 2
         self.num_sample_frames_batch_size = 8
 
     def encode(self, x):
@@ -474,21 +473,6 @@ class AutoencoderKLCogVideoX(nn.Module):
 
     def decode(self, z):
         return self._decode_rolling(z)
-
-    def _decode_batched(self, z):
-        """Original batched decode - processes 2 latent frames through full decoder."""
-        t = z.shape[2]
-        frame_batch = self.num_latent_frames_batch_size
-        num_batches = max(t // frame_batch, 1)
-        conv_cache = None
-        dec = []
-        for i in range(num_batches):
-            remaining = t % frame_batch
-            start = frame_batch * i + (0 if i == 0 else remaining)
-            end = frame_batch * (i + 1) + remaining
-            chunk, conv_cache = self.decoder(z[:, :, start:end], conv_cache=conv_cache)
-            dec.append(chunk.cpu())
-        return torch.cat(dec, dim=2).to(z.device)
 
     def _decode_rolling(self, z):
         """Rolling decode - processes low-res layers on full tensor, then rolls

@@ -219,25 +219,6 @@ class T2IFinalLayer(nn.Module):
         return x
 
 
-class MaskFinalLayer(nn.Module):
-    """
-    The final layer of PixArt.
-    """
-    def __init__(self, final_hidden_size, c_emb_size, patch_size, out_channels, dtype=None, device=None, operations=None):
-        super().__init__()
-        self.norm_final = operations.LayerNorm(final_hidden_size, elementwise_affine=False, eps=1e-6, dtype=dtype, device=device)
-        self.linear = operations.Linear(final_hidden_size, patch_size * patch_size * out_channels, bias=True, dtype=dtype, device=device)
-        self.adaLN_modulation = nn.Sequential(
-            nn.SiLU(),
-            operations.Linear(c_emb_size, 2 * final_hidden_size, bias=True, dtype=dtype, device=device)
-        )
-    def forward(self, x, t):
-        shift, scale = self.adaLN_modulation(t).chunk(2, dim=1)
-        x = modulate(self.norm_final(x), shift, scale)
-        x = self.linear(x)
-        return x
-
-
 class DecoderLayer(nn.Module):
     """
     The final layer of PixArt.
@@ -286,36 +267,6 @@ class SizeEmbedder(TimestepEmbedder):
         return s_emb
 
 
-class LabelEmbedder(nn.Module):
-    """
-    Embeds class labels into vector representations. Also handles label dropout for classifier-free guidance.
-    """
-    def __init__(self, num_classes, hidden_size, dropout_prob, dtype=None, device=None, operations=None):
-        super().__init__()
-        use_cfg_embedding = dropout_prob > 0
-        self.embedding_table = operations.Embedding(num_classes + use_cfg_embedding, hidden_size, dtype=dtype, device=device),
-        self.num_classes = num_classes
-        self.dropout_prob = dropout_prob
-
-    def token_drop(self, labels, force_drop_ids=None):
-        """
-        Drops labels to enable classifier-free guidance.
-        """
-        if force_drop_ids is None:
-            drop_ids = torch.rand(labels.shape[0]).cuda() < self.dropout_prob
-        else:
-            drop_ids = force_drop_ids == 1
-        labels = torch.where(drop_ids, self.num_classes, labels)
-        return labels
-
-    def forward(self, labels, train, force_drop_ids=None):
-        use_dropout = self.dropout_prob > 0
-        if (train and use_dropout) or (force_drop_ids is not None):
-            labels = self.token_drop(labels, force_drop_ids)
-        embeddings = self.embedding_table(labels)
-        return embeddings
-
-
 class CaptionEmbedder(nn.Module):
     """
     Embeds class labels into vector representations. Also handles label dropout for classifier-free guidance.
@@ -348,39 +299,3 @@ class CaptionEmbedder(nn.Module):
             caption = self.token_drop(caption, force_drop_ids)
         caption = self.y_proj(caption)
         return caption
-
-
-class CaptionEmbedderDoubleBr(nn.Module):
-    """
-    Embeds class labels into vector representations. Also handles label dropout for classifier-free guidance.
-    """
-    def __init__(self, in_channels, hidden_size, uncond_prob, act_layer=nn.GELU(approximate='tanh'), token_num=120, dtype=None, device=None, operations=None):
-        super().__init__()
-        self.proj = Mlp(
-            in_features=in_channels, hidden_features=hidden_size, out_features=hidden_size, act_layer=act_layer,
-            dtype=dtype, device=device, operations=operations,
-        )
-        self.embedding = nn.Parameter(torch.randn(1, in_channels) / 10 ** 0.5)
-        self.y_embedding = nn.Parameter(torch.randn(token_num, in_channels) / 10 ** 0.5)
-        self.uncond_prob = uncond_prob
-
-    def token_drop(self, global_caption, caption, force_drop_ids=None):
-        """
-        Drops labels to enable classifier-free guidance.
-        """
-        if force_drop_ids is None:
-            drop_ids = torch.rand(global_caption.shape[0]).cuda() < self.uncond_prob
-        else:
-            drop_ids = force_drop_ids == 1
-        global_caption = torch.where(drop_ids[:, None], self.embedding, global_caption)
-        caption = torch.where(drop_ids[:, None, None, None], self.y_embedding, caption)
-        return global_caption, caption
-
-    def forward(self, caption, train, force_drop_ids=None):
-        assert caption.shape[2: ] == self.y_embedding.shape
-        global_caption = caption.mean(dim=2).squeeze()
-        use_dropout = self.uncond_prob > 0
-        if (train and use_dropout) or (force_drop_ids is not None):
-            global_caption, caption = self.token_drop(global_caption, caption, force_drop_ids)
-        y_embed = self.proj(global_caption)
-        return y_embed, caption

@@ -24,7 +24,7 @@ def sinusoidal_embedding_1d(dim, position):
 
     # calculation
     sinusoid = torch.outer(
-        position, torch.pow(10000, -torch.arange(half).to(position).div(half)))
+        position, torch.pow(10000, -torch.arange(half, dtype=position.dtype, device=position.device).div(half)))
     x = torch.cat([torch.cos(sinusoid), torch.sin(sinusoid)], dim=1)
     return x
 
@@ -1267,7 +1267,7 @@ class FramePackMotioner(nn.Module):
 
     def forward(self, motion_latents, rope_embedder, add_last_motion=2):
         lat_height, lat_width = motion_latents.shape[3], motion_latents.shape[4]
-        padd_lat = torch.zeros(motion_latents.shape[0], 16, sum(self.zip_frame_buckets), lat_height, lat_width).to(device=motion_latents.device, dtype=motion_latents.dtype)
+        padd_lat = torch.zeros(motion_latents.shape[0], 16, sum(self.zip_frame_buckets), lat_height, lat_width, device=motion_latents.device, dtype=motion_latents.dtype)
         overlap_frame = min(padd_lat.shape[2], motion_latents.shape[2])
         if overlap_frame > 0:
             padd_lat[:, :, -overlap_frame:] = motion_latents[:, :, -overlap_frame:]
