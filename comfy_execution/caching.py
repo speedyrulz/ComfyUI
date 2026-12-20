@@ -131,14 +131,15 @@ class CacheKeySetInputSignature(CacheKeySet):
             inputs = node["inputs"]
             for key in sorted(inputs.keys()):
                 if is_link(inputs[key]):
-                    parts.append((key, inputs[key][0], inputs[key][1]))
+                    parts.append((to_hashable(key), inputs[key][0], inputs[key][1]))
                 else:
                     parts.append(to_hashable((key, inputs[key])))
             # Unhashable placeholders must stay distinct per signature, as before.
             if not any(_contains_unhashable(p) for p in parts):
                 self.immediate_signatures[node_id] = parts
-        # Links are resolved per root node, the rest was hashed once.
-        return frozenset(zip(itertools.count(), [to_hashable((p[0], ("ANCESTOR", ancestor_order_mapping[p[1]], p[2]))) if type(p) is tuple else p for p in parts]))
+        # Links are resolved per root node, the rest was hashed once. Links are built directly in
+        # to_hashable's form of (key, ("ANCESTOR", index, output)), as this runs for every ancestor of every node.
+        return frozenset(zip(itertools.count(), [frozenset(((0, p[0]), (1, frozenset(((0, "ANCESTOR"), (1, ancestor_order_mapping[p[1]]), (2, p[2])))))) if type(p) is tuple else p for p in parts]))
 
     # This function returns a list of all ancestors of the given node. The order of the list is
     # deterministic based on which specific inputs the ancestor is connected by.
