@@ -55,8 +55,7 @@ def test_blur_sharpen_radius_larger_than_image(node):
 
 
 def test_blur_small_radius_matches_reflect_padding():
-    torch.manual_seed(0)
-    image = torch.rand(1, 16, 16, 3)
+    image = torch.rand(1, 16, 16, 3, generator=torch.Generator().manual_seed(0))
     out = nodes_post_processing.Blur.execute(image, 3, 1.0).result[0]
     kernel = nodes_post_processing.gaussian_kernel(7, 1.0, device=image.device, dtype=image.dtype).repeat(3, 1, 1).unsqueeze(1)
     padded = torch.nn.functional.pad(image.movedim(-1, 1), (3, 3, 3, 3), "reflect")
@@ -117,11 +116,12 @@ def test_resize_image_mask_extreme_aspect_never_empty():
     assert out.shape[1] >= 1 and out.shape[2] >= 1
 
 
-def test_json_extract_string_non_string_values_are_json():
-    text = '{"a": true, "b": {"c": 1}, "d": "x", "e": null, "f": 1.5, "g": "é"}'
+def test_json_extract_string_objects_and_arrays_are_json():
+    text = '{"a": true, "b": {"c": 1}, "h": [1, "é"], "d": "x", "e": null, "f": 1.5, "g": "é"}'
     extract = lambda key: nodes_string.JsonExtractString.execute(text, key).result[0]
-    assert extract("a") == "true"
+    assert extract("a") == "True"
     assert extract("b") == '{"c": 1}'
+    assert extract("h") == '[1, "é"]'
     assert extract("d") == "x"
     assert extract("e") == ""
     assert extract("f") == "1.5"
