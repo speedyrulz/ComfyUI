@@ -1558,7 +1558,9 @@ class VideoFromComponents(VideoInput):
         duration: float | None = None,
         strict_duration: bool = True,
     ) -> VideoInput | None:
-        if self.get_duration() < start_time + duration:
+        start_time = start_time or 0
+        duration = duration or 0
+        if strict_duration and duration and self.get_duration() < start_time + duration:
             return None
         #TODO Consider tracking duration and trimming at time of save?
         return VideoFromFile(self.get_stream_source(), start_time=start_time, duration=duration)
