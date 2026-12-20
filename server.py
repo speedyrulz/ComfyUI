@@ -454,18 +454,15 @@ class PromptServer():
 
             return type_dir, dir_type
 
-        def compare_image_hash(filepath, image):
+        def compare_image_hash(filepath, image_hash):
             hasher = node_helpers.hasher()
 
             # function to compare hashes of two images to see if it already exists, fix to #3465
             if os.path.exists(filepath):
                 a = hasher()
-                b = hasher()
                 with open(filepath, "rb") as f:
                     a.update(f.read())
-                    b.update(image.file.read())
-                    image.file.seek(0)
-                return a.hexdigest() == b.hexdigest()
+                return a.hexdigest() == image_hash
             return False
 
         def image_upload(post, image_save_function=None):
@@ -502,8 +499,12 @@ class PromptServer():
                     pass
                 else:
                     i = 1
+                    image_hash = None
                     while os.path.exists(filepath):
-                        if compare_image_hash(filepath, image): #compare hash to prevent saving of duplicates with same name, fix for #3465
+                        if image_hash is None:
+                            image_hash = node_helpers.hasher()(image.file.read()).hexdigest()
+                            image.file.seek(0)
+                        if compare_image_hash(filepath, image_hash): #compare hash to prevent saving of duplicates with same name, fix for #3465
                             image_is_duplicate = True
                             break
                         filename = f"{split[0]} ({i}){split[1]}"
@@ -1440,7 +1441,12 @@ class PromptServer():
         message.extend(data)
         return message
 
+    def has_send_target(self, sid=None):
+        return bool(self.sockets) if sid is None else sid in self.sockets
+
     async def send_image(self, image_data, sid=None):
+        if not self.has_send_target(sid):
+            return
         image_type = image_data[0]
         image = image_data[1]
         max_size = image_data[2]
@@ -1465,6 +1471,8 @@ class PromptServer():
         await self.send_bytes(BinaryEventTypes.PREVIEW_IMAGE, preview_bytes, sid=sid)
 
     async def send_image_with_metadata(self, image_data, metadata=None, sid=None):
+        if not self.has_send_target(sid):
+            return
         image_type = image_data[0]
         image = image_data[1]
         max_size = image_data[2]

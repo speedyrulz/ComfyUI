@@ -32,11 +32,6 @@ The ComfyUI frontend is shipped in a pip package so it needs to be updated separ
 def parse_version(version: str) -> tuple[int, int, int]:
         return tuple(map(int, version.split(".")))
 
-def is_valid_version(version: str) -> bool:
-    """Validate if a string is a valid semantic version (X.Y.Z format)."""
-    pattern = r"^(\d+)\.(\d+)\.(\d+)$"
-    return bool(re.match(pattern, version))
-
 def get_required_frontend_version():
     return get_required_packages_versions().get("comfyui-frontend-package", None)
 

@@ -5,7 +5,7 @@ import inspect
 from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field, fields
 from enum import Enum
 from typing import Any, Callable, Literal, TypedDict, TypeVar, TYPE_CHECKING
 from typing_extensions import NotRequired, final
@@ -2277,7 +2277,11 @@ class _ComfyNodeBaseInternal(_ComfyNodeInternal):
     def GET_NODE_INFO_V1(cls) -> dict[str, Any]:
         schema = cls.GET_SCHEMA()
         info = schema.get_v1_info(cls)
-        return asdict(info)
+        out = {f.name: getattr(info, f.name) for f in fields(info)}
+        # these can reference lists/dicts owned by the cached schema
+        for key in ("input", "search_aliases", "price_badge"):
+            out[key] = copy.deepcopy(out[key])
+        return out
 
     _DESCRIPTION = None
     @final
