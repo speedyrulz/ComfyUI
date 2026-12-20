@@ -19,6 +19,7 @@ import comfy.sd  # noqa: E402
 import comfy.sd1_clip  # noqa: E402
 import comfy.utils  # noqa: E402
 import nodes  # noqa: E402
+from comfy_extras import nodes_post_processing  # noqa: E402
 from comfy.ldm.lightricks.vae.causal_conv3d import CausalConv3d  # noqa: E402
 from comfy.text_encoders.lt import LTXAVTEModel  # noqa: E402
 from comfy.weight_adapter.loha import LoHaAdapter  # noqa: E402
@@ -243,3 +244,28 @@ def test_image_pad_for_outpaint_fills_in_one_step():
         out = nodes.ImagePadForOutpaint().expand_image(image, 64, 64, 64, 64, 0)[0]
     assert torch.equal(out, expected)
     assert tracker.peak < 1.5 * _nbytes(expected), tracker.peak / _nbytes(expected)
+
+
+@pytest.mark.parametrize("shape", [(16, 128, 160, 3), (16, 128, 160)], ids=["image", "mask"])
+@pytest.mark.parametrize("node", ["blur", "sharpen"])
+def test_blur_and_sharpen_filter_one_frame_at_a_time(node, shape):
+    image = torch.rand(shape, generator=torch.Generator().manual_seed(6))
+    x = image.movedim(-1, 1) if image.ndim == 4 else image.unsqueeze(1)
+    kernel = nodes_post_processing.gaussian_kernel(5, 1.0)
+    if node == "sharpen":
+        kernel = kernel * -10.0
+        kernel[2, 2] = kernel[2, 2] - kernel.sum() + 1.0
+    kernel = kernel.repeat(x.shape[1], 1, 1).unsqueeze(1)
+    expected = torch.nn.functional.conv2d(torch.nn.functional.pad(x, (2,) * 4, "reflect"), kernel, padding=2, groups=x.shape[1])[:, :, 2:-2, 2:-2]
+    if node == "sharpen":
+        expected = expected.clamp(0, 1)
+    expected = expected.movedim(1, -1) if image.ndim == 4 else expected.squeeze(1)
+
+    with PeakTracker() as tracker:
+        if node == "blur":
+            out = nodes_post_processing.Blur.execute(image, 2, 1.0).result[0]
+        else:
+            out = nodes_post_processing.Sharpen.execute(image, 2, 1.0, 1.0).result[0]
+    assert torch.equal(out, expected)
+    # the sliced input and the output, plus one frame's temporaries
+    assert tracker.peak < 2.5 * _nbytes(image), tracker.peak / _nbytes(image)
