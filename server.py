@@ -512,7 +512,9 @@ class PromptServer():
 
                 if not image_is_duplicate:
                     if image_save_function is not None:
-                        image_save_function(image, post, filepath)
+                        error = image_save_function(image, post, filepath)
+                        if isinstance(error, web.Response):
+                            return error, None, None
                     else:
                         with open(filepath, "wb") as f:
                             f.write(image.file.read())
@@ -561,8 +563,19 @@ class PromptServer():
         async def upload_mask(request):
             post = await request.post()
 
+            def is_within(path, directory):
+                try:
+                    return os.path.commonpath((os.path.abspath(path), directory)) == directory
+                except ValueError:  # different drives on Windows
+                    return False
+
             def image_save_function(image, post, filepath):
-                original_ref = json.loads(post.get("original_ref"))
+                try:
+                    original_ref = json.loads(post.get("original_ref"))
+                except (TypeError, ValueError):
+                    return web.Response(status=400)
+                if not isinstance(original_ref, dict) or not isinstance(original_ref.get("filename"), str):
+                    return web.Response(status=400)
                 filename, output_dir = folder_paths.annotated_filepath(original_ref['filename'])
 
                 if not filename:
@@ -581,25 +594,31 @@ class PromptServer():
 
                 if original_ref.get("subfolder", "") != "":
                     full_output_dir = os.path.join(output_dir, original_ref["subfolder"])
-                    if os.path.commonpath((os.path.abspath(full_output_dir), output_dir)) != output_dir:
+                    if not is_within(full_output_dir, output_dir):
                         return web.Response(status=403)
                     output_dir = full_output_dir
 
                 file = os.path.join(output_dir, filename)
 
-                if os.path.isfile(file):
-                    with Image.open(file) as original_pil:
-                        metadata = PngInfo()
-                        if hasattr(original_pil,'text'):
-                            for key in original_pil.text:
-                                metadata.add_text(key, original_pil.text[key])
-                        original_pil = original_pil.convert('RGBA')
-                        mask_pil = Image.open(image.file).convert('RGBA')
+                # a drive or root in filename makes join drop output_dir
+                if not is_within(file, os.path.abspath(output_dir)):
+                    return web.Response(status=403)
 
-                        # alpha copy
-                        new_alpha = mask_pil.getchannel('A')
-                        original_pil.putalpha(new_alpha)
-                        original_pil.save(filepath, compress_level=4, pnginfo=metadata)
+                if not os.path.isfile(file):
+                    return web.Response(status=404)
+
+                with Image.open(file) as original_pil:
+                    metadata = PngInfo()
+                    if hasattr(original_pil,'text'):
+                        for key in original_pil.text:
+                            metadata.add_text(key, original_pil.text[key])
+                    original_pil = original_pil.convert('RGBA')
+                    mask_pil = Image.open(image.file).convert('RGBA')
+
+                    # alpha copy
+                    new_alpha = mask_pil.getchannel('A')
+                    original_pil.putalpha(new_alpha)
+                    original_pil.save(filepath, compress_level=4, pnginfo=metadata)
 
             return image_upload(post, image_save_function)
 
