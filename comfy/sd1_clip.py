@@ -65,7 +65,7 @@ class ClipTokenWeightEncoder:
         if (len(output) == 0):
             r = (out[-1:].to(device=model_management.intermediate_device()), first_pooled)
         else:
-            r = (torch.cat(output, dim=-2).to(device=model_management.intermediate_device()), first_pooled)
+            r = ((output[0] if len(output) == 1 and not has_weights else torch.cat(output, dim=-2)).to(device=model_management.intermediate_device()), first_pooled)
 
         if len(o) > 2:
             extra = {}

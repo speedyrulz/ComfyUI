@@ -193,7 +193,8 @@ class LTXAVTEModel(torch.nn.Module):
 
         if self.text_projection_type == "single_linear":
             out = out.movedim(1, -1).to(self.execution_device)
-            out = 8.0 * (out - out.mean(dim=(1, 2), keepdim=True)) / (out.amax(dim=(1, 2), keepdim=True) - out.amin(dim=(1, 2), keepdim=True) + 1e-6)
+            scale = out.amax(dim=(1, 2), keepdim=True) - out.amin(dim=(1, 2), keepdim=True) + 1e-6
+            out = (out - out.mean(dim=(1, 2), keepdim=True)).mul_(8.0).div_(scale)
             out = out.reshape((out.shape[0], out.shape[1], -1))
             out = self.text_embedding_projection(out)
 
