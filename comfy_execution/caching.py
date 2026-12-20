@@ -4,7 +4,8 @@ import itertools
 import logging
 import time
 import torch
-from typing import Sequence, Mapping, Dict
+from collections.abc import Sequence, Mapping
+from typing import Dict
 from comfy.model_patcher import is_model_patcher_output
 from comfy.system_memory import virtual_memory_available
 from comfy_execution.graph import DynamicPrompt
@@ -86,6 +87,7 @@ class CacheKeySetInputSignature(CacheKeySet):
         super().__init__(dynprompt, node_ids, is_changed_cache)
         self.dynprompt = dynprompt
         self.is_changed_cache = is_changed_cache
+        self.immediate_signatures = {}
 
     def include_node_id_in_input(self) -> bool:
         return False
@@ -101,32 +103,33 @@ class CacheKeySetInputSignature(CacheKeySet):
             self.subcache_keys[node_id] = (node_id, node["class_type"])
 
     async def get_node_signature(self, dynprompt, node_id):
-        signature = []
         ancestors, order_mapping = self.get_ordered_ancestry(dynprompt, node_id)
-        signature.append(await self.get_immediate_node_signature(dynprompt, node_id, order_mapping))
+        signature = [await self.get_immediate_node_signature(dynprompt, node_id, order_mapping)]
         for ancestor_id in ancestors:
             signature.append(await self.get_immediate_node_signature(dynprompt, ancestor_id, order_mapping))
-        return to_hashable(signature)
+        return frozenset(zip(itertools.count(), signature))
 
     async def get_immediate_node_signature(self, dynprompt, node_id, ancestor_order_mapping):
         if not dynprompt.has_node(node_id):
             # This node doesn't exist -- we can't cache it.
-            return [float("NaN")]
-        node = dynprompt.get_node(node_id)
-        class_type = node["class_type"]
-        class_def = nodes.NODE_CLASS_MAPPINGS[class_type]
-        signature = [class_type, await self.is_changed_cache.get(node_id)]
-        if self.include_node_id_in_input() or (hasattr(class_def, "NOT_IDEMPOTENT") and class_def.NOT_IDEMPOTENT) or include_unique_id_in_input(class_type):
-            signature.append(node_id)
-        inputs = node["inputs"]
-        for key in sorted(inputs.keys()):
-            if is_link(inputs[key]):
-                (ancestor_id, ancestor_socket) = inputs[key]
-                ancestor_index = ancestor_order_mapping[ancestor_id]
-                signature.append((key,("ANCESTOR", ancestor_index, ancestor_socket)))
-            else:
-                signature.append((key, inputs[key]))
-        return signature
+            return to_hashable([float("NaN")])
+        parts = self.immediate_signatures.get(node_id)
+        if parts is None:
+            node = dynprompt.get_node(node_id)
+            class_type = node["class_type"]
+            class_def = nodes.NODE_CLASS_MAPPINGS[class_type]
+            parts = [to_hashable(class_type), to_hashable(await self.is_changed_cache.get(node_id))]
+            if self.include_node_id_in_input() or (hasattr(class_def, "NOT_IDEMPOTENT") and class_def.NOT_IDEMPOTENT) or include_unique_id_in_input(class_type):
+                parts.append(to_hashable(node_id))
+            inputs = node["inputs"]
+            for key in sorted(inputs.keys()):
+                if is_link(inputs[key]):
+                    parts.append((key, inputs[key][0], inputs[key][1]))
+                else:
+                    parts.append(to_hashable((key, inputs[key])))
+            self.immediate_signatures[node_id] = parts
+        # Links are resolved per root node, the rest was hashed once.
+        return frozenset(zip(itertools.count(), [to_hashable((p[0], ("ANCESTOR", ancestor_order_mapping[p[1]], p[2]))) if type(p) is tuple else p for p in parts]))
 
     # This function returns a list of all ancestors of the given node. The order of the list is
     # deterministic based on which specific inputs the ancestor is connected by.

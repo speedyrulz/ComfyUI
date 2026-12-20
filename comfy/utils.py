@@ -36,6 +36,7 @@ from einops import rearrange
 from comfy.cli_args import args
 import json
 import time
+import zlib
 import threading
 import warnings
 
@@ -1267,10 +1268,11 @@ def tiled_scale_multidim(samples, function, tile=(64, 64), overlap=8, upscale_am
                 feather = round(get_scale(d - 2, overlap[d - 2]))
                 if feather >= mask.shape[d]:
                     continue
-                for t in range(feather):
-                    a = (t + 1) / feather
-                    mask.narrow(d, t, 1).mul_(a)
-                    mask.narrow(d, mask.shape[d] - 1 - t, 1).mul_(a)
+                ramp = (torch.arange(1, feather + 1, dtype=torch.float64) / feather).to(device=output_device, dtype=mask.dtype)
+                ramp_shape = [1] * mask.ndim
+                ramp_shape[d] = feather
+                mask.narrow(d, 0, feather).mul_(ramp.view(ramp_shape))
+                mask.narrow(d, mask.shape[d] - feather, feather).mul_(ramp.flip(0).view(ramp_shape))
 
             o = out
             o_d = out_div
@@ -1532,6 +1534,8 @@ def convert_old_quants(state_dict, model_prefix="", metadata={}):
     return state_dict, metadata
 
 def string_to_seed(data):
+    if isinstance(data, bytes) or (isinstance(data, str) and data.isascii()):
+        return zlib.crc32(data if isinstance(data, bytes) else data.encode("ascii"))
     crc = 0xFFFFFFFF
     for byte in data:
         if isinstance(byte, str):
