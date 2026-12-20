@@ -74,18 +74,18 @@ class CausalConv3d(nn.Module):
 
         needs_caching = not is_end
         if needs_caching and cache_length == 0:
-            self.temporal_cache_state[tid] = (x[:, :, :0, :, :], False)
+            self.temporal_cache_state[tid] = (x[:, :, :0, :, :].clone(), False)
             needs_caching = False
         if needs_caching and x.shape[2] >= cache_length:
             needs_caching = False
-            self.temporal_cache_state[tid] = (x[:, :, -cache_length:, :, :], False)
+            self.temporal_cache_state[tid] = (x[:, :, -cache_length:, :, :].clone(), False)
 
         x = torch.cat(pieces, dim=2)
         del pieces
         del cached
 
         if needs_caching:
-            self.temporal_cache_state[tid] = (x[:, :, -cache_length:, :, :], False)
+            self.temporal_cache_state[tid] = (x[:, :, -cache_length:, :, :].clone(), False)
         elif is_end:
             self.temporal_cache_state[tid] = (None, True)
 
