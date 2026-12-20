@@ -82,3 +82,13 @@ async def test_get_model_preview_safetensors(aiohttp_client, app, tmp_path):
 
         # Clean up
         img.close()
+
+def test_get_model_previews_finds_images_next_to_a_model_with_brackets_in_its_name(model_manager, tmp_path):
+    model = tmp_path / "pony [v2].safetensors"
+    model.write_bytes(struct.pack("<Q", 2) + b"{}")
+    cover = tmp_path / "pony [v2].png"
+    preview = tmp_path / "pony [v2].preview.png"
+    cover.write_bytes(b"")
+    preview.write_bytes(b"")
+
+    assert sorted(model_manager.get_model_previews(str(model))) == sorted([str(cover), str(preview)])

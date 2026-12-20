@@ -136,8 +136,15 @@ class UserManager():
 
         self.users[user_id] = name
 
-        with open(self.get_users_file(), "w") as f:
-            json.dump(self.users, f)
+        users_file = self.get_users_file()
+        fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(users_file))
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(self.users, f)
+            os.replace(tmp_path, users_file)
+        except:
+            os.unlink(tmp_path)
+            raise
 
         return user_id
 
@@ -424,11 +431,11 @@ class UserManager():
             overwrite = request.query.get("overwrite", 'true') != "false"
             full_info = request.query.get('full_info', 'false').lower() == "true"
 
-            if not overwrite and os.path.exists(path):
-                return web.Response(status=409, text="File already exists")
-
             try:
                 body = await request.read()
+
+                if not overwrite and os.path.exists(path):
+                    return web.Response(status=409, text="File already exists")
 
                 dir_name = os.path.dirname(path)
                 fd, tmp_path = tempfile.mkstemp(dir=dir_name)

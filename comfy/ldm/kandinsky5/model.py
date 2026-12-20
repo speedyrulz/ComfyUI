@@ -428,10 +428,10 @@ class Kandinsky5(nn.Module):
             time_dim_replace = comfy.ldm.common_dit.pad_to_patch_size(time_dim_replace, self.patch_size)
             x[:, :time_dim_replace.shape[1], :time_dim_replace.shape[2]] = time_dim_replace
 
-        freqs = self.rope_encode_3d(t_len, h, w, device=x.device, dtype=x.dtype, transformer_options=transformer_options)
+        freqs = self.rope_encode_3d(t_len, h, w, device=x.device, dtype=torch.float32, transformer_options=transformer_options)
         freqs_text = None
         if self.baked_timesteps is None:
-            freqs_text = self.rope_encode_1d(context.shape[1], device=x.device, dtype=x.dtype, transformer_options=transformer_options)
+            freqs_text = self.rope_encode_1d(context.shape[1], device=x.device, dtype=torch.float32, transformer_options=transformer_options)
 
         out = self.forward_orig(x, timestep, context, y, freqs, freqs_text, transformer_options=transformer_options, **kwargs)
         out = out[:, :, :t_len, :h, :w]

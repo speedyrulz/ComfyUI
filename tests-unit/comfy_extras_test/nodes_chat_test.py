@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import json
+import os
 from contextlib import contextmanager
 from fractions import Fraction
 from pathlib import Path
@@ -418,6 +419,8 @@ def test_reset_rejects_running_and_queued_writes(server, queued, kind):
     async def test(client):
         assert (await client.post("/chat/reset", json={"filename": "test.safetensors"})).status == 409
         assert (await client.post("/chat/reset", json={"filename": "other"})).status == 200
+        # The same file on a case-insensitive file system
+        assert (await client.post("/chat/reset", json={"filename": "Test"})).status == (409 if os.name == "nt" else 200)
     asyncio.run(routes(test))
 
 
@@ -434,7 +437,12 @@ def test_invalid_routes_and_history(server):
     asyncio.run(routes(test))
 
 
-def test_interrupt_waiting_turn_cleans_up(server):
+@pytest.mark.parametrize("interrupt", [
+    lambda executor: comfy.model_management.interrupt_current_processing(True),
+    lambda executor: executor.interrupt("stop"),
+    lambda executor: executor.interrupt(None),
+], ids=["flag", "prompt_id", "all"])
+def test_interrupt_waiting_turn_cleans_up(server, interrupt):
     Loader.clip = Clip()
 
     async def test(client):
@@ -443,8 +451,16 @@ def test_interrupt_waiting_turn_cleans_up(server):
         executor = execution.PromptExecutor(server, cache_type=False, cache_args={"ram": 0, "ram_inactive": 0})
         task = asyncio.create_task(asyncio.to_thread(executor.execute, graph, "stop", {"client_id": "rattus"}, outputs))
         await wait_for(lambda: bool(chat.waiters))
-        comfy.model_management.interrupt_current_processing(True)
+        interrupt(executor)
+        try:
+            done, _ = await asyncio.wait({task}, timeout=3)
+            assert done, "interrupt did not reach the waiting prompt"
+        finally:
+            if not task.done():
+                comfy.model_management.interrupt_current_processing(True)
         run = await asyncio.wait_for(task, 20)
+        # The interrupted run sets the flag again when it takes its turn back; the next prompt would clear it.
+        comfy.model_management.interrupt_current_processing(False)
         assert not run.success
         assert not chat.waiters and not Loader.clip.turns
     asyncio.run(routes(test))

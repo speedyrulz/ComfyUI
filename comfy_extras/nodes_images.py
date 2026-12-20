@@ -220,6 +220,7 @@ class ImageCropToMask(IO.ComfyNode):
         bg_rgb = (int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0) if len(h) == 6 else (0.0, 0.0, 0.0)
         images = images[..., :3]
         batch_size = images.shape[0]
+        masks = masks.reshape(-1, *masks.shape[-2:])
         if masks.shape[0] == 1 and batch_size > 1:
             masks = masks.expand(batch_size, -1, -1)
         elif masks.shape[0] != batch_size:
@@ -1031,6 +1032,7 @@ class ImageScaleToMaxDimension(IO.ComfyNode):
             height = largest_size
             width = largest_size
 
+        width, height = max(1, width), max(1, height)
         samples = image.movedim(-1, 1)
         s = comfy.utils.common_upscale(samples, width, height, upscale_method, "disabled")
         s = s.movedim(1, -1)

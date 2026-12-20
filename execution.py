@@ -731,7 +731,8 @@ class PromptExecutor:
         for run in self.runs:
             if prompt_id is None or run.prompt_id == prompt_id:
                 run.interrupted = True
-                if run is self.turn_holder:
+                # A lone run waiting on async nodes holds no turn, but those nodes poll the global flag.
+                if run is self.turn_holder or (self.turn_holder is None and len(self.runs) == 1):
                     nodes.interrupt_processing()
 
     def can_start(self):
