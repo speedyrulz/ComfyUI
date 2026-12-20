@@ -2011,10 +2011,11 @@ class EmptyImage:
     def generate(self, width, height, batch_size=1, color=0):
         dtype = comfy.model_management.intermediate_dtype()
         device = comfy.model_management.intermediate_device()
-        r = torch.full([batch_size, height, width, 1], ((color >> 16) & 0xFF) / 0xFF, device=device, dtype=dtype)
-        g = torch.full([batch_size, height, width, 1], ((color >> 8) & 0xFF) / 0xFF, device=device, dtype=dtype)
-        b = torch.full([batch_size, height, width, 1], ((color) & 0xFF) / 0xFF, device=device, dtype=dtype)
-        return (torch.cat((r, g, b), dim=-1), )
+        image = torch.empty([batch_size, height, width, 3], device=device, dtype=dtype)
+        image[..., 0] = ((color >> 16) & 0xFF) / 0xFF
+        image[..., 1] = ((color >> 8) & 0xFF) / 0xFF
+        image[..., 2] = ((color) & 0xFF) / 0xFF
+        return (image, )
 
 class ImagePadForOutpaint:
     SEARCH_ALIASES = ["extend canvas", "expand image"]
@@ -2040,10 +2041,10 @@ class ImagePadForOutpaint:
     def expand_image(self, image, left, top, right, bottom, feathering):
         d1, d2, d3, d4 = image.size()
 
-        new_image = torch.ones(
-            (d1, d2 + top + bottom, d3 + left + right, d4),
+        new_image = torch.full(
+            (d1, d2 + top + bottom, d3 + left + right, d4), 0.5,
             dtype=torch.float32,
-        ) * 0.5
+        )
 
         new_image[:, top:top + d2, left:left + d3, :] = image
 
