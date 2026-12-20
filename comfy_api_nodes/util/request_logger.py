@@ -59,6 +59,21 @@ def _build_log_filepath(log_dir: str, operation_id: str, request_url: str) -> st
     return os.path.join(log_dir, f"{prefix}{slug}{suffix}")
 
 
+_MAX_LOGGED_STRING_LENGTH = 1024
+
+
+def _truncate_long_strings(data: Any) -> Any:
+    if isinstance(data, str):
+        if len(data) > _MAX_LOGGED_STRING_LENGTH:
+            return f"{data[:_MAX_LOGGED_STRING_LENGTH]}...[truncated, {len(data)} chars total]"
+        return data
+    if isinstance(data, dict):
+        return {k: _truncate_long_strings(v) for k, v in data.items()}
+    if isinstance(data, (list, tuple)):
+        return [_truncate_long_strings(v) for v in data]
+    return data
+
+
 def _format_data_for_logging(data: Any) -> str:
     """Helper to format data (dict, str, bytes) for logging."""
     if isinstance(data, bytes):
@@ -68,7 +83,7 @@ def _format_data_for_logging(data: Any) -> str:
             return f"[Binary data of length {len(data)} bytes]"
     elif isinstance(data, (dict, list)):
         try:
-            return json.dumps(data, indent=2, ensure_ascii=False)
+            return json.dumps(_truncate_long_strings(data), ensure_ascii=False)
         except TypeError:
             return str(data)  # Fallback for non-serializable objects
     return str(data)
