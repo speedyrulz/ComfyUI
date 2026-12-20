@@ -103,18 +103,21 @@ class Blur(io.ComfyNode):
             return io.NodeOutput(image)
 
         is_type_image = is_image(image)
-        image = init_image_mask_input(image, is_type_image).to(comfy.model_management.get_torch_device())
+        out = torch.empty_like(image, device=comfy.model_management.intermediate_device())
+        image = init_image_mask_input(image, is_type_image)
+        device = comfy.model_management.get_torch_device()
         channels = image.shape[1]
 
         kernel_size = blur_radius * 2 + 1
-        kernel = gaussian_kernel(kernel_size, sigma, device=image.device, dtype=image.dtype).repeat(channels, 1, 1).unsqueeze(1)
+        kernel = gaussian_kernel(kernel_size, sigma, device=device, dtype=image.dtype).repeat(channels, 1, 1).unsqueeze(1)
 
         pad_mode = 'reflect' if blur_radius < min(image.shape[-2:]) else 'replicate'
-        padded_image = F.pad(image, (blur_radius,blur_radius,blur_radius,blur_radius), pad_mode)
-        blurred = F.conv2d(padded_image, kernel, padding=kernel_size // 2, groups=channels)[:,:,blur_radius:-blur_radius, blur_radius:-blur_radius]
-        blurred = finalize_image_mask_input(blurred, is_type_image)
+        for i in range(image.shape[0]):
+            padded_image = F.pad(image[i:i + 1].to(device), (blur_radius,blur_radius,blur_radius,blur_radius), pad_mode)
+            blurred = F.conv2d(padded_image, kernel, padding=kernel_size // 2, groups=channels)[:,:,blur_radius:-blur_radius, blur_radius:-blur_radius]
+            out[i:i + 1] = finalize_image_mask_input(blurred, is_type_image)
 
-        return io.NodeOutput(blurred.to(comfy.model_management.intermediate_device()))
+        return io.NodeOutput(out)
 
 
 class Quantize(io.ComfyNode):
@@ -212,24 +215,25 @@ class Sharpen(io.ComfyNode):
             return io.NodeOutput(image)
 
         is_type_image = is_image(image)
-        image = init_image_mask_input(image, is_type_image).to(comfy.model_management.get_torch_device())
+        out = torch.empty_like(image, device=comfy.model_management.intermediate_device())
+        image = init_image_mask_input(image, is_type_image)
+        device = comfy.model_management.get_torch_device()
         channels = image.shape[1]
 
         kernel_size = sharpen_radius * 2 + 1
-        kernel = gaussian_kernel(kernel_size, sigma, device=image.device, dtype=image.dtype) * -(alpha*10)
+        kernel = gaussian_kernel(kernel_size, sigma, device=device, dtype=image.dtype) * -(alpha*10)
         kernel = kernel.to(dtype=image.dtype)
         center = kernel_size // 2
         kernel[center, center] = kernel[center, center] - kernel.sum() + 1.0
         kernel = kernel.repeat(channels, 1, 1).unsqueeze(1)
 
         pad_mode = 'reflect' if sharpen_radius < min(image.shape[-2:]) else 'replicate'
-        padded_image = F.pad(image, (sharpen_radius,) * 4, pad_mode)
-        sharpened = F.conv2d(padded_image, kernel, padding=center, groups=channels)[:,:,sharpen_radius:-sharpen_radius, sharpen_radius:-sharpen_radius]
-        sharpened = finalize_image_mask_input(sharpened, is_type_image)
+        for i in range(image.shape[0]):
+            padded_image = F.pad(image[i:i + 1].to(device), (sharpen_radius,) * 4, pad_mode)
+            sharpened = F.conv2d(padded_image, kernel, padding=center, groups=channels)[:,:,sharpen_radius:-sharpen_radius, sharpen_radius:-sharpen_radius]
+            out[i:i + 1] = finalize_image_mask_input(sharpened, is_type_image).clamp_(0, 1)
 
-        result = torch.clamp(sharpened, 0, 1)
-
-        return io.NodeOutput(result.to(comfy.model_management.intermediate_device()))
+        return io.NodeOutput(out)
 
 class ImageScaleToTotalPixels(io.ComfyNode):
     upscale_methods = ["nearest-exact", "bilinear", "area", "bicubic", "lanczos"]
