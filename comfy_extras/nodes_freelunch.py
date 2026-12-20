@@ -10,8 +10,8 @@ def Fourier_filter(x, threshold, scale):
     x_freq = torch.fft.fftn(x.float(), dim=(-2, -1))
     x_freq = torch.fft.fftshift(x_freq, dim=(-2, -1))
 
-    B, C, H, W = x_freq.shape
-    mask = torch.ones((B, C, H, W), device=x.device)
+    H, W = x_freq.shape[-2:]
+    mask = torch.ones((H, W), device=x.device)
 
     crow, ccol = H // 2, W //2
     mask[..., crow - threshold:crow + threshold, ccol - threshold:ccol + threshold] = scale

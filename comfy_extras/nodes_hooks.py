@@ -599,25 +599,6 @@ class CreateHookKeyframesFromFloats:
 ###########################################
 
 
-class SetModelHooksOnCond:
-    @classmethod
-    def INPUT_TYPES(s):
-        return {
-            "required": {
-                "conditioning": ("CONDITIONING",),
-                "hooks": ("HOOKS",),
-            },
-        }
-
-    EXPERIMENTAL = True
-    RETURN_TYPES = ("CONDITIONING",)
-    CATEGORY = "advanced/hooks/manual"
-    FUNCTION = "attach_hook"
-
-    def attach_hook(self, conditioning, hooks: comfy.hooks.HookGroup):
-        return (comfy.hooks.set_hooks_for_conditioning(conditioning, hooks),)
-
-
 ###########################################
 # Combine Hooks
 #------------------------------------------

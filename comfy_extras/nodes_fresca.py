@@ -29,13 +29,12 @@ def Fourier_filter(x, scale_low=1.0, scale_high=1.5, freq_cutoff=20):
     x_freq = fft.fftshift(x_freq, dim=(-2, -1))
 
     # Initialize mask with high-frequency scaling factor
-    mask = torch.ones(x_freq.shape, device=device) * scale_high
+    mask = torch.ones(x_freq.shape[-2:], device=device) * scale_high
     m = mask
     for d in range(2):
-        dim = len(x_freq.shape) - 2 + d
-        cc = x_freq.shape[dim] // 2
+        cc = mask.shape[d] // 2
         f_c = min(freq_cutoff, cc)
-        m = m.narrow(dim, cc - f_c, f_c * 2)
+        m = m.narrow(d, cc - f_c, f_c * 2)
 
     # Apply low-frequency scaling factor to center region
     m[:] = scale_low

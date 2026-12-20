@@ -330,21 +330,23 @@ class FeatherMask(IO.ComfyNode):
         top = min(top, output.shape[-2])
         bottom = min(bottom, output.shape[-2])
 
-        for x in range(left):
-            feather_rate = (x + 1.0) / left
-            output[:, :, x] *= feather_rate
+        ramp_dtype = torch.float64 if output.dtype == torch.float64 else torch.float32
 
-        for x in range(right):
-            feather_rate = (x + 1) / right
-            output[:, :, -(x + 1)] *= feather_rate
+        def ramp(n):
+            # float64 on the CPU (MPS has no float64), rounded like the old Python scalars
+            return (torch.arange(1, n + 1, dtype=torch.float64) / n).to(device=output.device, dtype=ramp_dtype)
 
-        for y in range(top):
-            feather_rate = (y + 1) / top
-            output[:, y, :] *= feather_rate
+        if left > 0:
+            output[:, :, :left] *= ramp(left)
 
-        for y in range(bottom):
-            feather_rate = (y + 1) / bottom
-            output[:, -(y + 1), :] *= feather_rate
+        if right > 0:
+            output[:, :, -right:] *= ramp(right).flip(0)
+
+        if top > 0:
+            output[:, :top, :] *= ramp(top).unsqueeze(-1)
+
+        if bottom > 0:
+            output[:, -bottom:, :] *= ramp(bottom).flip(0).unsqueeze(-1)
 
         return IO.NodeOutput(output)
 

@@ -734,7 +734,6 @@ class LTXBaseModel(torch.nn.Module, ABC):
         **kwargs,
     ):
         super().__init__()
-        self.generator = None
         self.diffusion_graphs = False
         self.vae_scale_factors = vae_scale_factors
         self.use_middle_indices_grid = use_middle_indices_grid

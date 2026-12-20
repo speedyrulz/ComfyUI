@@ -1,6 +1,4 @@
 # Adapted from https://github.com/lodestone-rock/flow
-from functools import lru_cache
-
 import torch
 from torch import nn
 
@@ -44,13 +42,9 @@ class NerfEmbedder(nn.Module):
             operations.Linear(in_channels + max_freqs**2, hidden_size_input, dtype=dtype, device=device)
         )
 
-    @lru_cache(maxsize=4)
     def fetch_pos(self, patch_size: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
         """
-        Generates and caches 2D DCT-like positional embeddings for a given patch size.
-
-        The LRU cache is a performance optimization that avoids recomputing the
-        same positional grid on every forward pass.
+        Generates 2D DCT-like positional embeddings for a given patch size.
 
         Args:
             patch_size (int): The side length of the square input patch.
@@ -118,11 +112,11 @@ class NerfEmbedder(nn.Module):
         input_dtype = inputs.dtype
         inputs = inputs.to(dtype=self.dtype)
 
-        # Fetch the pre-computed or cached positional embeddings.
+        # Compute the positional embeddings.
         dct = self.fetch_pos(patch_size, inputs.device, self.dtype)
 
-        # Repeat the positional embeddings for each item in the batch.
-        dct = dct.repeat(B, 1, 1)
+        # Expand the positional embeddings for each item in the batch.
+        dct = dct.expand(B, -1, -1)
 
         # Concatenate the original input features with the positional embeddings
         # along the feature dimension.

@@ -7,7 +7,6 @@ from .api_registry import (
 )
 
 import asyncio
-from dataclasses import asdict
 from typing import Callable, Optional
 
 
@@ -50,10 +49,6 @@ class _NodeOutputInternal:
     This is intended to only be referenced within execution.py, as it has to handle all V3 APIs going forward."""
     ...
 
-
-def as_pruned_dict(dataclass_obj):
-    '''Return dict of dataclass object with pruned None values.'''
-    return prune_dict(asdict(dataclass_obj))
 
 def prune_dict(d: dict):
     return {k: v for k,v in d.items() if v is not None}
