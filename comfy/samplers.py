@@ -1471,6 +1471,7 @@ class KSampler:
         if last_step is not None and last_step < (len(sigmas) - 1):
             sigmas = sigmas[:last_step + 1]
             if force_full_denoise:
+                sigmas = sigmas.clone()
                 sigmas[-1] = 0
 
         if start_step is not None:

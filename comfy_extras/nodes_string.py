@@ -435,7 +435,7 @@ class JsonExtractString(io.ComfyNode):
     def execute(cls, json_string, key):
         data = extract_first_json_object(json_string)
         value = data.get(key) if data is not None else None
-        return io.NodeOutput("" if value is None else str(value))
+        return io.NodeOutput("" if value is None else value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
 
 
 def _dump_json(value, indent):

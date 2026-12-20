@@ -341,6 +341,7 @@ class Direct3DV3Conditioning(IO.ComfyNode):
         def fit_mask(m, images):
             if m is None:
                 return torch.ones(images.shape[:3])
+            m = m.reshape(-1, *m.shape[-2:])
             return F.interpolate(m.unsqueeze(1), size=images.shape[1:3], mode="bilinear").squeeze(1) if m.shape[1:] != images.shape[1:3] else m
 
         views = [side for side in VIEWS if extra_views.get(f"{side}_image") is not None]

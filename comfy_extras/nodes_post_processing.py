@@ -109,7 +109,8 @@ class Blur(io.ComfyNode):
         kernel_size = blur_radius * 2 + 1
         kernel = gaussian_kernel(kernel_size, sigma, device=image.device, dtype=image.dtype).repeat(channels, 1, 1).unsqueeze(1)
 
-        padded_image = F.pad(image, (blur_radius,blur_radius,blur_radius,blur_radius), 'reflect')
+        pad_mode = 'reflect' if blur_radius < min(image.shape[-2:]) else 'replicate'
+        padded_image = F.pad(image, (blur_radius,blur_radius,blur_radius,blur_radius), pad_mode)
         blurred = F.conv2d(padded_image, kernel, padding=kernel_size // 2, groups=channels)[:,:,blur_radius:-blur_radius, blur_radius:-blur_radius]
         blurred = finalize_image_mask_input(blurred, is_type_image)
 
@@ -221,7 +222,8 @@ class Sharpen(io.ComfyNode):
         kernel[center, center] = kernel[center, center] - kernel.sum() + 1.0
         kernel = kernel.repeat(channels, 1, 1).unsqueeze(1)
 
-        padded_image = F.pad(image, (sharpen_radius,) * 4, 'reflect')
+        pad_mode = 'reflect' if sharpen_radius < min(image.shape[-2:]) else 'replicate'
+        padded_image = F.pad(image, (sharpen_radius,) * 4, pad_mode)
         sharpened = F.conv2d(padded_image, kernel, padding=center, groups=channels)[:,:,sharpen_radius:-sharpen_radius, sharpen_radius:-sharpen_radius]
         sharpened = finalize_image_mask_input(sharpened, is_type_image)
 
@@ -256,8 +258,8 @@ class ImageScaleToTotalPixels(io.ComfyNode):
         total = megapixels * 1024 * 1024
 
         scale_by = math.sqrt(total / (samples.shape[3] * samples.shape[2]))
-        width = round(samples.shape[3] * scale_by / resolution_steps) * resolution_steps
-        height = round(samples.shape[2] * scale_by / resolution_steps) * resolution_steps
+        width = max(1, round(samples.shape[3] * scale_by / resolution_steps)) * resolution_steps
+        height = max(1, round(samples.shape[2] * scale_by / resolution_steps)) * resolution_steps
 
         s = comfy.utils.common_upscale(samples, int(width), int(height), upscale_method, "disabled")
         s = s.movedim(1,-1)
@@ -297,8 +299,8 @@ def finalize_image_mask_input(input: torch.Tensor, is_type_image: bool) -> torch
 def scale_by(input: torch.Tensor, multiplier: float, scale_method: str) -> torch.Tensor:
     is_type_image = is_image(input)
     input = init_image_mask_input(input, is_type_image)
-    width = round(input.shape[-1] * multiplier)
-    height = round(input.shape[-2] * multiplier)
+    width = max(1, round(input.shape[-1] * multiplier))
+    height = max(1, round(input.shape[-2] * multiplier))
 
     input = comfy.utils.common_upscale(input, width, height, scale_method, "disabled")
     input = finalize_image_mask_input(input, is_type_image)
@@ -335,6 +337,7 @@ def scale_longer_dimension(input: torch.Tensor, longer_size: int, scale_method: 
         height = longer_size
         width = longer_size
 
+    width, height = max(1, width), max(1, height)
     input = comfy.utils.common_upscale(input, width, height, scale_method, "disabled")
     input = finalize_image_mask_input(input, is_type_image)
     return input
@@ -355,6 +358,7 @@ def scale_shorter_dimension(input: torch.Tensor, shorter_size: int, scale_method
         height = shorter_size
         width = shorter_size
 
+    width, height = max(1, width), max(1, height)
     input = comfy.utils.common_upscale(input, width, height, scale_method, "disabled")
     input = finalize_image_mask_input(input, is_type_image)
     return input
