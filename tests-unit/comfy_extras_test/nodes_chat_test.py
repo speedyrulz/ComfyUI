@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import json
+import os
 from contextlib import contextmanager
 from fractions import Fraction
 from pathlib import Path
@@ -418,6 +419,8 @@ def test_reset_rejects_running_and_queued_writes(server, queued, kind):
     async def test(client):
         assert (await client.post("/chat/reset", json={"filename": "test.safetensors"})).status == 409
         assert (await client.post("/chat/reset", json={"filename": "other"})).status == 200
+        # The same file on a case-insensitive file system
+        assert (await client.post("/chat/reset", json={"filename": "Test"})).status == (409 if os.name == "nt" else 200)
     asyncio.run(routes(test))
 
 

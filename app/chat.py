@@ -205,7 +205,7 @@ async def reset_chat(request):
                 active_path = state_path(filename)
             except ValueError:
                 continue
-            if active_path == path:
+            if os.path.normcase(active_path) == os.path.normcase(path):
                 return web.json_response({"error": "Finish or stop this chat turn before resetting"}, status=409)
     try:
         os.unlink(path)
