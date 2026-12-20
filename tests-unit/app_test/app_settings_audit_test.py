@@ -83,3 +83,29 @@ def test_h2_save_settings_writes_indented_json(tmp_path):
     with open(path) as f:
         assert f.read() == json.dumps({"a": 1}, indent=4)
     assert os.listdir(tmp_path) == ["comfy.settings.json"]
+
+
+def test_get_settings_reads_a_utf8_file_with_a_bom(tmp_path):
+    path = tmp_path / "comfy.settings.json"
+    path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"Setting.Name": "caf\u00e9"}, ensure_ascii=False).encode("utf-8"))
+
+    assert AppSettings(FakeUserManager(str(path))).get_settings(None) == {"Setting.Name": "caf\u00e9"}
+
+
+async def test_unreadable_settings_are_kept_aside_before_a_post_replaces_them(tmp_path):
+    path = tmp_path / "comfy.settings.json"
+    original = b'{"Setting.A": 1,\n "Setting.B": 2,}'
+    path.write_bytes(original)
+    handlers = get_handlers(AppSettings(FakeUserManager(str(path))))
+
+    await handlers[("POST", "/settings")](FakeRequest({"Setting.C": 3}))
+
+    assert json.loads(path.read_text()) == {"Setting.C": 3}
+    assert (tmp_path / "comfy.settings.json.corrupt").read_bytes() == original
+
+
+def test_get_settings_still_answers_with_an_empty_dict_for_an_unreadable_file(tmp_path):
+    path = tmp_path / "comfy.settings.json"
+    path.write_bytes(b"{nope")
+
+    assert AppSettings(FakeUserManager(str(path))).get_settings(None) == {}

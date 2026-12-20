@@ -1,4 +1,5 @@
 import os
+import shutil
 import json
 from aiohttp import web
 import logging
@@ -19,10 +20,15 @@ class AppSettings():
             raise web.HTTPUnauthorized() from e
         if os.path.isfile(file):
             try:
-                with open(file) as f:
+                with open(file, encoding="utf-8-sig") as f:
                     return json.load(f)
-            except:
+            except Exception:
                 logging.error(f"The user settings file is corrupted: {file}")
+                try:
+                    shutil.copyfile(file, file + ".corrupt")
+                    logging.error(f"A copy of it was kept in {file}.corrupt")
+                except OSError:
+                    logging.error(f"Could not keep a copy of {file}")
                 return {}
         else:
             return {}
