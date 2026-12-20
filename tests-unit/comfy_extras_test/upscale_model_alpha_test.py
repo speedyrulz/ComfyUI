@@ -56,3 +56,17 @@ def test_rgb_input_is_untouched(monkeypatch):
 
     assert model.seen_channels == 3
     assert image.shape == (1, 32, 32, 3)
+
+
+def test_batch_frames_are_upscaled_in_order(monkeypatch):
+    image = torch.rand(3, 16, 16, 3, generator=torch.Generator().manual_seed(0))
+    _, out = upscale(image, monkeypatch)
+    expected = torch.nn.functional.interpolate(image.movedim(-1, 1), scale_factor=2, mode="nearest").movedim(1, -1)
+
+    assert torch.equal(out.result[0], expected)
+
+
+def test_empty_batch(monkeypatch):
+    _, out = upscale(torch.zeros(0, 16, 16, 3), monkeypatch)
+
+    assert out.result[0].shape == (0, 32, 32, 3)
