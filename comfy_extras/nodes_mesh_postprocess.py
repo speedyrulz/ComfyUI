@@ -46,7 +46,7 @@ def paint_mesh_with_voxels(mesh, voxel_coords, voxel_colors, resolution):
     origin = torch.tensor([-0.5, -0.5, -0.5], device=device)
     voxel_size = 1.0 / resolution
 
-    voxel_pos = voxel_coords.to(device).float() * voxel_size + origin
+    voxel_pos = (voxel_coords.to(device).float() + 0.5) * voxel_size + origin
     verts = mesh.vertices.to(device).squeeze(0)
     voxel_colors = voxel_colors.to(device)
 

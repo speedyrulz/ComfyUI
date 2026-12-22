@@ -319,3 +319,13 @@ def test_29_bake_normal_map_uses_the_single_high_poly_normals():
     one, two = [nodes_mesh_postprocess.BakeNormalMapFromMesh.execute(Types.MESH(vertices=vertices.repeat(b, 1, 1), faces=faces.repeat(b, 1, 1), uvs=uvs.repeat(b, 1, 1)), high, 32).args[0] for b in (1, 2)]
     assert two.shape == (2, 32, 32, 3)
     assert torch.equal(two, one.repeat(2, 1, 1, 1))
+
+
+def test_31_paint_mesh_uses_voxel_centers():
+    coords = torch.tensor([[x, 4, 4] for x in range(8)])
+    colors = (torch.arange(8) / 7)[:, None].repeat(1, 3)
+    # every vertex is inside voxel x, on either side of its center
+    vertices = torch.tensor([[(x + offset) / 8 - 0.5, 4.5 / 8 - 0.5, 4.5 / 8 - 0.5] for x in range(8) for offset in (0.3, 0.7)])
+    mesh = Types.MESH(vertices=vertices[None], faces=torch.tensor([[[0, 1, 2]]]))
+    out = nodes_mesh_postprocess.PaintMesh.execute(mesh, Types.VOXEL(coords, colors, 8)).args[0]
+    assert torch.allclose(out.vertex_colors[0].cpu(), colors.repeat_interleave(2, 0) ** 2.2)
