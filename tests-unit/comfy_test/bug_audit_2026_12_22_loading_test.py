@@ -10,6 +10,8 @@ if not torch.cuda.is_available():
 
 import comfy.model_patcher  # noqa: E402
 import comfy.sd  # noqa: E402
+import comfy.supported_models  # noqa: E402
+import comfy.text_encoders.ace15  # noqa: E402
 from comfy.weight_adapter import LoKrAdapter  # noqa: E402
 
 CPU = torch.device("cpu")
@@ -88,3 +90,9 @@ def test_lokr_merge_matches_trained_weight(shape):
     adapter = LoKrAdapter.load("m", sd, 1.0, None, set())
     merged = adapter.calculate_weight(weight.clone(), "m.weight", 1.0, 1.0, None, lambda a: a)
     torch.testing.assert_close(merged, train(weight).detach())
+
+
+def test_ace15_clip_target_without_text_encoder():
+    target = comfy.supported_models.ACEStep15({}).clip_target({"model.diffusion_model.x.weight": torch.zeros(1)})
+    assert target.tokenizer is comfy.text_encoders.ace15.ACE15Tokenizer
+    assert issubclass(target.clip, torch.nn.Module)
