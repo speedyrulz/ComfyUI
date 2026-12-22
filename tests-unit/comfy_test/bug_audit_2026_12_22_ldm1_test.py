@@ -5,8 +5,10 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.ldm.common_dit
 import comfy.ops
 from comfy.ldm.lightricks.vae.causal_video_autoencoder import VideoVAE
+from comfy.ldm.lumina.model import NextDiT
 
 ops = comfy.ops.disable_weight_init
 
@@ -34,3 +36,17 @@ def test_ltxv_timestep_conditioned_decode_batch_matches_single():
 
     assert not torch.allclose(out[0], out[1])
     torch.testing.assert_close(out, torch.cat([vae.decode(latent[:1]), vae.decode(latent[1:])]))
+
+
+def test_z_image_omni_pads_odd_reference_latent():
+    model = fill(NextDiT(patch_size=2, in_channels=4, dim=256, n_layers=1, n_refiner_layers=1, n_heads=8, multiple_of=16, ffn_dim_multiplier=1.0, qk_norm=True, cap_feat_dim=8,
+                         axes_dims=[8, 12, 12], axes_lens=[8, 8, 8], z_image_modulation=True, pad_tokens_multiple=4, operations=ops, dtype=torch.float32))
+    ref = rand(1, 4, 7, 5, seed=2)
+
+    def run(ref):
+        return model(rand(1, 4, 6, 6), torch.tensor([0.5]), rand(1, 3, 8), 3, ref_latents=[ref], ref_contexts=[rand(1, 3, 8, seed=3), rand(1, 2, 8, seed=4)])
+
+    out = run(ref)
+
+    assert out.shape == (1, 4, 6, 6)
+    torch.testing.assert_close(out, run(comfy.ldm.common_dit.pad_to_patch_size(ref, (2, 2))))
