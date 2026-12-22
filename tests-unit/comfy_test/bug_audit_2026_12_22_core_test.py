@@ -90,3 +90,12 @@ def test_core4_mask_batch_cycles_over_latent_batch(batch):
 
     expected = torch.tensor([0.25, 0.75, 0.25, 0.75])[:batch].reshape(-1, 1, 1, 1).expand(batch, 4, 16, 32)
     assert torch.equal(result.mult, expected)
+
+
+@pytest.mark.parametrize("uncond", [[], [{"area": (8, 8, 0, 0)}]])
+def test_core6_control_on_positive_without_full_size_negative(uncond):
+    before = [c.copy() for c in uncond]
+
+    comfy.samplers.apply_empty_x_to_equal_area([{"control": "cnet"}], uncond, "control", lambda cnets, i: cnets[i])
+
+    assert uncond == before
