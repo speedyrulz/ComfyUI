@@ -21,6 +21,7 @@ from comfy.ldm.depth_anything_3.camera import CameraDec  # noqa: E402
 from comfy.ldm.depth_anything_3.transform import pose_encoding_to_extri_intri  # noqa: E402
 from comfy.ldm.hidream_o1.conditioning import build_extra_conds  # noqa: E402
 from comfy.ldm.hidream_o1.model import HiDreamO1Transformer, TMS_TOKEN_ID  # noqa: E402
+from comfy.ldm.pixart.pixartms import PixArtMS  # noqa: E402
 
 ops = comfy.ops.disable_weight_init
 
@@ -178,3 +179,14 @@ def test_sam31_holes_are_filled_in_output(monkeypatch):
     frames[1][0, 0, 6:8, 6:8] = -5.0
     masks = track_masks(monkeypatch, frames)
     assert masks[1, 0, 12:44, 12:44].all()
+
+
+@pytest.mark.parametrize("height,width", [(63, 63), (63, 64), (64, 63)])
+def test_pixart_odd_latent_size(height, width):
+    model = init_weights(PixArtMS(
+        input_size=64, patch_size=2, in_channels=4, hidden_size=48, depth=1, num_heads=4, caption_channels=16, model_max_length=8,
+        pe_interpolation=1, micro_condition=False, device="cpu", dtype=torch.float32, operations=ops))
+    x, timestep, context = torch.randn(1, 4, height, width), torch.tensor([500.0]), torch.randn(1, 8, 16)
+    padded = F.pad(x, (0, width % 2, 0, height % 2), mode="circular")
+    expected = model(padded, timestep, context)[:, :, :height, :width]
+    torch.testing.assert_close(model(x, timestep, context), expected, rtol=0, atol=0)

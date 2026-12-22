@@ -4,6 +4,8 @@
 import torch
 import torch.nn as nn
 
+import comfy.ldm.common_dit
+
 from .blocks import (
     t2i_modulate,
     CaptionEmbedder,
@@ -218,6 +220,7 @@ class PixArtMS(nn.Module):
 
     def forward(self, x, timesteps, context, c_size=None, c_ar=None, **kwargs):
         B, C, H, W = x.shape
+        x = comfy.ldm.common_dit.pad_to_patch_size(x, (self.patch_size, self.patch_size))
 
         # Fallback for missing microconds
         if self.micro_conditioning:
@@ -232,7 +235,7 @@ class PixArtMS(nn.Module):
             context = context.unsqueeze(1)
 
         ## run original forward pass
-        out = self.forward_orig(x, timesteps, context, c_size=c_size, c_ar=c_ar)
+        out = self.forward_orig(x, timesteps, context, c_size=c_size, c_ar=c_ar)[:, :, :H, :W]
 
         ## only return EPS
         if self.pred_sigma:
