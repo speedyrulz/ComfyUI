@@ -12,6 +12,7 @@ if not torch.cuda.is_available():
 import folder_paths  # noqa: E402
 from comfy_extras import (  # noqa: E402
     nodes_model_advanced,
+    nodes_model_patch,
     nodes_painter,
     nodes_photomaker,
     nodes_video_model,
@@ -146,3 +147,12 @@ def test_12_photomaker_mask_covers_long_prompts(chunks):
     nodes_photomaker.PhotoMakerEncode.execute(photomaker, torch.rand(1, 32, 32, 3), clip, "a man photomaker")
     assert seen["mask"].shape == (1, 77 * chunks)
     assert seen["mask"].nonzero().tolist() == [[0, 2]]
+
+
+def test_13_uso_style_embedding_follows_sampling_batch():
+    style = torch.rand(1, 4, 8)
+    patch = nodes_model_patch.UsoStyleProjectorPatch(SimpleNamespace(model=lambda x: style), torch.zeros(3, 1, 4, 8))
+    txt = torch.rand(2, 6, 8)
+    out = patch({"txt": txt, "txt_ids": torch.ones(2, 6, 3)})
+    assert torch.equal(out["txt"], torch.cat((style.repeat(2, 1, 1), txt), dim=1))
+    assert torch.equal(out["txt_ids"], torch.cat((torch.zeros(2, 4, 3), torch.ones(2, 6, 3)), dim=1))
