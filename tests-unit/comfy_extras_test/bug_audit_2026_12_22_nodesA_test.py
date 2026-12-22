@@ -373,3 +373,10 @@ def test_29_replace_video_latent_frames_negative_index():
     execute = nodes_latent.ReplaceVideoLatentFrames.execute
     assert execute(destination, -20, source).result[0] is destination
     assert execute(destination, -5, source).result[0]["samples"][0, 0, :, 0, 0].tolist() == [1, 1, 0, 0, 0]
+
+
+def test_32_latent_upscale_loader_names_unsupported_file(tmp_path, monkeypatch):
+    comfy.utils.save_torch_file({"a": torch.zeros(1)}, str(tmp_path / "other.safetensors"))
+    monkeypatch.setitem(folder_paths.folder_names_and_paths, "latent_upscale_models", ([str(tmp_path)], {".safetensors"}))
+    with pytest.raises(ValueError, match="other.safetensors"):
+        nodes_hunyuan.LatentUpscaleModelLoader.execute("other.safetensors")
