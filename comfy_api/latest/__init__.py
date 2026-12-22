@@ -72,6 +72,8 @@ class ComfyAPI_latest(ComfyAPIBase):
                 if isinstance(to_display, Image.Image):
                     # Detect image format from PIL Image
                     image_format = to_display.format if to_display.format else "JPEG"
+                    if image_format == "JPEG":
+                        to_display = to_display.convert("RGB")
                     # Use None for preview_size if ignore_size_limit is True
                     preview_size = None if ignore_size_limit else args.preview_size
                     to_display = (image_format, to_display, preview_size)

@@ -1,11 +1,14 @@
 import asyncio
 import importlib.util
+import io
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import aiohttp
 import pytest
 import torch
+from PIL import Image
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
@@ -14,6 +17,9 @@ from comfy.cli_args import args
 if not torch.cuda.is_available():
     args.cpu = True
 
+import comfy_api.latest
+from comfy_api.latest import ComfyAPI
+from comfy_api_nodes import nodes_pixverse
 from comfy_extras import nodes_audio
 from comfy_extras.nodes_math import MathExpressionNode
 
@@ -128,3 +134,29 @@ def test_gapa6_multigpu_benchmark_stops_when_the_server_goes_away():
             await asyncio.wait_for(lost(), 10)
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("preview, expected", [
+    (torch.tensor([1.0, 0.0, 0.0, 0.5]).expand(1, 8, 8, 4), ("JPEG", "RGB")),
+    (Image.new("RGBA", (8, 8), (255, 0, 0, 128)), ("JPEG", "RGB")),
+    (torch.tensor([1.0, 0.0, 0.0]).expand(1, 8, 8, 3), ("JPEG", "RGB")),
+], ids=["rgba tensor", "rgba pil", "rgb tensor"])
+def test_gapa7_progress_preview_with_alpha_can_be_sent(monkeypatch, preview, expected):
+    sent = []
+    state = SimpleNamespace(update_progress=lambda node_id, value, max_value, image: sent.append(image))
+    monkeypatch.setattr(comfy_api.latest, "get_progress_state", lambda: state)
+    asyncio.run(ComfyAPI().execution.set_progress(1, 2, node_id="1", preview_image=preview))
+    image_format, image, _ = sent[0]
+    assert (image_format, image.mode) == expected
+    assert image.getpixel((0, 0)) == (255, 0, 0)
+    image.save(io.BytesIO(), format=image_format)
+
+
+def test_gapa7_progress_preview_keeps_alpha_in_a_png(monkeypatch):
+    sent = []
+    state = SimpleNamespace(update_progress=lambda node_id, value, max_value, image: sent.append(image))
+    monkeypatch.setattr(comfy_api.latest, "get_progress_state", lambda: state)
+    buffer = io.BytesIO()
+    Image.new("RGBA", (8, 8), (255, 0, 0, 128)).save(buffer, format="PNG")
+    asyncio.run(ComfyAPI().execution.set_progress(1, 2, node_id="1", preview_image=Image.open(buffer)))
+    assert (sent[0][0], sent[0][1].mode) == ("PNG", "RGBA")
