@@ -14,8 +14,11 @@ if not torch.cuda.is_available():
 
 from comfy_api_nodes import nodes_bytedance  # noqa: E402
 from comfy_api_nodes import nodes_gemini  # noqa: E402
+from comfy_api_nodes import nodes_ideogram  # noqa: E402
 from comfy_api_nodes import nodes_kling  # noqa: E402
+from comfy_api_nodes import nodes_openai  # noqa: E402
 from comfy_api_nodes import nodes_recraft  # noqa: E402
+from comfy_api_nodes import nodes_rodin  # noqa: E402
 from comfy_api_nodes.apis.bytedance import ImageTaskCreationResponse  # noqa: E402
 from comfy_api_nodes.apis.kling import TaskStatusResponse  # noqa: E402
 from comfy_api_nodes.util import upload_helpers  # noqa: E402
@@ -200,3 +203,42 @@ def test_gemini_images_of_different_sizes_are_resized_to_the_first(monkeypatch):
     assert torch.equal(out[0, ..., :3], images[0][0])
     assert torch.allclose(out[1, ..., :3], torch.tensor(0.25))
     assert torch.equal(out[2], images[2][0])
+
+
+OUT_OF_RANGE = torch.tensor([[[[1.02, -0.02, 0.5]] * 4] * 4])
+
+
+def request_files(monkeypatch, module, node, **kwargs):
+    captured = {}
+
+    async def fake_sync_op(*args, files=None, **kwargs):
+        captured["files"] = files
+        raise RuntimeError("captured")
+
+    monkeypatch.setattr(module, "sync_op", fake_sync_op)
+    with pytest.raises(RuntimeError, match="captured"):
+        asyncio.run(node.execute(prompt="p", **kwargs))
+    return captured["files"]
+
+
+@pytest.mark.parametrize("prefix, image_field", [("", "image"), ("character_", "character_reference_images")])
+def test_ideogram_v3_uses_the_first_image_and_mask_of_a_batch(monkeypatch, prefix, image_field):
+    image = torch.cat([OUT_OF_RANGE, torch.zeros(1, 4, 4, 3)])
+    mask = torch.stack([torch.eye(4), torch.zeros(4, 4)])
+    files = request_files(
+        monkeypatch, nodes_ideogram, nodes_ideogram.IdeogramV3, **{f"{prefix}image": image, f"{prefix}mask": mask}
+    )
+    sent = files[image_field]
+    sent_mask = files["mask" if not prefix else "character_mask_binary"]
+    assert (png_array(sent.getvalue()) == [255, 0, 127]).all()
+    assert np.array_equal(png_array(sent_mask.getvalue()), (1.0 - torch.eye(4).numpy()) * 255)
+
+
+def test_openai_and_rodin_references_clip_out_of_range_pixels(monkeypatch):
+    sent = [
+        nodes_rodin.tensor_to_filelike(OUT_OF_RANGE[0]),
+        nodes_openai._gpt_image_reference_files([OUT_OF_RANGE])[0][1][1],
+        request_files(monkeypatch, nodes_openai, nodes_openai.OpenAIGPTImage1, image=OUT_OF_RANGE)[0][1][1],
+    ]
+    for file in sent:
+        assert (png_array(file.getvalue()) == [255, 0, 127]).all()

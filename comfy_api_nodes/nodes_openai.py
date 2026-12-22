@@ -335,7 +335,7 @@ class OpenAIGPTImage1(IO.ComfyNode):
                 single_image = image[i : i + 1]
                 scaled_image = downscale_image_tensor(single_image, total_pixels=2048 * 2048).squeeze()
 
-                image_np = (scaled_image.numpy() * 255).astype(np.uint8)
+                image_np = (scaled_image.numpy() * 255).clip(0, 255).astype(np.uint8)
                 img = Image.fromarray(image_np)
                 img_byte_arr = BytesIO()
                 img.save(img_byte_arr, format="PNG")
@@ -541,7 +541,7 @@ def _gpt_image_reference_files(flat: list[torch.Tensor]) -> list:
     files = []
     for i, single_image in enumerate(flat):
         scaled_image = downscale_image_tensor(single_image, total_pixels=2048 * 2048).squeeze()
-        image_np = (scaled_image.numpy() * 255).astype(np.uint8)
+        image_np = (scaled_image.numpy() * 255).clip(0, 255).astype(np.uint8)
         img = Image.fromarray(image_np)
         img_byte_arr = BytesIO()
         img.save(img_byte_arr, format="PNG")
