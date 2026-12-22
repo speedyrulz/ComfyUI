@@ -5,6 +5,7 @@ import os
 import shutil
 import struct
 import sys
+from fractions import Fraction
 from types import SimpleNamespace
 
 import pytest
@@ -29,6 +30,8 @@ from app.node_replace_manager import NodeReplaceManager
 from app.subgraph_manager import SubgraphManager
 from comfy_api import latest
 from comfy_api.latest import IO, UI
+from comfy_api.latest._input_impl.video_types import VideoFromComponents
+from comfy_api.latest._util import VideoComponents
 
 
 def test_replacing_two_linked_nodes_remaps_the_link(monkeypatch):
@@ -204,3 +207,11 @@ def test_node_subclass_does_not_inherit_the_schema_of_its_parent():
     assert (Child.RETURN_TYPES, Child.RETURN_NAMES, Child.OUTPUT_IS_LIST) == (["INT", "MASK"], ["INT", "masks"], [False, True])
     assert (Child.CATEGORY, Child.INPUT_IS_LIST, Child.OUTPUT_NODE) == ("child", True, True)
     assert (Parent.RETURN_TYPES, Parent.CATEGORY, Parent.INPUT_IS_LIST, Parent.OUTPUT_NODE) == (["IMAGE"], "parent", False, False)
+
+
+def test_cropping_a_component_video_keeps_its_color_space():
+    components = VideoComponents(images=torch.zeros(2, 32, 32, 3), frame_rate=Fraction(10))
+    cropped = VideoFromComponents(components, bit_depth=10, color_space="HDR").as_cropped(0, 0, 16, 16)
+
+    assert cropped.get_dimensions() == (16, 16)
+    assert (cropped.get_color_space(), cropped.get_bit_depth()) == ("HDR", 10)
