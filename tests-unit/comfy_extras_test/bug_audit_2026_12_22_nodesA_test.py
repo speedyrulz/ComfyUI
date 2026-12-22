@@ -365,3 +365,11 @@ def test_28_set_first_sigma():
     execute = nodes_custom_sampler.SetFirstSigma.execute
     assert execute(torch.FloatTensor([]), 5.0).result[0].tolist() == []
     assert execute(torch.tensor([3.0, 1.0, 0.0]), 5.0).result[0].tolist() == [5.0, 1.0, 0.0]
+
+
+def test_29_replace_video_latent_frames_negative_index():
+    destination = {"samples": torch.zeros(1, 4, 5, 4, 4)}
+    source = {"samples": torch.ones(1, 4, 2, 4, 4)}
+    execute = nodes_latent.ReplaceVideoLatentFrames.execute
+    assert execute(destination, -20, source).result[0] is destination
+    assert execute(destination, -5, source).result[0]["samples"][0, 0, :, 0, 0].tolist() == [1, 1, 0, 0, 0]
