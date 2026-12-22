@@ -119,3 +119,33 @@ def test_7_ltxv_dilated_guide_is_kept_above_full_strength():
     expected[::2, ::2] = 0.0
     assert torch.equal(guide_mask(1.5) < 0, expected < 0)
     assert torch.equal(guide_mask(1.5), guide_mask(1.0))
+
+
+def _make_video(path, rotated):
+    ramp = torch.linspace(0, 1, 48)[:, None] * 0.6 + torch.linspace(0, 1, 64)[None] * 0.3
+    frames = ramp[None, :, :, None] * torch.linspace(0.4, 1, 6)[:, None, None, None]
+    buffer = io.BytesIO()
+    InputImpl.VideoFromComponents(Types.VideoComponents(images=frames.expand(-1, -1, -1, 3), frame_rate=Fraction(6))).save_to(buffer)
+    data = bytearray(buffer.getvalue())
+    if rotated:
+        # The display matrix sits 40 bytes into the version 0 tkhd payload.
+        offset = data.index(b"tkhd", data.rindex(b"moov")) + 4 + 40
+        matrix = [0, 1 << 16, 0, -(1 << 16), 0, 0, 0, 0, 1 << 30]
+        data[offset:offset + 36] = b"".join(v.to_bytes(4, "big", signed=True) for v in matrix)
+    path.write_bytes(data)
+    return InputImpl.VideoFromFile(str(path))
+
+
+@pytest.mark.parametrize("rotated, crop, size", [
+    (False, None, (48, 64)),
+    (False, (16, 8, 32, 24), (24, 32)),
+    (True, None, (64, 48)),
+    (True, (16, 8, 32, 24), (24, 32)),
+])
+def test_8_video_frame_sampling_applies_crop_and_rotation(tmp_path, rotated, crop, size):
+    video = _make_video(tmp_path / "video.mp4", rotated)
+    if crop is not None:
+        video = video.as_cropped(*crop)
+    sampled = nodes_dataset.VideoFrameSampleNode.execute(video, 6, "uniform", 0).result[0].get_components().images
+    assert sampled.shape == (6, *size, 3)
+    torch.testing.assert_close(sampled, video.get_components().images.to(sampled), atol=0.03, rtol=0)
