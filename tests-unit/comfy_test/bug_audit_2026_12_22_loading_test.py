@@ -213,3 +213,9 @@ def test_empty_embedding_name_is_ignored(tmp_path, prompt, same_as):
     tokenizer = comfy.sd1_clip.SD1Tokenizer(embedding_directory=str(tmp_path))
     tokens = [t[:2] for t in tokenizer.tokenize_with_weights(prompt)["l"][0]]
     assert tokens == [t[:2] for t in tokenizer.tokenize_with_weights(same_as)["l"][0]]
+
+
+def test_list_embedding_of_another_width_is_skipped(tmp_path):
+    torch.save([{"a": torch.ones(2, 768)}], tmp_path / "lst.pt")
+    assert torch.equal(comfy.sd1_clip.load_embed("lst", str(tmp_path), 768), torch.ones(2, 768))
+    assert comfy.sd1_clip.load_embed("lst", str(tmp_path), 1024) is None
