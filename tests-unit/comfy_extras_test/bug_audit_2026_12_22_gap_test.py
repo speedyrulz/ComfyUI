@@ -31,6 +31,7 @@ from comfy_extras.mesh3d.postprocess import remesh
 from comfy_extras.nodes_frame_interpolation import FrameInterpolate
 from comfy_extras.nodes_math import MathExpressionNode
 from comfy_extras.sam3d_body.export.bvh import build_bvh
+from comfy_extras.sam3d_body.utils import apply_camera_override
 
 
 BLUEPRINTS = Path(__file__).parents[2] / "blueprints"
@@ -283,3 +284,19 @@ def test_gapb4_bvh_holds_the_pose_while_the_person_is_gone():
     motion = lines.index("MOTION")
     assert lines[motion + 1:motion + 3] == ["Frames: 7", "Frame Time: 0.100000"]
     assert [float(line.split()[0]) for line in lines[motion + 3:]] == [1, 1, 2, 2, 2, 5, 5]
+
+
+def test_gapb5_camera_applies_when_the_first_frame_is_empty():
+    person = {"pred_cam_t": np.array([0, 1, 5], np.float32), "pred_vertices": np.eye(3, dtype=np.float32),
+              "pred_keypoints_3d": np.zeros((70, 3), np.float32), "pred_keypoints_2d": np.zeros((70, 2), np.float32),
+              "focal_length": np.float32(500), "bbox": np.array([0, 0, 9, 9])}
+    camera = {"position": {"x": 3, "y": 1, "z": 3}, "target": {"x": 0, "y": 0, "z": 0}, "zoom": 1, "fov": 50}
+
+    def apply(frames):
+        return apply_camera_override({"frames": frames, "faces": np.zeros((1, 3), int)}, camera, 64, 64)["frames"]
+
+    late = apply([[], [dict(person)]])
+    expected = apply([[dict(person)]])[0][0]
+    assert late[0] == []
+    assert not np.allclose(expected["pred_cam_t"], person["pred_cam_t"])
+    np.testing.assert_allclose(late[1][0]["pred_cam_t"], expected["pred_cam_t"])
