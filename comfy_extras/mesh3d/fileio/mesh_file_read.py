@@ -123,7 +123,7 @@ _STL_ASCII_FACET = re.compile(
     rb"vertex\s+(\S+)\s+(\S+)\s+(\S+).*?"
     rb"vertex\s+(\S+)\s+(\S+)\s+(\S+).*?"
     rb"vertex\s+(\S+)\s+(\S+)\s+(\S+)",
-    re.DOTALL,
+    re.DOTALL | re.IGNORECASE,
 )
 
 
@@ -131,7 +131,7 @@ def load_stl(data: bytes) -> dict:
     n_faces = struct.unpack_from("<I", data, 80)[0] if len(data) >= 84 else 0
     if n_faces > 0 and 84 + n_faces * _STL_RECORD.itemsize == len(data):
         return _load_stl_binary(data, n_faces)
-    if b"solid" in data[:9]:
+    if b"solid" in data[:9].lower():
         facets = _STL_ASCII_FACET.findall(data)
         if not facets:
             raise ValueError("ASCII STL contains no facets")

@@ -27,7 +27,7 @@ from comfy_api_nodes import nodes_pixverse
 from comfy_api_nodes.util import svg_layering
 from comfy_extras import nodes_audio, nodes_mesh_postprocess, nodes_sam3d_body
 from comfy_extras.frame_interpolation_models.film_net import FILMNet
-from comfy_extras.mesh3d.fileio.mesh_file_read import load_obj
+from comfy_extras.mesh3d.fileio.mesh_file_read import load_obj, load_stl
 from comfy_extras.mesh3d.postprocess import remesh
 from comfy_extras.nodes_frame_interpolation import FrameInterpolate
 from comfy_extras.nodes_math import MathExpressionNode
@@ -352,3 +352,10 @@ def test_gapb9_obj_comments_after_the_data():
     assert mesh["colors"] is None
     for key in ("positions", "faces", "uvs", "normals"):
         np.testing.assert_array_equal(mesh[key], expected[key])
+
+
+def test_gapb10_ascii_stl_with_uppercase_keywords():
+    stl = b"solid part\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1e0 0\nendloop\nendfacet\nendsolid part\n"
+    mesh = load_stl(stl.upper())
+    np.testing.assert_array_equal(mesh["positions"], [[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+    np.testing.assert_array_equal(mesh["normals"], [[0, 0, 1]] * 3)
