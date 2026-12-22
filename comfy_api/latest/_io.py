@@ -2233,7 +2233,7 @@ class _ComfyNodeBaseInternal(_ComfyNodeInternal):
         elif isinstance(to_return, dict):
             to_return = NodeOutput.from_dict(to_return)
         elif isinstance(to_return, ExecutionBlocker):
-            to_return = NodeOutput(block_execution=to_return.message)
+            to_return = NodeOutput(*[to_return] * len(cls.RETURN_TYPES))
         else:
             raise Exception(f"Invalid return type from node: {type(to_return)}")
         if to_return.expand is not None and not cls.SCHEMA.enable_expand:
@@ -2253,7 +2253,7 @@ class _ComfyNodeBaseInternal(_ComfyNodeInternal):
         elif isinstance(to_return, dict):
             to_return = NodeOutput.from_dict(to_return)
         elif isinstance(to_return, ExecutionBlocker):
-            to_return = NodeOutput(block_execution=to_return.message)
+            to_return = NodeOutput(*[to_return] * len(cls.RETURN_TYPES))
         else:
             raise Exception(f"Invalid return type from node: {type(to_return)}")
         if to_return.expand is not None and not cls.SCHEMA.enable_expand:

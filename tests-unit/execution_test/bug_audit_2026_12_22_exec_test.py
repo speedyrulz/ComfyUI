@@ -121,3 +121,39 @@ def test_exec_4_blocked_loop_iteration_does_not_hang(register, monkeypatch, mess
     assert got == expected
     reported = {data["exception_message"] for event, data in executor.server.sent if event == "execution_error"}
     assert reported == ({f"Execution Blocked: {message}"} if message else set())
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("make_result, reported", [
+    (lambda: ExecutionBlocker(None), []),
+    (lambda: ExecutionBlocker("stop"), ["Execution Blocked: stop"]),
+    (lambda: v3.NodeOutput(block_execution="stop"), ["Execution Blocked: stop"]),
+])
+def test_exec_5_v3_node_blocks_downstream_nodes(register, monkeypatch, is_async, make_result, reported):
+    class Blocking(v3.ComfyNode):
+        @classmethod
+        def define_schema(cls):
+            return v3.Schema(node_id="Blocking", category="test", inputs=[], outputs=[v3.Int.Output(), v3.Int.Output()])
+
+        if is_async:
+            @classmethod
+            async def execute(cls):
+                return make_result()
+        else:
+            @classmethod
+            def execute(cls):
+                return make_result()
+
+    ran = []
+    monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, "Blocking", Blocking)
+    register("Sink", lambda self, v: ran.append(v) or (), ["v"], output=True)
+    register("Free", lambda self: ran.append("free") or (), output=True)
+    executor = make_executor()
+    run = run_prompt({
+        "1": {"class_type": "Blocking", "inputs": {}},
+        "2": {"class_type": "Sink", "inputs": {"v": ["1", 1]}},
+        "3": {"class_type": "Free", "inputs": {}},
+    }, ["2", "3"], executor)
+    assert run.success, errors(run)
+    assert ran == ["free"]
+    assert [data["exception_message"] for event, data in executor.server.sent if event == "execution_error"] == reported
