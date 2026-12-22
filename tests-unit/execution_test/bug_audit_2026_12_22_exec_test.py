@@ -337,3 +337,24 @@ def test_exec_12_expansion_without_a_result_runs_the_subgraph(register, monkeypa
         run = run_prompt({"1": {"class_type": class_type, "inputs": {}}}, ["1"])
         assert run.success, errors(run)
     assert ran == [1, 1]
+
+
+@pytest.mark.parametrize("name", ["la", "palette", "rgba", "opaque"])
+def test_exec_13_view_alpha_matches_load_image(input_dir, name):
+    if name == "palette":
+        image, options = Image.new("P", (64, 64), 0), {"transparency": 0}
+        image.putpalette([10, 20, 30, 40, 50, 60])
+        image.paste(1, (0, 0, 32, 64))
+    else:
+        mode, color = {"la": ("LA", (200, 0)), "rgba": ("RGBA", (1, 2, 3, 0)), "opaque": ("RGB", (1, 2, 3))}[name]
+        image, options = Image.new(mode, (64, 64), color), {}
+        if name != "opaque":
+            image.paste(color[:-1] + (255,), (0, 0, 32, 64))
+    image.save(input_dir / "image.png", **options)
+    data = request_image("GET", "/view", params={"filename": "image.png", "type": "input", "channel": "a"})
+    alpha = Image.open(io.BytesIO(data)).getchannel("A")
+    right = 255 if name == "opaque" else 0
+    assert (alpha.getpixel((8, 8)), alpha.getpixel((56, 8))) == (255, right)
+    if name != "opaque":
+        mask = nodes.LoadImage().load_image("image.png")[1]
+        assert (mask[0, 8, 8].item(), mask[0, 8, 56].item()) == pytest.approx((0, 1), abs=0.01)

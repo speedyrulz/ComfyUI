@@ -716,8 +716,8 @@ class PromptServer():
                     elif channel == 'a':
                         with Image.open(file) as img:
                             img = ImageOps.exif_transpose(img)
-                            if img.mode == "RGBA":
-                                _, _, _, a = img.split()
+                            if 'A' in img.getbands() or 'transparency' in img.info:
+                                a = img.convert('RGBA').getchannel('A')
                             else:
                                 a = Image.new('L', img.size, 255)
 
