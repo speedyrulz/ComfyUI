@@ -634,6 +634,12 @@ def build_asset_specs(
         if should_stop():
             return [], set(), skipped
         abs_p = os.path.abspath(p)
+        try:
+            abs_p.encode("utf-8")
+        except UnicodeEncodeError:
+            logging.warning("Asset scan: skipping %r, its name is not valid UTF-8", abs_p)
+            skipped += 1
+            continue
         if _should_skip_extension(abs_p):
             skipped += 1
             continue

@@ -1,7 +1,9 @@
 import asyncio
 import base64
 import json
+import os
 import struct
+import sys
 
 import pytest
 import torch
@@ -17,6 +19,7 @@ if not torch.cuda.is_available():
 import folder_paths
 import nodes
 from app import subgraph_manager
+from app.assets.scanner import build_asset_specs
 from app.assets.services.image_dimensions import extract_image_dimensions
 from app.custom_node_manager import CustomNodeManager
 from app.model_manager import ModelFileManager
@@ -131,3 +134,18 @@ def test_image_above_the_pillow_size_limit_has_no_dimensions(tmp_path, monkeypat
 
     monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)
     assert extract_image_dimensions(path, "image/png") is None
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS refuses names that are not valid UTF-8")
+def test_asset_scan_skips_a_name_that_is_not_utf8(tmp_path, monkeypatch):
+    monkeypatch.setattr(folder_paths, "input_directory", str(tmp_path))
+    good, bad = str(tmp_path / "good.txt"), str(tmp_path / "caf\udce9.txt")
+    for path in (good, bad):
+        with open(path, "w") as f:
+            f.write("x")
+        os.utime(path, (1_000_000_000, 1_000_000_000))
+
+    specs, _, skipped = build_asset_specs([bad, good], set(), enable_metadata_extraction=False)
+
+    assert [spec["abs_path"] for spec in specs] == [good]
+    assert skipped == 1
