@@ -73,3 +73,13 @@ def test_6_track_hidden_at_frame_0_copies_no_feature():
     expected = feature.clone()
     expected[0, 0, 1, 2, 1] = expected[0, 0, 2, 3, 1] = feature[0, 0, 0, 1, 1]
     assert torch.equal(out, expected)
+
+
+@pytest.mark.parametrize("extra_frames, channels", ((3, 3), (0, 4)))
+def test_7_8_visualize_tracks_with_extra_frames_or_alpha(extra_frames, channels):
+    images = torch.rand(4 + extra_frames, 32, 32, 3)
+    tracks = {"track_path": torch.tensor([[[4., 4.]], [[8., 8.]], [[12., 12.]], [[16., 16.]]]), "track_visibility": torch.ones(4, 1, dtype=torch.bool)}
+    expected = nodes_wanmove.WanMoveVisualizeTracks.execute(images[:4], 4, 4, 0.75, 2, tracks=tracks).args[0]
+    out = nodes_wanmove.WanMoveVisualizeTracks.execute(rgba(images) if channels == 4 else images, 4, 4, 0.75, 2, tracks=tracks).args[0]
+    assert expected.shape == (4, 32, 32, 3)
+    assert torch.equal(out, expected)
