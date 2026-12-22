@@ -466,6 +466,8 @@ class Flux(nn.Module):
             if timestep_zero:
                 if index > 0:
                     timestep = torch.cat([timestep, timestep * 0], dim=0)
+                    if guidance is not None:
+                        guidance = guidance.repeat(2)
                     timestep_zero_index = [[img_tokens, img_ids.shape[1]]]
             transformer_options = transformer_options.copy()
             transformer_options["reference_image_num_tokens"] = ref_num_tokens

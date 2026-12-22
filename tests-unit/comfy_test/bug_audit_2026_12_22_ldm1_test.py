@@ -11,6 +11,7 @@ if not torch.cuda.is_available():
 import comfy.ldm.common_dit
 import comfy.ldm.modules.attention as attention_module
 import comfy.ops
+from comfy.ldm.flux.model import Flux
 from comfy.ldm.hunyuan3dv2_1.hunyuandit import HunYuanDiTPlain
 from comfy.ldm.hunyuan_video.model import HunyuanVideo
 from comfy.ldm.lightricks.vae.causal_video_autoencoder import VideoVAE
@@ -121,3 +122,15 @@ def test_hunyuan_video_replace_guidance_batch_matches_single(batch):
         return model(x[s], torch.full((batch,), 500.0)[s], context[s], y=y[s], guidance=guidance[s], guiding_frame_index=torch.zeros(batch)[s])
 
     torch.testing.assert_close(run(slice(None)), torch.cat([run(slice(i, i + 1)) for i in range(batch)]), rtol=1e-4, atol=1e-5)
+
+
+def test_flux2_index_timestep_zero_guidance_batch_matches_single():
+    model = fill(Flux(dtype=torch.float32, operations=ops, in_channels=4, out_channels=4, vec_in_dim=None, context_in_dim=8, hidden_size=32, mlp_ratio=2, num_heads=2, depth=1,
+                      depth_single_blocks=1, axes_dim=[4, 4, 4, 4], theta=2000, patch_size=1, qkv_bias=False, guidance_embed=True, txt_ids_dims=[3], global_modulation=True))
+    x, ref, context = rand(2, 4, 4, 4), rand(2, 4, 4, 4, seed=2), rand(2, 3, 8)
+    timestep, guidance = torch.tensor([0.5, 0.8]), torch.tensor([1.0, 4.0])
+
+    def run(s):
+        return model(x[s], timestep[s], context[s], guidance=guidance[s], ref_latents=[ref[s]], ref_latents_method="index_timestep_zero")
+
+    torch.testing.assert_close(run(slice(None)), torch.cat([run(slice(0, 1)), run(slice(1, 2))]), rtol=1e-4, atol=1e-5)
