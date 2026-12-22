@@ -15,6 +15,7 @@ if not torch.cuda.is_available():
 from comfy_api_nodes import nodes_bytedance  # noqa: E402
 from comfy_api_nodes import nodes_recraft  # noqa: E402
 from comfy_api_nodes.util import upload_helpers  # noqa: E402
+from comfy_api_nodes.util.conversions import image_tensor_pair_to_batch  # noqa: E402
 from comfy_api_nodes.util.conversions import tensor_to_bytesio  # noqa: E402
 from comfy_api_nodes.util.conversions import tensor_to_pil  # noqa: E402
 
@@ -97,3 +98,13 @@ def test_bytedance_first_last_frame_sends_the_last_frame_of_a_batched_first_fram
     first = torch.cat([torch.full((1, 300, 300, 3), 0.2), torch.full((1, 300, 300, 3), 0.4)])
     run_first_last_frame(monkeypatch, first, torch.ones(1, 300, 300, 3))
     assert [png_array(data)[0, 0].tolist() for data in uploads] == [[51] * 3, [255] * 3]
+
+
+@pytest.mark.parametrize("channels", [(3, 4), (4, 3)])
+def test_image_tensor_pair_to_batch_mixes_rgb_and_rgba(channels):
+    images = [torch.rand(1, 6, 4, c) for c in channels]
+    out = image_tensor_pair_to_batch(*images)
+    assert out.shape == (2, 6, 4, 4)
+    for result, image, c in zip(out, images, channels):
+        assert torch.allclose(result[..., :c], image[0], atol=1e-6)
+        assert c == 4 or (result[..., 3] == 1.0).all()

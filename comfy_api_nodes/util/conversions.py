@@ -55,7 +55,7 @@ def image_tensor_pair_to_batch(image1: torch.Tensor, image2: torch.Tensor) -> to
             "bilinear",
             "center",
         ).movedim(1, -1)
-    return torch.cat((image1, image2), dim=0)
+    return torch.cat(pad_images_to_common_channels([image1, image2]), dim=0)
 
 
 def pad_images_to_common_channels(images: list[torch.Tensor]) -> list[torch.Tensor]:
