@@ -325,3 +325,11 @@ def test_24_lcm_upscale_leaves_callback_denoised_clean():
         callback=lambda d: kept.append(d["denoised"]), disable=True, total_upscale=1.0)
     assert [d.abs().max().item() for d in kept] == [0.0, 0.0]
     assert out.std() > 0
+
+
+def test_25_resolution_bucket_separates_video_lengths():
+    latents = [{"samples": torch.full((1, 4, frames, 8, 8), float(i))} for i, frames in enumerate((3, 5, 3))]
+    out_latents, out_conds = nodes_dataset.ResolutionBucket.execute(latents, [["a"], ["b"], ["c"]]).result
+    assert [tuple(x["samples"].shape) for x in out_latents] == [(2, 4, 3, 8, 8), (1, 4, 5, 8, 8)]
+    assert out_latents[0]["samples"][:, 0, 0, 0, 0].tolist() == [0.0, 2.0]
+    assert out_conds == [["a", "c"], ["b"]]

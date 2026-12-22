@@ -1837,13 +1837,12 @@ class ResolutionBucket(io.ComfyNode):
                 flat_latents.append(samples[i])  # (C, H, W)
                 flat_conditions.append(cond[i])  # single condition
 
-        # Group by resolution (H, W)
-        buckets = {}  # (H, W) -> {"latents": list, "conditions": list}
+        # Group by resolution, and by length for videos
+        buckets = {}  # (..., H, W) -> {"latents": list, "conditions": list}
 
         for latent, cond in zip(flat_latents, flat_conditions):
             # latent shape is (..., H, W) (B, C, H, W) or (B, T, C, H ,W)
-            h, w = latent.shape[-2], latent.shape[-1]
-            key = (h, w)
+            key = tuple(latent.shape)
 
             if key not in buckets:
                 buckets[key] = {"latents": [], "conditions": []}
@@ -1855,7 +1854,7 @@ class ResolutionBucket(io.ComfyNode):
         output_latents = []  # list[{"samples": tensor}] where tensor is (Bi, ..., H, W)
         output_conditions = []  # list[list[cond]] where each inner list has Bi conditions
 
-        for (h, w), bucket_data in buckets.items():
+        for shape, bucket_data in buckets.items():
             # Stack latents into batch: list of (..., H, W) -> (Bi, ..., H, W)
             stacked_latents = torch.stack(bucket_data["latents"], dim=0)
             output_latents.append({"samples": stacked_latents})
@@ -1864,7 +1863,7 @@ class ResolutionBucket(io.ComfyNode):
             output_conditions.append(bucket_data["conditions"])
 
             logging.info(
-                f"Resolution bucket ({h}x{w}): {len(bucket_data['latents'])} samples"
+                f"Resolution bucket ({shape[-2]}x{shape[-1]}): {len(bucket_data['latents'])} samples"
             )
 
         logging.info(f"Created {len(buckets)} resolution buckets from {len(flat_latents)} samples")
