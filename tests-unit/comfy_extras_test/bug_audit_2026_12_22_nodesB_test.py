@@ -24,6 +24,7 @@ from comfy_extras import (  # noqa: E402
     nodes_sag,
     nodes_sam3,
     nodes_sam3d_body,
+    nodes_sdupscale,
     nodes_triposplat,
     nodes_video_model,
     nodes_wan,
@@ -286,3 +287,11 @@ def test_24_triposplat_conditioning_drops_alpha(monkeypatch):
         nodes_triposplat.TripoSplatConditioning.execute(clip_vision, vae, i)
     assert seen[1].shape == (1, 3, 32, 32)
     assert torch.equal(seen[0], seen[1])
+
+
+def test_25_sd_4x_upscale_conditioning_drops_alpha():
+    image = torch.rand(1, 16, 16, 3)
+    rgb, alpha = [nodes_sdupscale.SD_4XUpscale_Conditioning.execute(i, cond(), cond(), 4.0, 0.0).args[:2] for i in (image, rgba(image))]
+    for a, b in zip(rgb, alpha):
+        assert b[0][1]["concat_image"].shape == (1, 3, 16, 16)
+        assert torch.equal(a[0][1]["concat_image"], b[0][1]["concat_image"])
