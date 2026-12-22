@@ -68,14 +68,14 @@ def get_area_and_mult(conds, x_in, timestep_in):
         mask = conds['mask']
         # assert (mask.shape[1:] == x_in.shape[2:])
 
-        mask = mask[:input_x.shape[0]]
+        mask = comfy.utils.repeat_to_batch_size(mask, input_x.shape[0])
         if area is not None:
             for i in range(len(dims)):
                 if mask.shape[i + 1] != 1:
                     mask = mask.narrow(i + 1, area[len(dims) + i], area[i])
 
         mask = mask * mask_strength
-        mask = mask.unsqueeze(1).repeat((input_x.shape[0] // mask.shape[0], input_x.shape[1]) + (1, ) * (mask.ndim - 1))
+        mask = mask.unsqueeze(1).repeat((1, input_x.shape[1]) + (1, ) * (mask.ndim - 1))
         mult = mask * strength
     elif area is None:
         mult = strength  # uniform weight over the whole input, no latent sized tensor needed

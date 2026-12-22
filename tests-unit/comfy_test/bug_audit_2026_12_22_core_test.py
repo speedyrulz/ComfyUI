@@ -79,3 +79,14 @@ def test_core2_mask_bounds(shape):
     assert result.area == frames + [16, 16] + [0] * len(frames) + [0, 16]
     assert result.input_x.shape == shape[:-1] + (16,)
     assert torch.equal(result.mult.expand_as(result.input_x), torch.ones_like(result.input_x))
+
+
+@pytest.mark.parametrize("batch", [1, 2, 3, 4])
+def test_core4_mask_batch_cycles_over_latent_batch(batch):
+    masks = torch.stack([torch.full((128, 256), 0.25), torch.full((128, 256), 0.75)])
+    c = nodes.ConditioningSetMask().append(COND, masks, "default", 1.0)[0]
+
+    result = area_and_mult(c, (batch, 4, 16, 32))
+
+    expected = torch.tensor([0.25, 0.75, 0.25, 0.75])[:batch].reshape(-1, 1, 1, 1).expand(batch, 4, 16, 32)
+    assert torch.equal(result.mult, expected)
