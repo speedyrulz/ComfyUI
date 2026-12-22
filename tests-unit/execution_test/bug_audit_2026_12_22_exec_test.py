@@ -198,3 +198,23 @@ def test_exec_7_model_list_survives_a_removed_folder(tmp_path, monkeypatch):
     assert folder_paths.get_filename_list("exec7") == ["kept.safetensors"]
     (tmp_path / "unplugged").rename(drive)
     assert folder_paths.get_filename_list("exec7") == ["drive.safetensors", "kept.safetensors"]
+
+
+def ordered_ancestry(links, node_id):
+    prompt = {name: {"class_type": "X", "inputs": {"value": 1, **{key: [source, 0] for key, source in inputs.items()}}} for name, inputs in links.items()}
+    dynprompt = DynamicPrompt(prompt)
+    return CacheKeySetInputSignature(dynprompt, [], None).get_ordered_ancestry(dynprompt, node_id)
+
+
+def test_exec_8_ancestry_of_a_long_chain():
+    count = 5000
+    ancestors, order = ordered_ancestry({"0": {}, **{str(i): {"x": str(i - 1)} for i in range(1, count)}}, str(count - 1))
+    assert ancestors == [str(i) for i in range(count - 2, -1, -1)]
+    assert order == {node_id: i for i, node_id in enumerate(ancestors)}
+
+
+def test_exec_8_ancestry_order_is_depth_first_by_input_name():
+    # "d" is reached through "b" before the direct link of "root" to it, "gone" is not in the prompt.
+    ancestors, order = ordered_ancestry({"root": {"z": "d", "a": "b", "m": "c"}, "b": {"y": "e", "x": "d"}, "c": {"x": "e", "y": "gone"}, "d": {"x": "f"}, "e": {}, "f": {}}, "root")
+    assert ancestors == ["b", "d", "f", "e", "c", "gone"]
+    assert order == {node_id: i for i, node_id in enumerate(ancestors)}
