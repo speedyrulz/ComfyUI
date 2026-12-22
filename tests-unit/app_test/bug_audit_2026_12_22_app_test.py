@@ -3,7 +3,9 @@ import base64
 import json
 import struct
 
+import pytest
 import torch
+from PIL import Image
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -15,6 +17,7 @@ if not torch.cuda.is_available():
 import folder_paths
 import nodes
 from app import subgraph_manager
+from app.assets.services.image_dimensions import extract_image_dimensions
 from app.custom_node_manager import CustomNodeManager
 from app.model_manager import ModelFileManager
 from app.node_replace_manager import NodeReplaceManager
@@ -118,3 +121,13 @@ def test_embedded_preview_comes_from_the_model_itself(tmp_path):
 
     write_safetensors_with_cover(tmp_path / "lora.safetensors", b"own cover")
     assert [preview.read() for preview in manager.get_model_previews(str(tmp_path / "lora.safetensors"))] == [b"own cover"]
+
+
+@pytest.mark.filterwarnings("ignore::PIL.Image.DecompressionBombWarning")
+def test_image_above_the_pillow_size_limit_has_no_dimensions(tmp_path, monkeypatch):
+    path = str(tmp_path / "large.png")
+    Image.new("RGB", (32, 16)).save(path)
+    assert extract_image_dimensions(path, "image/png") == {"kind": "image", "width": 32, "height": 16}
+
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)
+    assert extract_image_dimensions(path, "image/png") is None
