@@ -923,7 +923,7 @@ def wan_sound_to_video(positive, negative, vae, width, height, length, batch_siz
         if ref_motion.shape[0] > 73:
             ref_motion = ref_motion[-73:]
 
-        ref_motion = comfy.utils.common_upscale(ref_motion.movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
+        ref_motion = comfy.utils.common_upscale(ref_motion[:, :, :, :3].movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
 
         if ref_motion.shape[0] < 73:
             r = torch.ones([73, height, width, 3]) * 0.5
