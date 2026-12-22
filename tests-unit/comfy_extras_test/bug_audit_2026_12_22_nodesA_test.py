@@ -79,3 +79,13 @@ def test_3_hypertile_tiles_are_compact(height, width):
     q, _, _ = patches["attn_in"](tokens, tokens, tokens, {"original_shape": (1, 4, height, width)})
     assert torch.equal(q[0].reshape(4, 4), tokens.reshape(height, width)[:4, :4])
     assert torch.equal(patches["attn_out"](q, {}), tokens)
+
+
+@pytest.mark.parametrize("overlap", [32, 64, 128])
+def test_4_vae_encode_tiled_overlap_not_smaller_than_tile(overlap):
+    def encode_tiled(pixels, tile_x, tile_y, overlap, tile_t, overlap_t):
+        return comfy.utils.tiled_scale_multidim(pixels.movedim(-1, 1), lambda a: torch.nn.functional.avg_pool2d(a, 8), tile=(tile_y, tile_x), overlap=overlap, upscale_amount=1 / 8, out_channels=3)
+
+    pixels = torch.rand(1, 128, 128, 3)
+    out = nodes.VAEEncodeTiled().encode(SimpleNamespace(encode_tiled=encode_tiled), pixels, 64, overlap)[0]["samples"]
+    torch.testing.assert_close(out, torch.nn.functional.avg_pool2d(pixels.movedim(-1, 1), 8))
