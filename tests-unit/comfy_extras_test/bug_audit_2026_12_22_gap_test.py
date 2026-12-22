@@ -1,6 +1,16 @@
 import json
 from pathlib import Path
 
+import pytest
+import torch
+
+from comfy.cli_args import args
+
+if not torch.cuda.is_available():
+    args.cpu = True
+
+from comfy_extras.nodes_math import MathExpressionNode
+
 
 BLUEPRINTS = Path(__file__).parents[2] / "blueprints"
 
@@ -33,3 +43,28 @@ def test_gapa2_pose_to_video_conditions_the_first_frame_for_every_seed():
     inplace = [n for n in nodes_by_id.values() if n["type"] == "LTXVImgToVideoInplace"]
     assert [(_node_input(n, "bypass")["link"], n["widgets_values"][1]) for n in inplace] == [(None, False)] * 2
     assert _mislinked_inputs(graph, links) == []
+
+
+@pytest.mark.parametrize("start, duration, fps", [(0, 5, 24.0), (12, 2, 24.0), (1, 1, 8.0)])
+def test_gapa3_void_inpaint_start_is_a_frame_index(start, duration, fps):
+    graph, nodes_by_id, links = _subgraph("Video Inpaint (VOID).json", "Video Inpaint (VOID)")
+
+    def value(link_id):
+        link = links[link_id]
+        if link["origin_id"] == -10:
+            return {"start_frame_index": start, "duration_seconds": duration}[graph["inputs"][link["origin_slot"]]["name"]]
+        node = nodes_by_id[link["origin_id"]]
+        if node["type"] == "PrimitiveInt":
+            return value(node["inputs"][0]["link"])
+        if node["type"] == "GetVideoComponents":
+            return [None, None, fps][link["origin_slot"]]
+        assert node["type"] == "ComfyMathExpression"
+        values = {i["label"]: value(i["link"]) for i in node["inputs"] if i["name"].startswith("values.") and i["link"] is not None}
+        return MathExpressionNode.execute(node["widgets_values"][0], values).args[link["origin_slot"]]
+
+    def inputs(node_type, *names):
+        node = next(n for n in nodes_by_id.values() if n["type"] == node_type)
+        return [value(_node_input(node, name)["link"]) for name in names]
+
+    assert inputs("ImageFromBatch", "batch_index", "length") == [start, int(duration * fps)]
+    assert inputs("TrimAudioDuration", "start_index", "duration") == [start / fps, duration]
