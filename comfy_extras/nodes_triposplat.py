@@ -115,7 +115,7 @@ class TripoSplatConditioning(IO.ComfyNode):
         # feature1: DINOv3 token sequence (cls + registers + patches), ImageNet-normalized, with a final non-affine layer norm on top
         comfy.model_management.load_model_gpu(clip_vision.patcher)
         device = clip_vision.load_device
-        img = image.movedim(-1, 1).to(device)  # (B,3,H,W) in [0,1]
+        img = image[..., :3].movedim(-1, 1).to(device)  # (B,3,H,W) in [0,1]
         mean = torch.tensor(_DINOV3_MEAN, device=device).view(1, 3, 1, 1)
         std = torch.tensor(_DINOV3_STD, device=device).view(1, 3, 1, 1)
         img = (img - mean) / std

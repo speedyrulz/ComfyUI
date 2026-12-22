@@ -24,6 +24,7 @@ from comfy_extras import (  # noqa: E402
     nodes_sag,
     nodes_sam3,
     nodes_sam3d_body,
+    nodes_triposplat,
     nodes_video_model,
     nodes_wan,
     nodes_wanmove,
@@ -268,3 +269,20 @@ def test_23_sam3d_body_smooth_keeps_late_person_in_place():
     assert out[:6] == [[]] * 6
     for frame in out[6:]:
         np.testing.assert_allclose(frame[0]["pred_cam_t"], (2, 0, 5), rtol=1e-5)
+
+
+def test_24_triposplat_conditioning_drops_alpha(monkeypatch):
+    monkeypatch.setattr(nodes_triposplat.comfy.model_management, "load_model_gpu", lambda model: None)
+    seen = []
+
+    def model(pixel_values):
+        seen.append(pixel_values)
+        return (torch.zeros(1, 5, 8),)
+
+    clip_vision = SimpleNamespace(patcher=None, load_device=torch.device("cpu"), model=model)
+    vae = SimpleNamespace(encode=lambda pixels: torch.zeros(1, 128, 2, 2))
+    image = torch.rand(1, 32, 32, 3)
+    for i in (image, rgba(image)):
+        nodes_triposplat.TripoSplatConditioning.execute(clip_vision, vae, i)
+    assert seen[1].shape == (1, 3, 32, 32)
+    assert torch.equal(seen[0], seen[1])
