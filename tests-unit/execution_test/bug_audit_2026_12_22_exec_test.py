@@ -98,3 +98,26 @@ def test_exec_3_unconnected_node_without_inputs(register):
     assert valid and outputs == ["1"]
     assert run_prompt(prompt, outputs).success
     assert ran == [1]
+
+
+@pytest.mark.parametrize("message", [None, "stopped"])
+@pytest.mark.parametrize("accumulate, expected", [(True, [0, 2, 3]), (False, [3])])
+def test_exec_4_blocked_loop_iteration_does_not_hang(register, monkeypatch, message, accumulate, expected):
+    for name, node in nodes_loop.NODE_CLASS_MAPPINGS.items():
+        monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, name, node)
+    monkeypatch.setattr(nodes_loop, "PromptServer", MagicMock())
+    got = []
+    register("Gate", lambda self, v: (ExecutionBlocker(message) if v == 1 else v,), ["v"], ("INT",))
+    register("Capture", lambda self, v: got.append(v) or (), ["v"], output=True)
+    prompt = {
+        "start": {"class_type": "StartLoop", "inputs": {"mode": "simple", "mode.num_iterations": 4, "cache_iterations": False}},
+        "gate": {"class_type": "Gate", "inputs": {"v": ["start", 0]}},
+        "end": {"class_type": "EndLoop", "inputs": {"output_value": ["gate", 0], "accumulate": accumulate}},
+        "out": {"class_type": "Capture", "inputs": {"v": ["end", 0]}},
+    }
+    assert asyncio.run(execution.validate_prompt("prompt", prompt, None))[0]
+    executor = make_executor()
+    assert run_prompt(prompt, ["out"], executor).success
+    assert got == expected
+    reported = {data["exception_message"] for event, data in executor.server.sent if event == "execution_error"}
+    assert reported == ({f"Execution Blocked: {message}"} if message else set())

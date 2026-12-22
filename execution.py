@@ -253,6 +253,7 @@ async def resolve_map_node_over_list_results(results):
 async def _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, func, allow_interrupt=False, execution_block_cb=None, pre_execute_cb=None, v3_data=None):
     # check if node wants the lists
     input_is_list = getattr(obj, "INPUT_IS_LIST", False)
+    accept_blocked_inputs = getattr(obj, "ACCEPT_BLOCKED_INPUTS", False)
 
     if len(input_data_all) == 0:
         max_len_input = 0
@@ -268,7 +269,7 @@ async def _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, f
         if allow_interrupt:
             nodes.before_node_execution()
         execution_block = None
-        for k, v in inputs.items():
+        for k, v in inputs.items() if not accept_blocked_inputs else ():
             if input_is_list:
                 for e in v:
                     if isinstance(e, ExecutionBlocker):
