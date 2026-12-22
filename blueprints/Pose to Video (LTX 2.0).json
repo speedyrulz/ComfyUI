@@ -2355,7 +2355,7 @@
                 "widget": {
                   "name": "bypass"
                 },
-                "link": 368
+                "link": null
               }
             ],
             "outputs": [
@@ -3753,14 +3753,6 @@
             "target_id": 189,
             "target_slot": 0,
             "type": "VAE"
-          },
-          {
-            "id": 368,
-            "origin_id": -10,
-            "origin_slot": 4,
-            "target_id": 189,
-            "target_slot": 4,
-            "type": "BOOLEAN"
           },
           {
             "id": 379,

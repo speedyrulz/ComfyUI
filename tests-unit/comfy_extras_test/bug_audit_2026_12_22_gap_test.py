@@ -26,3 +26,10 @@ def test_gapa1_depth_to_video_audio_vae_uses_the_checkpoint():
     link = links[_node_input(loader, "ckpt_name")["link"]]
     assert graph["inputs"][link["origin_slot"]]["name"] == "ckpt_name"
     assert _mislinked_inputs(graph, links) == []
+
+
+def test_gapa2_pose_to_video_conditions_the_first_frame_for_every_seed():
+    graph, nodes_by_id, links = _subgraph("Pose to Video (LTX 2.0).json", "Pose to Video (LTX 2.0)")
+    inplace = [n for n in nodes_by_id.values() if n["type"] == "LTXVImgToVideoInplace"]
+    assert [(_node_input(n, "bypass")["link"], n["widgets_values"][1]) for n in inplace] == [(None, False)] * 2
+    assert _mislinked_inputs(graph, links) == []
