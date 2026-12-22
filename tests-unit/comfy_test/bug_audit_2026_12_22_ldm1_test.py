@@ -8,6 +8,7 @@ if not torch.cuda.is_available():
 
 import comfy.ldm.common_dit
 import comfy.ops
+from comfy.ldm.hunyuan3dv2_1.hunyuandit import HunYuanDiTPlain
 from comfy.ldm.lightricks.vae.causal_video_autoencoder import VideoVAE
 from comfy.ldm.lumina.model import NextDiT
 from comfy.ldm.wan.model_multitalk import SingleStreamMultiAttention, get_attn_map_with_target
@@ -70,3 +71,13 @@ def test_multitalk_audio_attention_batch_matches_single(speakers):
 
     assert out.shape == x.shape
     torch.testing.assert_close(out, torch.cat([run(x[i:i + 1], q[i:i + 1]) for i in range(3)]))
+
+
+@pytest.mark.parametrize("batch", [2, 3])
+def test_hunyuan3d_2_1_batch_matches_single(batch):
+    model = fill(HunYuanDiTPlain(in_channels=4, hidden_size=32, context_dim=8, depth=3, num_heads=2, num_moe_layers=1, guidance_cond_proj_dim=8, num_experts=2, dtype=torch.float32, operations=ops))
+    x, t, context = rand(batch, 4, 6), torch.full((batch,), 0.4), rand(batch, 5, 8, seed=2)
+
+    out = model(x, t, context)
+
+    torch.testing.assert_close(out, torch.cat([model(x[i:i + 1], t[i:i + 1], context[i:i + 1]) for i in range(batch)]), rtol=1e-4, atol=1e-6)
