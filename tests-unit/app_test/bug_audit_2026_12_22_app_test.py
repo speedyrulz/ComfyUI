@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import io
 import json
 import os
 import shutil
@@ -31,8 +32,8 @@ from app.node_replace_manager import NodeReplaceManager
 from app.subgraph_manager import SubgraphManager
 from comfy_api import latest
 from comfy_api.latest import IO, UI
-from comfy_api.latest._input_impl.video_types import VideoFromComponents
-from comfy_api.latest._util import VideoComponents
+from comfy_api.latest._input_impl.video_types import VideoFromComponents, VideoFromList
+from comfy_api.latest._util import VideoComponents, VideoContainer
 
 
 def test_replacing_two_linked_nodes_remaps_the_link(monkeypatch):
@@ -233,3 +234,22 @@ def test_saved_audio_keeps_its_length_and_channels(tmp_path, monkeypatch, channe
     if format == "flac":
         first_sample = frames[0].to_ndarray().reshape(-1)[:channels] / 32768
         assert first_sample.tolist() == pytest.approx(levels.tolist(), abs=1e-3)
+
+
+@pytest.mark.parametrize("container", [VideoContainer.MP4, VideoContainer.WEBM])
+@pytest.mark.parametrize("channels", [3, 4, 5, 7, 8])
+def test_video_with_surround_audio_can_be_saved(channels, container):
+    audio = {"waveform": torch.full((1, channels, 24000), 0.1), "sample_rate": 48000}
+    images = torch.zeros(5, 32, 32, 3)
+    videos = [
+        VideoFromComponents(VideoComponents(images=images, audio=audio, frame_rate=Fraction(10))),
+        VideoFromList([VideoFromComponents(VideoComponents(images=images, frame_rate=Fraction(10)))], audio),
+    ]
+    for video in videos:
+        buffer = io.BytesIO()
+        video.save_to(buffer, format=container)
+        buffer.seek(0)
+        with av.open(buffer) as saved:
+            frames = list(saved.decode(audio=0))
+        assert len(frames[0].layout.channels) == channels
+        assert sum(frame.samples for frame in frames) == pytest.approx(24000, abs=2400)

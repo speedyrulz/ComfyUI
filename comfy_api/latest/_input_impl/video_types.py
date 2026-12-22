@@ -1496,7 +1496,7 @@ class VideoFromComponents(VideoInput):
                 audio_sample_rate = 48000 if output_format == VideoContainer.WEBM else source_audio_sample_rate
                 waveform = self.__components.audio['waveform']
                 waveform = waveform[0, :, :math.ceil((source_audio_sample_rate / frame_rate) * self.__components.images.shape[0])]
-                layout = {1: 'mono', 2: 'stereo', 6: '5.1'}.get(waveform.shape[0], 'stereo')
+                layout = {1: 'mono', 3: '3.0', 4: 'quad', 5: '5.0', 6: '5.1', 7: '6.1', 8: '7.1'}.get(waveform.shape[0], 'stereo')
                 audio_codec = "libopus" if output_format == VideoContainer.WEBM else "aac"
                 audio_stream = output.add_stream(audio_codec, rate=audio_sample_rate, layout=layout)
                 if audio_sample_rate != source_audio_sample_rate:
@@ -1826,7 +1826,7 @@ class VideoFromList(VideoInput):
                         if self.complete_audio is not None:
                             source_rate = int(self.complete_audio["sample_rate"])
                             channels = self.complete_audio["waveform"].shape[1]
-                            layout = {1: "mono", 2: "stereo", 6: "5.1"}.get(channels, "stereo")
+                            layout = {1: "mono", 3: "3.0", 4: "quad", 5: "5.0", 6: "5.1", 7: "6.1", 8: "7.1"}.get(channels, "stereo")
                         elif audio_stream is not None:
                             source_rate = audio_stream.sample_rate
                             layout = audio_stream.layout.name
