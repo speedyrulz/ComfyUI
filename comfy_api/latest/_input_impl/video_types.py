@@ -820,10 +820,11 @@ class VideoFromFile(VideoInput):
                                     strides=(plane.line_size, dtype.itemsize),
                                 ))
                             img = np.stack(planes * 3 if len(planes) == 1 else planes, axis=-1, dtype=np.float32)
-                        elif image_format in ('gbrpf32le', 'gbrapf32le') and frame.width % 32 != 0:
+                        elif image_format in ('gbrpf32le', 'gbrapf32le') and frame.width % 32 != 0 and min(frame.width, frame.height) >= 16:
                             # Fix non-deterministic video decode when the video width is not a multiple of 32
                             # For non-yuvj pixel formats: most H.264/H.265 video and static images (e.g. lossy WebP via LoadImage)
                             # Pad both axes to a multiple of 32 and smear the border so the alignment padding never bleeds into the cropped edges
+                            # fillborders fails when the border is larger than the frame, so frames under 16 px are left out
                             if align_graph is None:
                                 pad_w = ((frame.width + 31) // 32) * 32
                                 pad_h = ((frame.height + 31) // 32) * 32

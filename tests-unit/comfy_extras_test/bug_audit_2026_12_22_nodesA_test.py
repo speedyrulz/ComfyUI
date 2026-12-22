@@ -380,3 +380,14 @@ def test_32_latent_upscale_loader_names_unsupported_file(tmp_path, monkeypatch):
     monkeypatch.setitem(folder_paths.folder_names_and_paths, "latent_upscale_models", ([str(tmp_path)], {".safetensors"}))
     with pytest.raises(ValueError, match="other.safetensors"):
         nodes_hunyuan.LatentUpscaleModelLoader.execute("other.safetensors")
+
+
+@pytest.mark.parametrize("height, width", [(4, 4), (12, 8), (8, 40), (17, 16)])
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16])
+def test_33_load_small_grayscale_image(tmp_path, monkeypatch, height, width, dtype):
+    pixels = (np.random.default_rng(0).random((height, width)) * np.iinfo(dtype).max).astype(dtype)
+    Image.fromarray(pixels).save(tmp_path / "small.png")
+    monkeypatch.setattr(folder_paths, "input_directory", str(tmp_path))
+    image = nodes.LoadImage().load_image("small.png")[0]
+    expected = torch.from_numpy(pixels / np.iinfo(dtype).max).float()[None, :, :, None].expand(-1, -1, -1, 3)
+    torch.testing.assert_close(image.float().cpu(), expected, atol=0.01, rtol=0)
