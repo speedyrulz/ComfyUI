@@ -13,6 +13,7 @@ import folder_paths  # noqa: E402
 from comfy_extras import (  # noqa: E402
     nodes_model_advanced,
     nodes_painter,
+    nodes_photomaker,
     nodes_video_model,
     nodes_wan,
     nodes_wanmove,
@@ -127,3 +128,21 @@ def test_11_painter_drops_alpha_of_painted_image(monkeypatch, tmp_path):
     assert alpha.shape == (1, 32, 32, 3)
     assert torch.equal(rgb, alpha)
     assert nodes_painter.PainterNode.execute("", 32, 32, image=rgba(image)).args[0].shape == (1, 32, 32, 4)
+
+
+@pytest.mark.parametrize("chunks", (1, 2))
+def test_12_photomaker_mask_covers_long_prompts(chunks):
+    seen = {}
+
+    def photomaker(id_pixel_values, prompt_embeds, class_tokens_mask):
+        seen["mask"] = class_tokens_mask
+        return prompt_embeds
+
+    photomaker.load_device = torch.device("cpu")
+    clip = SimpleNamespace(
+        tokenize=lambda text, return_word_ids: {"g": [[(1, 1.0, 0)] * 77] * chunks},
+        encode_from_tokens=lambda tokens, return_pooled: (torch.zeros(1, 77 * len(tokens["g"]), 8), torch.zeros(1, 8)),
+    )
+    nodes_photomaker.PhotoMakerEncode.execute(photomaker, torch.rand(1, 32, 32, 3), clip, "a man photomaker")
+    assert seen["mask"].shape == (1, 77 * chunks)
+    assert seen["mask"].nonzero().tolist() == [[0, 2]]
