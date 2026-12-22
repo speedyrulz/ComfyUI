@@ -178,3 +178,11 @@ def test_16_pooled_cdf_counts_past_2_24_pixels():
     cdf = nodes_post_processing.ColorTransfer._pooled_cdf(Video(), torch.device("cpu"))
     assert cdf[0, 0].item() == 0.75
     assert cdf[0, -1].item() == 1.0
+
+
+def test_17_quantize_clamps_overshoot():
+    image = torch.zeros(1, 8, 8, 3)
+    image[:, 4:] = 1.02
+    image[:, :2] = -0.02
+    out = nodes_post_processing.Quantize.execute(image, 4, "none").args[0]
+    assert torch.equal(out, image.clamp(0, 1))
