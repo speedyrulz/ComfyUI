@@ -112,3 +112,17 @@ def test_core8_unipc_single_step(variant, sigmas):
 
     assert steps == [0]
     assert torch.allclose(out, 0.7 + (noise - 0.7) * sigmas[1] / sigmas[0], atol=1e-2)
+
+
+@pytest.mark.parametrize("sigmas, expected", [([5.0], 2.0), ([5.0, 0.0], 0.7)])
+def test_core9_lcm_short_sigmas(sigmas, expected):
+    class Model:
+        inner_model = SimpleNamespace(model_patcher=SimpleNamespace(get_model_object=lambda name: None))
+
+        def __call__(self, x, sigma, **kwargs):
+            return torch.full_like(x, 0.7)
+
+    x = torch.full((1, 4, 4, 4), 2.0)
+    out = comfy.k_diffusion.sampling.sample_lcm(Model(), x, torch.tensor(sigmas), extra_args={"seed": 1}, disable=True)
+
+    assert torch.equal(out, torch.full_like(x, expected))

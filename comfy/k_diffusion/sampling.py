@@ -1127,7 +1127,7 @@ def sample_lcm(model, x, sigmas, extra_args=None, callback=None, disable=None, n
     seed = extra_args.get("seed", None)
     noise_sampler = default_noise_sampler(x, seed=seed) if noise_sampler is None else noise_sampler
     s_in = x.new_ones([x.shape[0]])
-    n_steps = max(1, len(sigmas) - 1)
+    n_steps = len(sigmas) - 1
     model_sampling = model.inner_model.model_patcher.get_model_object('model_sampling')
 
     s_start = float(s_noise)
