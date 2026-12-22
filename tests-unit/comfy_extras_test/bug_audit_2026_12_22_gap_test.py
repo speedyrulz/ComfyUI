@@ -31,6 +31,7 @@ from app.frontend_management import FrontendManager
 from app.model_state import state_path
 from comfy.ldm.modules.diffusionmodules.mmdit import ContextProcessor
 from comfy_api.latest import ComfyAPI, Types
+from comfy_api_nodes import nodes_pixverse
 from comfy_api_nodes.util import svg_layering
 from comfy_extras import nodes_audio, nodes_mesh_postprocess, nodes_sam3d_body
 from comfy_extras.frame_interpolation_models.film_net import FILMNet
@@ -114,6 +115,25 @@ def test_gapa4_merge_videos_plays_the_second_audio_after_the_first():
 
     out = getattr(nodes_audio, join["type"]).execute(audio("audio1"), audio("audio2"), *join["widgets_values"]).args[0]
     assert torch.equal(out["waveform"], torch.cat([clips["base_video"], clips["second_video"]], dim=2))
+
+
+@pytest.mark.parametrize("negative_prompt, sent", [("blurry", "blurry"), ("", None)])
+def test_gapa5_pixverse_transition_sends_the_negative_prompt(monkeypatch, negative_prompt, sent):
+    requests = []
+
+    async def upload(cls, image):
+        return 7
+
+    async def sync_op(cls, endpoint, response_model, data):
+        requests.append(data)
+        return nodes_pixverse.PixverseVideoResponse(ErrCode=1, ErrMsg="stop here", Resp=None)
+
+    monkeypatch.setattr(nodes_pixverse, "upload_image_to_pixverse", upload)
+    monkeypatch.setattr(nodes_pixverse, "sync_op", sync_op)
+    frame = torch.zeros(1, 4, 4, 3)
+    with pytest.raises(Exception, match="stop here"):
+        asyncio.run(nodes_pixverse.PixverseTransitionVideoNode.execute(frame, frame, "a cat", "540p", 5, "normal", 1, negative_prompt))
+    assert requests[0].model_dump()["negative_prompt"] == sent
 
 
 def test_gapa6_multigpu_benchmark_stops_when_the_server_goes_away():
