@@ -21,11 +21,13 @@ if not torch.cuda.is_available():
     args.cpu = True
 
 import comfy.model_management
+import comfy.ops
 import comfy.utils
 import comfy_api.latest
 import nodes
 from app import frontend_management
 from app.frontend_management import FrontendManager
+from comfy.ldm.modules.diffusionmodules.mmdit import ContextProcessor
 from comfy_api.latest import ComfyAPI, Types
 from comfy_api_nodes import nodes_pixverse
 from comfy_api_nodes.util import svg_layering
@@ -404,3 +406,16 @@ def test_gapc4_interrupted_frontend_extraction_is_retried(tmp_path, monkeypatch)
     assert (root / "index.html").read_text() == "<html>"
     assert (root / "assets" / "a.js").read_text() == "code"
     assert [p.name for p in root.parent.iterdir()] == ["1.2.3"]
+
+
+def test_gapc5_sd3_context_processor_leaves_the_conditioning_alone():
+    generator = torch.Generator().manual_seed(0)
+    processor = ContextProcessor(64, 2, dtype=torch.float32, operations=comfy.ops.disable_weight_init)
+    for p in processor.parameters():
+        p.data.normal_(std=0.05, generator=generator)
+    context = torch.randn(1, 7, 64, generator=generator)
+    before = context.clone()
+    with torch.no_grad():
+        first = processor(context)
+        assert torch.equal(context, before)
+        assert torch.equal(processor(context), first)

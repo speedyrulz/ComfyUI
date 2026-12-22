@@ -745,8 +745,8 @@ class ContextProcessorBlock(nn.Module):
         self.mlp = Mlp(in_features=context_size, hidden_features=(context_size * 4), act_layer=lambda: nn.GELU(approximate="tanh"), drop=0, dtype=dtype, device=device, operations=operations)
 
     def forward(self, x):
-        x += self.attn(self.norm1(x))
-        x += self.mlp(self.norm2(x))
+        x = x + self.attn(self.norm1(x))
+        x = x + self.mlp(self.norm2(x))
         return x
 
 class ContextProcessor(nn.Module):
