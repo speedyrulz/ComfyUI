@@ -34,7 +34,7 @@ def sample_lcm_upscale(model, x, sigmas, extra_args=None, callback=None, disable
             x = comfy.utils.common_upscale(x, round(orig_shape[-1] * upscales[i]), round(orig_shape[-2] * upscales[i]), upscale_method, "disabled")
 
         if sigmas[i + 1] > 0:
-            x += sigmas[i + 1] * torch.randn_like(x)
+            x = x + sigmas[i + 1] * torch.randn_like(x)
     return x
 
 

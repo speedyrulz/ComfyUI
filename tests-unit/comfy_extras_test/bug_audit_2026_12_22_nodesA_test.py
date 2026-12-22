@@ -316,3 +316,12 @@ def test_22_resize_and_pad_size(size, target, padding):
 def test_23_cosmos_batch_size_without_images(node, frames):
     out = node.execute(None, 16, 16, 9, 3).result[0]
     assert out["samples"].shape == (3, 16, frames, 2, 2)
+
+
+def test_24_lcm_upscale_leaves_callback_denoised_clean():
+    kept = []
+    out = nodes_advanced_samplers.sample_lcm_upscale(
+        lambda x, sigma: torch.zeros_like(x), torch.rand(1, 4, 8, 8), torch.tensor([1.0, 0.5, 0.2]),
+        callback=lambda d: kept.append(d["denoised"]), disable=True, total_upscale=1.0)
+    assert [d.abs().max().item() for d in kept] == [0.0, 0.0]
+    assert out.std() > 0
