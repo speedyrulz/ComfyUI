@@ -15,6 +15,7 @@ from comfy_extras import (  # noqa: E402
     nodes_model_patch,
     nodes_painter,
     nodes_photomaker,
+    nodes_post_processing,
     nodes_sag,
     nodes_video_model,
     nodes_wan,
@@ -162,3 +163,18 @@ def test_13_uso_style_embedding_follows_sampling_batch():
 def test_15_sag_blur_sigma_0_does_not_blur():
     x = torch.rand(1, 4, 16, 16)
     assert torch.equal(nodes_sag.create_blur_map(x, torch.ones(1, 16, 16), sigma=0.0), x)
+
+
+def test_16_pooled_cdf_counts_past_2_24_pixels():
+    # 9 black and 3 white frames of 2^21 pixels, the black bin gets more than 2^24
+    frames = torch.zeros(1, 1, 1, 1).expand(9, 1024, 2048, 1), torch.ones(1, 1, 1, 1).expand(3, 1024, 2048, 1)
+
+    class Video:
+        shape = (12, 1024, 2048, 1)
+
+        def __getitem__(self, i):
+            return frames[0][i] if i < 9 else frames[1][i - 9]
+
+    cdf = nodes_post_processing.ColorTransfer._pooled_cdf(Video(), torch.device("cpu"))
+    assert cdf[0, 0].item() == 0.75
+    assert cdf[0, -1].item() == 1.0

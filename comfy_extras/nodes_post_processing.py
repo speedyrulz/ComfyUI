@@ -808,7 +808,7 @@ class ColorTransfer(io.ComfyNode):
         for i in range(images.shape[0]):
             frame = images[i].to(device, dtype=torch.float32).permute(2, 0, 1).reshape(C, -1)
             bins = (frame * (num_bins - 1)).long().clamp(0, num_bins - 1)
-            hist.scatter_add_(1, bins, torch.ones_like(frame))
+            hist += torch.zeros_like(hist).scatter_add_(1, bins, torch.ones_like(frame))
         cdf = hist.cumsum(1)
         return cdf / cdf[:, -1:]
 
