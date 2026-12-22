@@ -611,7 +611,11 @@ class VideoFromFile(VideoInput):
             self.__file.seek(0)
         with av.open(self.__file, mode="r") as container:
             if container.duration is not None:
-                return float(container.duration / av.time_base)
+                duration = container.duration
+                if container.format.name == "matroska,webm":
+                    # MKV and WebM durations count from 0, not from the first timestamp
+                    duration -= max(container.start_time or 0, 0)
+                return float(duration / av.time_base)
 
             # Fallback: calculate from frame count and frame rate
             video_stream = next(
@@ -1056,7 +1060,8 @@ class VideoFromFile(VideoInput):
             channels = audio_stream.codec_context.channels
             if not sample_rate:
                 sample_rate, channels = probe_audio_params(container, audio_stream)
-                container.seek(start_pts, stream=video_stream)
+                container.seek(0)
+                self._seek_to_trim_start(container, video_stream, start_time, trim_origin)
                 if sample_rate:
                     audio_stream.codec_context.flush_buffers()
                 else:

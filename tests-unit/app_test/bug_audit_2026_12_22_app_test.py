@@ -315,6 +315,7 @@ def test_frame_count_of_mkv_files(tmp_path, b_frames):
     ("clip.mpg", "mpegts", (-0.5, 0), range(55, 60)),
     ("clip.mkv", None, (0, 1), range(0, 10)),
     ("clip.mkv", None, (1.5, 1), range(15, 25)),
+    ("clip.mkv", None, (-0.5, 0), range(55, 60)),
 ])
 def test_trim_counts_from_the_first_timestamp_of_the_file(tmp_path, name, format, trim, expected):
     video = write_clip(tmp_path / name, 60, first_pts=14, format=format).as_trimmed(*trim)
@@ -339,6 +340,38 @@ def test_trim_of_an_mpeg_program_stream_keeps_every_frame(tmp_path):
     assert len(video.as_trimmed(0, 1).get_components().images) == 25
     images = video.as_trimmed(6.2, 1, strict_duration=False).get_components().images
     assert [round(float(image.mean()) * 255) for image in images] == pytest.approx(list(range(155, 180)), abs=2)
+
+
+def test_trim_of_an_mpeg_file_with_late_audio_keeps_every_frame(tmp_path):
+    path = str(tmp_path / "clip.ts")
+    noise = np.random.default_rng(0).integers(0, 255, (128, 256, 3))
+    with av.open(path, "w", format="mpegts") as container:
+        video_stream = container.add_stream("libx264", rate=10, options={"g": "10", "bf": "0", "sc_threshold": "0"})
+        video_stream.width = video_stream.height = 256
+        video_stream.pix_fmt = "yuv420p"
+        video_stream.bit_rate = 20_000_000
+        audio_stream = container.add_stream("aac", rate=48000, layout="mono")
+        for i in range(140):
+            image = np.full((256, 256, 3), i, np.uint8)
+            image[:128] = np.roll(noise, i, axis=0)
+            frame = av.VideoFrame.from_ndarray(image, format="rgb24")
+            frame.pts = 14 + i
+            frame.time_base = Fraction(1, 10)
+            container.mux(video_stream.encode(frame))
+            if i >= 120:
+                frame = av.AudioFrame.from_ndarray(np.zeros((1, 4800), np.float32), format="fltp", layout="mono")
+                frame.sample_rate = 48000
+                frame.pts = (14 + i) * 4800
+                container.mux(audio_stream.encode(frame))
+        container.mux(video_stream.encode(None))
+        container.mux(audio_stream.encode(None))
+    with av.open(path) as container:
+        assert not container.streams.audio[0].codec_context.sample_rate  # not known without decoding ahead
+
+    saved = io.BytesIO()
+    VideoFromFile(path).as_trimmed(1.5, 1).save_to(saved, format=VideoContainer.MP4)
+    images = VideoFromFile(saved).get_components().images
+    assert [round(float(image[200:].mean()) * 255) for image in images] == pytest.approx(list(range(15, 25)), abs=1)
 
 
 def tone_level(audio, second):
