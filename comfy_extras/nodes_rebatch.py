@@ -27,8 +27,6 @@ class LatentRebatch(io.ComfyNode):
         samples = latents[list_ind]['samples']
         shape = samples.shape
         mask = latents[list_ind]['noise_mask'] if 'noise_mask' in latents[list_ind] else torch.ones((shape[0], 1, shape[2]*8, shape[3]*8), device='cpu')
-        if mask.shape[-1] != shape[-1] * 8 or mask.shape[-2] != shape[-2]:
-            torch.nn.functional.interpolate(mask.reshape((-1, 1, mask.shape[-2], mask.shape[-1])), size=(shape[-2]*8, shape[-1]*8), mode="bilinear")
         if mask.shape[0] < samples.shape[0]:
             mask = mask.repeat((shape[0] - 1) // mask.shape[0] + 1, 1, 1, 1)[:shape[0]]
         if 'batch_index' in latents[list_ind]:
@@ -83,6 +81,8 @@ class LatentRebatch(io.ComfyNode):
                 current_batch = next_batch
             # cat if everything checks out
             else:
+                if next_batch[1].shape[-2:] != current_batch[1].shape[-2:]:
+                    next_batch = (next_batch[0], torch.nn.functional.interpolate(next_batch[1], size=current_batch[1].shape[-2:], mode="bilinear"), next_batch[2])
                 current_batch = cls.cat_batch(current_batch, next_batch)
 
             # add to list if dimensions gone above target batch size

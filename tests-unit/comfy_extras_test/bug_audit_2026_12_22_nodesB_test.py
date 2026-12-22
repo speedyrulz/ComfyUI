@@ -16,6 +16,7 @@ from comfy_extras import (  # noqa: E402
     nodes_painter,
     nodes_photomaker,
     nodes_post_processing,
+    nodes_rebatch,
     nodes_rtdetr,
     nodes_sag,
     nodes_video_model,
@@ -210,3 +211,14 @@ def test_19_rtdetr_drops_alpha(monkeypatch):
     assert seen[1].shape == (1, 3, 640, 640)
     assert torch.equal(seen[0], seen[1])
     assert rgb == alpha and len(alpha[0]) == 1
+
+
+def test_20_rebatch_latents_joins_masks_of_different_sizes():
+    first = {"samples": torch.zeros(1, 4, 8, 8), "noise_mask": torch.zeros(1, 1, 64, 64)}
+    second = {"samples": torch.ones(1, 4, 8, 8), "noise_mask": torch.full((1, 1, 100, 100), 0.5)}
+    out, = nodes_rebatch.LatentRebatch.execute([first, second], [2]).args[0]
+    assert torch.equal(out["samples"], torch.cat((first["samples"], second["samples"])))
+    assert torch.equal(out["noise_mask"], torch.cat((torch.zeros(1, 1, 64, 64), torch.full((1, 1, 64, 64), 0.5))))
+    # a mask that is not joined with another one keeps its size
+    out = nodes_rebatch.LatentRebatch.execute([first, second], [1]).args[0]
+    assert out[0]["noise_mask"].shape == (1, 1, 64, 64)
