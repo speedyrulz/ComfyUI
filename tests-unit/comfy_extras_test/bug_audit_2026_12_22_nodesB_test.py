@@ -9,6 +9,7 @@ if not torch.cuda.is_available():
     cli_args.cpu = True
 
 from comfy_extras import (  # noqa: E402
+    nodes_model_advanced,
     nodes_video_model,
     nodes_wan,
     nodes_wanmove,
@@ -98,3 +99,17 @@ def test_9_svd_augmentation_drops_alpha():
         out.append(positive[0][1]["concat_latent_image"])
     assert out[0].shape == out[1].shape == (1, 16, 1, 4, 4)
     assert torch.allclose(out[0], out[1], atol=0.1)
+
+
+@pytest.mark.parametrize("shape", ((2, 4, 48), (2, 4, 3, 4, 4)))
+def test_10_rescale_cfg_uses_one_scale_per_batch_item(shape):
+    patched = []
+    model = SimpleNamespace(get_model_object=lambda name: None, clone=lambda: SimpleNamespace(set_model_sampler_cfg_function=patched.append))
+    nodes_model_advanced.RescaleCFG().patch(model, 0.7)
+    x, cond, uncond = torch.randn(3, *shape)
+
+    def run(shape):
+        return patched[0]({"input": x.reshape(shape), "cond": cond.reshape(shape), "uncond": uncond.reshape(shape), "cond_scale": 5.0, "sigma": torch.tensor([1.0, 2.0])})
+
+    # the scale depends only on the values, so the 4D layout gives the same result
+    assert torch.allclose(run(shape), run((2, 4, 12, -1)).reshape(shape), atol=1e-5)
