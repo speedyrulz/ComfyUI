@@ -780,11 +780,12 @@ def resolve_areas_and_cond_masks_multidim(conditions, dims, device):
                 modified = c.copy()
                 a = area[1:]
                 a_len = len(a) // 2
+                area_dims = dims[-a_len:]
                 area = ()
-                for d in range(len(dims)):
-                    area += (max(1, round(a[d] * dims[d])),)
-                for d in range(len(dims)):
-                    area += (round(a[d + a_len] * dims[d]),)
+                for d in range(len(area_dims)):
+                    area += (max(1, round(a[d] * area_dims[d])),)
+                for d in range(len(area_dims)):
+                    area += (round(a[d + a_len] * area_dims[d]),)
 
                 modified['area'] = area
                 c = modified

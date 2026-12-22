@@ -1,0 +1,54 @@
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+from comfy.cli_args import args as cli_args
+
+if not torch.cuda.is_available():
+    cli_args.cpu = True
+
+import comfy.conds  # noqa: E402
+import comfy.context_windows as cw  # noqa: E402
+import comfy.controlnet  # noqa: E402
+import comfy.k_diffusion.sampling  # noqa: E402
+import comfy.memory_management  # noqa: E402
+import comfy.model_sampling  # noqa: E402
+import comfy.ops  # noqa: E402
+import comfy.sampler_helpers  # noqa: E402
+import comfy.samplers  # noqa: E402
+import comfy.t2i_adapter.adapter  # noqa: E402
+import nodes  # noqa: E402
+from comfy.extra_samplers import uni_pc  # noqa: E402
+from comfy.ldm.modules.diffusionmodules.openaimodel import apply_control  # noqa: E402
+
+
+def area_and_mult(conditioning, shape):
+    x = torch.zeros(shape)
+    conds = comfy.sampler_helpers.convert_cond(conditioning)
+    comfy.samplers.resolve_areas_and_cond_masks_multidim(conds, x.shape[2:], "cpu")
+    conds[0]["model_conds"] = {}
+    return comfy.samplers.get_area_and_mult(conds[0], x, torch.tensor([1.0]))
+
+
+def right_half_mask():
+    mask = torch.zeros(1, 128, 256)
+    mask[:, :, 128:] = 1.0
+    return mask
+
+
+COND = [[torch.zeros(1, 4, 8), {}]]
+VIDEO_SHAPES = [(1, 16, 1, 16, 32), (1, 16, 5, 16, 32)]
+
+
+@pytest.mark.parametrize("shape", [(1, 4, 16, 32)] + VIDEO_SHAPES)
+def test_core1_percentage_area_matches_pixel_area(shape):
+    percentage = nodes.ConditioningSetAreaPercentage().append(COND, 0.5, 1.0, 0.5, 0.0, 1.0)[0]
+    pixels = nodes.ConditioningSetArea().append(COND, 128, 128, 128, 0, 1.0)[0]
+
+    result = area_and_mult(percentage, shape)
+    expected = area_and_mult(pixels, shape)
+
+    assert result.area == expected.area
+    assert result.input_x.shape == shape[:-1] + (16,)
+    assert torch.equal(result.mult, expected.mult)
