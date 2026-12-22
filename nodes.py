@@ -854,7 +854,7 @@ class VAELoader:
         elif vae_name in self.image_taes:
             sd = self.load_taesd(vae_name)
         else:
-            if os.path.splitext(vae_name)[0] in self.video_taes:
+            if os.path.splitext(vae_name)[0] in self.video_taes or (vae_name.startswith(tuple(self.video_taes)) and folder_paths.get_full_path("vae", vae_name) is None):
                 vae_path = folder_paths.get_full_path_or_raise("vae_approx", vae_name)
             else:
                 vae_path = folder_paths.get_full_path_or_raise("vae", vae_name)

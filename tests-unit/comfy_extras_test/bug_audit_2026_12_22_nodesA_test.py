@@ -204,3 +204,19 @@ def test_12_equalizer_skips_bands_above_nyquist(gains):
     assert torch.equal(out, waveform)
     out = nodes_audio.AudioEqualizer3Band.execute({"waveform": waveform, "sample_rate": 16000}, **settings).result[0]["waveform"]
     assert out.isfinite().all() and not torch.equal(out, waveform)
+
+
+def test_13_load_vae_finds_every_listed_video_tae(tmp_path, monkeypatch):
+    for name in ("vae/taehv-mine", "vae_approx/taehv", "vae_approx/taehv1_5"):
+        path = tmp_path / (name + ".safetensors")
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+    for folder in ("vae", "vae_approx"):
+        monkeypatch.setitem(folder_paths.folder_names_and_paths, folder, ([str(tmp_path / folder)], {".safetensors"}))
+    loaded = []
+    monkeypatch.setattr(nodes.comfy.utils, "load_torch_file", lambda path, **kwargs: (loaded.append(path), ({}, None))[1])
+    monkeypatch.setattr(nodes.comfy.sd, "VAE", lambda **kwargs: SimpleNamespace(throw_exception_if_invalid=lambda: None, patcher=SimpleNamespace()))
+
+    for name in ("taehv", "taehv1_5", "taehv-mine"):
+        nodes.VAELoader().load_vae(name + ".safetensors")
+    assert loaded == [str(tmp_path / "vae_approx" / "taehv.safetensors"), str(tmp_path / "vae_approx" / "taehv1_5.safetensors"), str(tmp_path / "vae" / "taehv-mine.safetensors")]
