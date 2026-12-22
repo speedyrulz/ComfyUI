@@ -353,3 +353,9 @@ def test_26_frame_interpolate_drops_alpha(monkeypatch):
     out = nodes_frame_interpolation.FrameInterpolate.execute(model, images, 2).result[0]
     rgb = images[..., :3]
     torch.testing.assert_close(out.float(), torch.stack([rgb[0], rgb.mean(0), rgb[1]]))
+
+
+def test_27_ltxv_preprocess_drops_alpha():
+    image = torch.rand(1, 32, 32, 4)
+    out = nodes_lt.LTXVPreprocess.execute(image, 35).result[0]
+    assert torch.equal(out, nodes_lt.LTXVPreprocess.execute(image[..., :3], 35).result[0])
