@@ -200,6 +200,7 @@ def test_hidream_o1_ignores_shared_negative_marker(monkeypatch):
     monkeypatch.setattr(model_base, "build_extra_conds", build_extra_conds)
     model = object.__new__(model_base.HiDreamO1)
     torch.nn.Module.__init__(model)
+    model.diffusion_model = SimpleNamespace(clear_kv_cache=lambda: None)
     model.concat_keys = ()
     input_ids = torch.tensor([[1, 2, 3]], dtype=torch.long)
     noise = torch.empty(1, 3, 64, 64)
