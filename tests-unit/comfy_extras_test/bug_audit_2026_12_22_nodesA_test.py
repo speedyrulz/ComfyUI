@@ -1,0 +1,52 @@
+import io
+from fractions import Fraction
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import torch
+from PIL import Image
+
+from comfy.cli_args import args as cli_args
+
+if not torch.cuda.is_available():
+    cli_args.cpu = True
+
+import comfy.utils  # noqa: E402
+import folder_paths  # noqa: E402
+import nodes  # noqa: E402
+import comfy_extras.nodes_post_processing  # noqa: E402, F401 - must come before nodes_latent
+from comfy_api.latest import InputImpl, Types  # noqa: E402
+from comfy_extras import (  # noqa: E402
+    nodes_advanced_samplers,
+    nodes_audio,
+    nodes_cosmos,
+    nodes_custom_sampler,
+    nodes_dataset,
+    nodes_frame_interpolation,
+    nodes_hunyuan,
+    nodes_hunyuan3d,
+    nodes_hypertile,
+    nodes_images,
+    nodes_kandinsky5,
+    nodes_latent,
+    nodes_lt,
+    nodes_lumina2,
+)
+
+
+@pytest.mark.parametrize("op", [
+    lambda a, b: nodes.LatentFlip().flip(a, "x-axis: vertically"),
+    lambda a, b: nodes.LatentFlip().flip(a, "y-axis: horizontally"),
+    lambda a, b: nodes.LatentRotate().rotate(a, "90 degrees"),
+    lambda a, b: nodes.LatentCrop().crop(a, 64, 80, 1024, 8),
+    lambda a, b: nodes.LatentComposite().composite(a, b, 32, 16),
+    lambda a, b: nodes.LatentComposite().composite(a, b, 32, 16, feather=16),
+    lambda a, b: nodes.LatentComposite().composite(a, b, 32, 96, feather=16),
+    lambda a, b: nodes.LatentBlend().blend(a, b, 0.25),
+], ids=["flip_v", "flip_h", "rotate", "crop", "composite", "feather", "feather_cut", "blend"])
+def test_1_latent_transforms_treat_video_frames_like_images(op):
+    a, b = torch.rand(1, 4, 3, 14, 20), torch.rand(1, 4, 3, 6, 8)
+    out = op({"samples": a}, {"samples": b})[0]["samples"]
+    expected = [op({"samples": a[:, :, t]}, {"samples": b[:, :, t]})[0]["samples"] for t in range(3)]
+    torch.testing.assert_close(out, torch.stack(expected, dim=2))
