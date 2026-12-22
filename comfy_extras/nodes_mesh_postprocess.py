@@ -1738,7 +1738,7 @@ class BakeNormalMapFromMesh(IO.ComfyNode):
             hv_i, hf_i, *_ = get_mesh_batch_item(high_poly, i if h_batch > 1 else 0)
             hv = hv_i.to(dev).float()
             hf = hf_i.to(dev).long()
-            high_n = (high_n_attr[i, :hv.shape[0]].to(dev).float() if high_n_attr is not None
+            high_n = (high_n_attr[i if h_batch > 1 else 0, :hv.shape[0]].to(dev).float() if high_n_attr is not None
                       else _compute_vertex_normals(hv, hf))
 
             img = _bake_normal_map(

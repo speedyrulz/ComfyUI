@@ -13,8 +13,10 @@ if not torch.cuda.is_available():
 
 import folder_paths  # noqa: E402
 from comfy.ldm.sam3.tracker import pack_masks  # noqa: E402
+from comfy_api.latest import Types  # noqa: E402
 from comfy_extras import (  # noqa: E402
     nodes_mask,
+    nodes_mesh_postprocess,
     nodes_model_advanced,
     nodes_model_patch,
     nodes_painter,
@@ -306,3 +308,14 @@ def test_27_mask_composite_source_batch_on_single_destination(operation):
     out = nodes_mask.MaskComposite.execute(destination, source, 2, 2, operation).args[0]
     single = [nodes_mask.MaskComposite.execute(destination, s[None], 2, 2, operation).args[0] for s in source]
     assert torch.equal(out, torch.cat(single))
+
+
+def test_29_bake_normal_map_uses_the_single_high_poly_normals():
+    vertices = torch.tensor([[-0.4, -0.4, 0.0], [0.4, -0.4, 0.0], [0.4, 0.4, 0.0], [-0.4, 0.4, 0.0]])
+    faces = torch.tensor([[0, 1, 2], [0, 2, 3]])
+    uvs = torch.tensor([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
+    normals = torch.nn.functional.normalize(torch.tensor([0.3, 0.0, 1.0]), dim=0).expand(1, 4, 3)
+    high = Types.MESH(vertices=vertices[None], faces=faces[None], normals=normals)
+    one, two = [nodes_mesh_postprocess.BakeNormalMapFromMesh.execute(Types.MESH(vertices=vertices.repeat(b, 1, 1), faces=faces.repeat(b, 1, 1), uvs=uvs.repeat(b, 1, 1)), high, 32).args[0] for b in (1, 2)]
+    assert two.shape == (2, 32, 32, 3)
+    assert torch.equal(two, one.repeat(2, 1, 1, 1))
