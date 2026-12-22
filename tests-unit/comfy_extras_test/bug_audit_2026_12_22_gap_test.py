@@ -20,6 +20,7 @@ if not torch.cuda.is_available():
     args.cpu = True
 
 import comfy.model_management
+import comfy.utils
 import comfy_api.latest
 import nodes
 from comfy_api.latest import ComfyAPI, Types
@@ -359,3 +360,14 @@ def test_gapb10_ascii_stl_with_uppercase_keywords():
     mesh = load_stl(stl.upper())
     np.testing.assert_array_equal(mesh["positions"], [[0, 0, 0], [1, 0, 0], [0, 1, 0]])
     np.testing.assert_array_equal(mesh["normals"], [[0, 0, 1]] * 3)
+
+
+def test_gapc3_noise_mask_on_a_1d_latent():
+    latent = {"samples": torch.zeros(2, 4, 8)}
+    ramp = torch.arange(8.0)
+    mask = nodes.SetLatentNoiseMask().set_mask(latent, ramp.reshape(1, 1, 8))[0]["noise_mask"]
+    assert torch.equal(comfy.utils.reshape_mask(mask, (2, 4, 8)), ramp.expand(2, 4, 8))
+    half = torch.zeros(1, 64, 64)
+    half[:, :, 32:] = 1
+    mask = nodes.SetLatentNoiseMask().set_mask(latent, half)[0]["noise_mask"]
+    assert torch.equal(comfy.utils.reshape_mask(mask, (2, 4, 8)), torch.tensor([0.0] * 4 + [1.0] * 4).expand(2, 4, 8))
