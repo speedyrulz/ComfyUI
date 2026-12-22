@@ -39,7 +39,7 @@ def prepare_ref_images(
     max_size = ref_max_size(max(target_h, target_w), K)
     cis = cond_image_size(K)
 
-    refs_t = [img[0].clamp(0, 1).permute(2, 0, 1).unsqueeze(0).contiguous().float() for img in ref_images]
+    refs_t = [img[0][..., :3].clamp(0, 1).permute(2, 0, 1).unsqueeze(0).contiguous().float() for img in ref_images]
     refs_t = [resize_tensor(t, max_size, PATCH_SIZE) for t in refs_t]
 
     # 32-patch path.

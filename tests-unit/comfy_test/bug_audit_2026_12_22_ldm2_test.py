@@ -199,3 +199,11 @@ def test_hidream_o1_size_not_multiple_of_32(o1, height, width):
     out = run_o1(o1, x)
     o1.clear_kv_cache()
     torch.testing.assert_close(out, run_o1(o1, padded)[:, :, :height, :width], rtol=0, atol=0)
+
+
+def test_hidream_o1_reference_image_with_alpha(o1):
+    x = torch.randn(1, 3, 64, 64)
+    ref = torch.rand(1, 64, 64, 4)
+    out = run_o1(o1, x, [ref])
+    o1.clear_kv_cache()
+    torch.testing.assert_close(out, run_o1(o1, x, [ref[..., :3]]), rtol=0, atol=0)
