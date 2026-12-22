@@ -27,6 +27,7 @@ from torchvision import transforms
 from enum import Enum
 import logging
 
+import comfy.ldm.common_dit
 import comfy.patcher_extension
 
 from .blocks import (
@@ -488,6 +489,9 @@ class GeneralDIT(nn.Module):
         crossattn_emb = context
         crossattn_mask = attention_mask
 
+        t, h, w = x.shape[-3:]
+        x = comfy.ldm.common_dit.pad_to_patch_size(x, (self.patch_temporal, self.patch_spatial, self.patch_spatial))
+
         inputs = self.forward_before_blocks(
             x=x,
             timesteps=timesteps,
@@ -549,4 +553,4 @@ class GeneralDIT(nn.Module):
             adaln_lora_B_3D=adaln_lora_B_3D,
         )
 
-        return x_B_D_T_H_W
+        return x_B_D_T_H_W[:, :, :t, :h, :w]

@@ -12,6 +12,7 @@ import comfy.ldm.common_dit
 import comfy.ldm.modules.attention as attention_module
 import comfy.ops
 from comfy.ldm.chroma_radiance.model import ChromaRadiance
+from comfy.ldm.cosmos.model import GeneralDIT
 from comfy.ldm.flux.model import Flux
 from comfy.ldm.hunyuan3dv2_1.hunyuandit import HunYuanDiTPlain
 from comfy.ldm.hunyuan_video.model import HunyuanVideo
@@ -171,3 +172,19 @@ def test_wandancer_music_position_ids_are_exact_in_bf16(monkeypatch):
         model(rand(1, 4, 3, 4, 4).bfloat16(), torch.ones(1), rand(1, 3, 8).bfloat16(), audio_embed=rand(1, 600, 35).bfloat16(), fps=30)
 
     assert seen[0].flatten().tolist() == list(range(600))
+
+
+def test_cosmos1_pads_and_crops_odd_latent():
+    model = fill(GeneralDIT(max_img_h=16, max_img_w=16, max_frames=8, in_channels=4, out_channels=4, patch_spatial=2, patch_temporal=1, block_x_format="THWBD", concat_padding_mask=True,
+                            block_config="FA-CA-MLP", model_channels=48, num_blocks=1, num_heads=2, mlp_ratio=2, crossattn_emb_channels=8, pos_emb_cls="rope3d", use_adaln_lora=True,
+                            adaln_lora_dim=8, affline_emb_norm=True, extra_per_block_abs_pos_emb=True, extra_per_block_abs_pos_emb_type="learnable", extra_h_extrapolation_ratio=1,
+                            extra_w_extrapolation_ratio=1, extra_t_extrapolation_ratio=1, dtype=torch.float32, operations=ops))
+    x = rand(2, 4, 2, 7, 5)
+
+    def run(x):
+        return model(x, torch.full((2,), 0.5), rand(2, 3, 8))
+
+    out = run(x)
+
+    assert out.shape == x.shape
+    torch.testing.assert_close(out, run(comfy.ldm.common_dit.pad_to_patch_size(x, (1, 2, 2)))[..., :7, :5])
