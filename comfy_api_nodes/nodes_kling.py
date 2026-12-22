@@ -272,7 +272,7 @@ async def finish_omni_video_task(cls: type[IO.ComfyNode], response: TaskStatusRe
 
 def is_valid_task_creation_response(response: KlingText2VideoResponse) -> bool:
     """Verifies that the initial response contains a task ID."""
-    return bool(response.data.task_id)
+    return response.data is not None and bool(response.data.task_id)
 
 
 def is_valid_video_response(response: KlingText2VideoResponse) -> bool:

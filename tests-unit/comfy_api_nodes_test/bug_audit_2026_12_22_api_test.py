@@ -184,3 +184,8 @@ def test_kling_video_polls_the_created_task(monkeypatch, uploads, start_frame, p
     monkeypatch.setattr(nodes_kling, "download_url_to_video_output", returns("video"))
     assert run_kling_video(start_frame).args == ("video",)
     assert polled == [f"/proxy/kling/v1/videos/{path}/42"]
+
+
+def test_kling_task_creation_check_reports_a_rejected_request():
+    with pytest.raises(Exception, match="Kling initial request failed. Code: 1301, Message: prompt violates"):
+        nodes_kling.validate_task_creation_response(KLING_REJECTION)
