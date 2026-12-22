@@ -312,3 +312,28 @@ def test_exec_11_resumed_prompt_keeps_its_preview_method(register, monkeypatch):
 
     asyncio.run(run())
     assert seen == [("B", "none"), ("A", "taesd")]
+
+
+def test_exec_12_expansion_without_a_result_runs_the_subgraph(register, monkeypatch):
+    def leaf_graph():
+        graph = GraphBuilder()
+        graph.node("Leaf")
+        return graph.finalize()
+
+    class ExpandV3(v3.ComfyNode):
+        @classmethod
+        def define_schema(cls):
+            return v3.Schema(node_id="ExpandV3", category="test", inputs=[], outputs=[], is_output_node=True, enable_expand=True)
+
+        @classmethod
+        def execute(cls):
+            return v3.NodeOutput(expand=leaf_graph())
+
+    ran = []
+    monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, "ExpandV3", ExpandV3)
+    register("ExpandV1", lambda self: {"expand": leaf_graph()}, output=True)
+    register("Leaf", lambda self: ran.append(1) or (), output=True)
+    for class_type in ("ExpandV3", "ExpandV1"):
+        run = run_prompt({"1": {"class_type": class_type, "inputs": {}}}, ["1"])
+        assert run.success, errors(run)
+    assert ran == [1, 1]
