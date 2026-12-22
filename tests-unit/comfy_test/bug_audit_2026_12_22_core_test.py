@@ -52,3 +52,18 @@ def test_core1_percentage_area_matches_pixel_area(shape):
     assert result.area == expected.area
     assert result.input_x.shape == shape[:-1] + (16,)
     assert torch.equal(result.mult, expected.mult)
+
+
+@pytest.mark.parametrize("shape", VIDEO_SHAPES)
+def test_core3_image_mask_with_area_on_video(shape):
+    mask = torch.zeros(1, 128, 256)
+    mask[:, :64, 128:] = 1.0
+    c = nodes.ConditioningSetArea().append(COND, 128, 128, 128, 0, 1.0)[0]
+    c = nodes.ConditioningSetMask().append(c, mask, "default", 0.5)[0]
+
+    result = area_and_mult(c, shape)
+
+    expected = torch.zeros(1, 16, shape[2], 16, 16)
+    expected[:, :, :, :8] = 0.5
+    assert result.input_x.shape == expected.shape
+    assert torch.equal(result.mult.expand_as(expected), expected)

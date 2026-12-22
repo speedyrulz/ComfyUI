@@ -71,7 +71,8 @@ def get_area_and_mult(conds, x_in, timestep_in):
         mask = mask[:input_x.shape[0]]
         if area is not None:
             for i in range(len(dims)):
-                mask = mask.narrow(i + 1, area[len(dims) + i], area[i])
+                if mask.shape[i + 1] != 1:
+                    mask = mask.narrow(i + 1, area[len(dims) + i], area[i])
 
         mask = mask * mask_strength
         mask = mask.unsqueeze(1).repeat((input_x.shape[0] // mask.shape[0], input_x.shape[1]) + (1, ) * (mask.ndim - 1))
