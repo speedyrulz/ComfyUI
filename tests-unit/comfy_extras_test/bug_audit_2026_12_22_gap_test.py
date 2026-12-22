@@ -27,6 +27,7 @@ from comfy_api_nodes import nodes_pixverse
 from comfy_api_nodes.util import svg_layering
 from comfy_extras import nodes_audio, nodes_mesh_postprocess, nodes_sam3d_body
 from comfy_extras.frame_interpolation_models.film_net import FILMNet
+from comfy_extras.mesh3d.fileio.mesh_file_read import load_obj
 from comfy_extras.mesh3d.postprocess import remesh
 from comfy_extras.nodes_frame_interpolation import FrameInterpolate
 from comfy_extras.nodes_math import MathExpressionNode
@@ -342,3 +343,12 @@ def test_gapb7_face_gaps_at_the_clip_ends_are_filled(method):
     a, b = {"jawOpen": 0.8}, {"jawOpen": 0.2}
     assert fill_detection_gaps([None, None, a, b, None], method, 2) == [a, a, a, b, b]
     assert fill_detection_gaps([None, None, None, a, b, None, None, None], method, 2) == [None, a, a, a, b, b, b, None]
+
+
+def test_gapb9_obj_comments_after_the_data():
+    plain = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvn 0 0 1\nf 1/1/1 2/1/1 3/1/1\n"
+    commented = b"v 0 0 0 # the first of all vertices\nv 1 0 0#b\nv 0 1 0\nvt 0 0 # uv\nvn 0 0 1 # up\nf 1/1/1 2/1/1 3/1/1 # note\n"
+    expected, mesh = load_obj(plain), load_obj(commented)
+    assert mesh["colors"] is None
+    for key in ("positions", "faces", "uvs", "normals"):
+        np.testing.assert_array_equal(mesh[key], expected[key])

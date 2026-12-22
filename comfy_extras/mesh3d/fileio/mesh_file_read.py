@@ -70,6 +70,8 @@ def load_obj(data: bytes) -> dict:
             continue
         parts = line.split()
         tag = parts[0]
+        if tag in ("v", "vt", "vn", "f"):
+            parts = line.split("#", 1)[0].split()
         if tag == "v":
             positions.append(tuple(float(x) for x in parts[1:4]))
             if len(parts) >= 7:
