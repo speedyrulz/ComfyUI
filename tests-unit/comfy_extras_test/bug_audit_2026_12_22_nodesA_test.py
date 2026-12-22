@@ -292,3 +292,10 @@ def test_20_surface_net_is_closed_at_both_grid_edges():
     # Three voxels further along each axis is one unit in the -1..1 output range.
     torch.testing.assert_close(far.min(0).values, near.min(0).values + 1.0)
     torch.testing.assert_close(far.max(0).values, near.max(0).values + 1.0)
+
+
+@pytest.mark.parametrize("direction, height, width", [("right", 11, 15), ("down", 11, 25)])
+def test_21_image_stitch_keeps_same_size_image(direction, height, width):
+    image1, image2 = torch.randint(0, 256, (2, 1, height, width, 3)) / 255.0
+    out = nodes_images.ImageStitch.execute(image1, direction, True, 0, "white", image2).result[0]
+    torch.testing.assert_close(out, torch.cat([image1, image2], dim=2 if direction == "right" else 1), atol=1 / 255, rtol=0)
