@@ -804,8 +804,8 @@ def resolve_areas_and_cond_masks_multidim(conditions, dims, device):
                 else:
                     mask = comfy.utils.common_upscale(mask, dims[-1], dims[-2], 'bilinear', 'none')
 
-            if modified.get("set_area_to_bounds", False): #TODO: handle dim != 2
-                bounds = torch.max(torch.abs(mask),dim=0).values.unsqueeze(0)
+            if modified.get("set_area_to_bounds", False):
+                bounds = torch.abs(mask).flatten(0, -3).amax(dim=0, keepdim=True)
                 boxes, is_empty = get_mask_aabb(bounds)
                 if is_empty[0]:
                     # Use the minimum possible size for efficiency reasons. (Since the mask is all-0, this becomes a noop anyway)

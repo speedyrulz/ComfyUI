@@ -67,3 +67,15 @@ def test_core3_image_mask_with_area_on_video(shape):
     expected[:, :, :, :8] = 0.5
     assert result.input_x.shape == expected.shape
     assert torch.equal(result.mult.expand_as(expected), expected)
+
+
+@pytest.mark.parametrize("shape", [(1, 4, 16, 32)] + VIDEO_SHAPES)
+def test_core2_mask_bounds(shape):
+    c = nodes.ConditioningSetMask().append(COND, right_half_mask(), "mask bounds", 1.0)[0]
+
+    result = area_and_mult(c, shape)
+
+    frames = list(shape[2:-2])
+    assert result.area == frames + [16, 16] + [0] * len(frames) + [0, 16]
+    assert result.input_x.shape == shape[:-1] + (16,)
+    assert torch.equal(result.mult.expand_as(result.input_x), torch.ones_like(result.input_x))
