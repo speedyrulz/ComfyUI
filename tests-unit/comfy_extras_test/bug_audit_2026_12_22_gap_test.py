@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import aiohttp
+import numpy as np
 import pytest
 import torch
 from PIL import Image
@@ -29,6 +30,7 @@ from comfy_extras.frame_interpolation_models.film_net import FILMNet
 from comfy_extras.mesh3d.postprocess import remesh
 from comfy_extras.nodes_frame_interpolation import FrameInterpolate
 from comfy_extras.nodes_math import MathExpressionNode
+from comfy_extras.sam3d_body.export.bvh import build_bvh
 
 
 BLUEPRINTS = Path(__file__).parents[2] / "blueprints"
@@ -259,3 +261,25 @@ def test_gapb3_remesh_band_starts_from_a_small_grid(monkeypatch, resolution):
 def test_gapb3_remesh_coarsest_level_has_at_most_32_cells(resolution):
     level = remesh._coarse_levels(resolution)
     assert 16 <= math.ceil(resolution / 2 ** level) <= 32
+
+
+def test_gapb4_bvh_holds_the_pose_while_the_person_is_gone():
+    joints = 3
+    bind = np.zeros((joints, 8), np.float32)
+    bind[:, 1], bind[:, 6:] = np.arange(joints), 1.0
+    rig = {
+        "parents": np.array([-1, 0, 1], np.int32), "bind_global_m": bind, "rest_verts_m": bind[:, :3], "faces": np.array([[0, 1, 2]]),
+        "lbs_compact_joints": np.zeros((joints, 8), np.uint16), "lbs_compact_weights": np.eye(8, dtype=np.float32)[np.zeros(joints, int)],
+        "lbs_compact_max_inf": 1,
+    }
+
+    def person(t):
+        return {"pred_global_rots": np.tile(np.eye(3, dtype=np.float32), (joints, 1, 1)), "pred_joint_coords": bind[:, :3],
+                "pred_cam_t": np.array([t, 0, 5], np.float32)}
+
+    frames = [[person(t)] if t in (1, 2, 5) else [] for t in range(7)]
+    pose_data = {"frames": frames, "faces": rig["faces"], "_skeleton_override": rig, "image_size": (64, 64)}
+    lines = build_bvh(pose_data, fps=10.0, units="m", camera_translation="absolute").decode().splitlines()
+    motion = lines.index("MOTION")
+    assert lines[motion + 1:motion + 3] == ["Frames: 7", "Frame Time: 0.100000"]
+    assert [float(line.split()[0]) for line in lines[motion + 3:]] == [1, 1, 2, 2, 2, 5, 5]
