@@ -65,3 +65,17 @@ def test_2_renorm_cfg_renormalizes_each_sample():
     uncond = torch.stack([torch.zeros(2, 2, 2), torch.full((2, 2, 2), 1.5)])
     # The first sample grows to 2.0 and is scaled back to the norm of cond, the second shrinks to 0.5 and is kept.
     torch.testing.assert_close(cfg(cond, uncond), torch.stack([torch.ones(2, 2, 2), torch.full((2, 2, 2), 0.5)]))
+
+
+@pytest.mark.parametrize("height, width", [(8, 16), (16, 8), (8, 8)])
+def test_3_hypertile_tiles_are_compact(height, width):
+    patches = {}
+    model = SimpleNamespace(clone=lambda: SimpleNamespace(
+        set_model_attn1_patch=lambda f: patches.update(attn_in=f),
+        set_model_attn1_output_patch=lambda f: patches.update(attn_out=f)))
+    nodes_hypertile.HyperTile.execute(model, 32, 1, 0, False)
+
+    tokens = torch.arange(height * width).reshape(1, -1, 1)
+    q, _, _ = patches["attn_in"](tokens, tokens, tokens, {"original_shape": (1, 4, height, width)})
+    assert torch.equal(q[0].reshape(4, 4), tokens.reshape(height, width)[:4, :4])
+    assert torch.equal(patches["attn_out"](q, {}), tokens)

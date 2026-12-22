@@ -58,7 +58,7 @@ class HyperTile(io.ComfyNode):
                 aspect_ratio = shape[-1] / shape[-2]
 
                 hw = q.size(1)
-                h, w = round(math.sqrt(hw * aspect_ratio)), round(math.sqrt(hw / aspect_ratio))
+                h, w = round(math.sqrt(hw / aspect_ratio)), round(math.sqrt(hw * aspect_ratio))
 
                 factor = (2 ** apply_to.index(model_chans)) if scale_depth else 1
                 nh = random_divisor(h, latent_tile_size * factor, swap_size)
