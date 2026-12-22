@@ -6,7 +6,10 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
-from comfy_extras import nodes_wan  # noqa: E402
+from comfy_extras import (  # noqa: E402
+    nodes_wan,
+    nodes_wanmove,
+)
 
 
 class StubVAE:
@@ -60,3 +63,13 @@ def test_4_animate_drops_video_alpha(with_alpha):
     assert alpha["face_video_pixels"].shape == (1, 3, 9, 512, 512)
     assert torch.equal(rgb["face_video_pixels"], alpha["face_video_pixels"])
     assert torch.equal(rgb["concat_latent_image"], alpha["concat_latent_image"])
+
+
+def test_6_track_hidden_at_frame_0_copies_no_feature():
+    feature = torch.arange(3 * 4 * 4).float().reshape(1, 1, 3, 4, 4)
+    hidden = [[-1, -1], [0, 1], [0, 2]]
+    visible = [[1, 1], [2, 1], [3, 1]]
+    out = nodes_wanmove.replace_feature(feature.clone(), torch.tensor([[hidden, visible]]))
+    expected = feature.clone()
+    expected[0, 0, 1, 2, 1] = expected[0, 0, 2, 3, 1] = feature[0, 0, 0, 1, 1]
+    assert torch.equal(out, expected)

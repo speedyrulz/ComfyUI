@@ -97,7 +97,7 @@ def replace_feature(
 
     # Extract coordinates at time steps ≥ 1 and generate a valid mask
     current_pos = track_pos[:, :, 1:, :]  # [B, N, T-1, 2]
-    mask = (current_pos[..., 0] >= 0) & (current_pos[..., 1] >= 0)  # [B, N, T-1]
+    mask = (current_pos[..., 0] >= 0) & (current_pos[..., 1] >= 0) & (track_pos[:, :, :1, 0] >= 0)  # [B, N, T-1]
 
     # Get all valid indices
     valid_indices = mask.nonzero(as_tuple=False)  # [num_valid, 3]
