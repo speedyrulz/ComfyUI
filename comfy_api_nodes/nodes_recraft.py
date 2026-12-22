@@ -7,7 +7,7 @@ import torch
 from PIL import UnidentifiedImageError
 from typing_extensions import override
 
-from comfy.utils import ProgressBar
+from comfy.utils import ProgressBar, repeat_to_batch_size
 from comfy_api.latest import IO, ComfyExtension
 from comfy_api_nodes.apis.recraft import (
     RECRAFT_STYLE_MATCH_OPTIONS,
@@ -840,6 +840,7 @@ class RecraftImageInpaintingNode(IO.ComfyNode):
 
         # prepare mask tensor
         mask = resize_mask_to_image(mask, image, allow_gradient=False, add_channel_dim=True)
+        mask = repeat_to_batch_size(mask, image.shape[0])
 
         images = []
         total = image.shape[0]
