@@ -238,3 +238,11 @@ def test_14_ltxv_nodes_accept_mask_from_set_latent_noise_mask():
     expected[:, :, 0] = 0.0
     torch.testing.assert_close(out["noise_mask"], expected)
     assert latent["noise_mask"].shape == (1, 1, 128, 128) and latent["noise_mask"].mean() == 0.5
+
+
+def test_15_ltxv_img_to_video_cuts_long_start_clip():
+    vae = _VideoVAE(8, 32, 128)
+    clip = torch.arange(33)[:, None, None, None].expand(-1, 64, 64, 3) / 33
+    latent = nodes_lt.LTXVImgToVideo.execute([], [], clip, vae, 64, 64, 9, 1, 1.0).result[2]
+    assert vae.encoded.shape[0] == 9
+    torch.testing.assert_close(latent["samples"][0, 0, :, 0, 0], torch.tensor([0.0, 8 / 33]))
