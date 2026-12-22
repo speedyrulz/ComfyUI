@@ -576,7 +576,7 @@ class SAM3DBody_Smooth(io.ComfyNode):
                     if valid[fi] and key in frames[fi][pid] and frames[fi][pid][key] is not None:
                         stacked[fi] = np.asarray(frames[fi][pid][key], dtype=np.float32)
                     else:
-                        stacked[fi] = stacked[fi - 1] if fi > 0 else 0.0
+                        stacked[fi] = stacked[fi - 1] if fi > 0 else ref
                 filter_input = _unwrap_pose_angles(key, stacked)
                 filtered = _apply_temporal_filter(filter_input, kernel)
                 blend_input = filter_input if key in {"global_rot", "body_pose_params", "mhr_model_params"} else stacked

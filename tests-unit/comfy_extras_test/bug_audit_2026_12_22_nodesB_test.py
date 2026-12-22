@@ -260,3 +260,11 @@ def test_22_sam3d_body_render_drops_background_alpha(style):
     rgb, alpha = [nodes_sam3d_body.SAM3DBody_Render.execute(pose_data, background=b, render_style={"render_style": style}).args[0] for b in (background, rgba(background))]
     assert alpha.shape == (1, 32, 32, 3)
     assert torch.equal(rgb, alpha)
+
+
+def test_23_sam3d_body_smooth_keeps_late_person_in_place():
+    frames = [[sam3d_person((2, 0, 5))] if i >= 6 else [] for i in range(12)]
+    out = nodes_sam3d_body.SAM3DBody_Smooth.execute({"frames": frames}, 1.0, "gaussian", 7, 30.0).args[0]["frames"]
+    assert out[:6] == [[]] * 6
+    for frame in out[6:]:
+        np.testing.assert_allclose(frame[0]["pred_cam_t"], (2, 0, 5), rtol=1e-5)
