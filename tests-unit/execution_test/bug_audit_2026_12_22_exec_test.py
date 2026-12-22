@@ -87,3 +87,14 @@ def test_exec_2_literal_batch_num_and_other_prefixes_still_count(tmp_path):
         (tmp_path / name).touch()
     assert folder_paths.get_save_image_path("vid_%batch_num%", str(tmp_path))[2] == 5
     assert folder_paths.get_save_image_path("vid", str(tmp_path))[2] == 10
+
+
+def test_exec_3_unconnected_node_without_inputs(register):
+    ran = []
+    register("Out", lambda self: ran.append(1) or (), output=True)
+    register("Dangling", lambda self: (1,), returns=("INT",))
+    prompt = {"1": {"class_type": "Out", "inputs": {}}, "2": {"class_type": "Dangling"}}
+    valid, _, outputs, _ = asyncio.run(execution.validate_prompt("prompt", prompt, None))
+    assert valid and outputs == ["1"]
+    assert run_prompt(prompt, outputs).success
+    assert ran == [1]
