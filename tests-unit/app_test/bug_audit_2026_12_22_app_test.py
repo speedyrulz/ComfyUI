@@ -8,6 +8,7 @@ import sys
 from fractions import Fraction
 from types import SimpleNamespace
 
+import av
 import pytest
 import torch
 from aiohttp import web
@@ -215,3 +216,20 @@ def test_cropping_a_component_video_keeps_its_color_space():
 
     assert cropped.get_dimensions() == (16, 16)
     assert (cropped.get_color_space(), cropped.get_bit_depth()) == ("HDR", 10)
+
+
+@pytest.mark.parametrize("format", ["flac", "opus", "mp3"])
+@pytest.mark.parametrize("channels", [1, 2, 3, 4, 5, 6, 7, 8])
+def test_saved_audio_keeps_its_length_and_channels(tmp_path, monkeypatch, channels, format):
+    monkeypatch.setattr(folder_paths, "output_directory", str(tmp_path))
+    levels = (torch.arange(channels) + 1) / 16
+    waveform = levels.reshape(1, channels, 1).repeat(1, 1, 24000)
+    saved = UI.AudioSaveHelper.save_audio({"waveform": waveform, "sample_rate": 48000}, "audio", IO.FolderType.output, None, format)
+
+    with av.open(str(tmp_path / saved[0].filename)) as container:
+        frames = list(container.decode(audio=0))
+    assert len(frames[0].layout.channels) == (min(channels, 2) if format == "mp3" else channels)
+    assert sum(frame.samples for frame in frames) == pytest.approx(24000, abs=2400)
+    if format == "flac":
+        first_sample = frames[0].to_ndarray().reshape(-1)[:channels] / 32768
+        assert first_sample.tolist() == pytest.approx(levels.tolist(), abs=1e-3)
