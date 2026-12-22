@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+import torch.nn.functional as F
 
 from comfy.cli_args import args as cli_args
 
@@ -10,6 +11,7 @@ if not torch.cuda.is_available():
     cli_args.cpu = True
 
 import comfy.conds  # noqa: E402
+import comfy.ldm.sam3.tracker as sam3_tracker  # noqa: E402
 import comfy.model_base  # noqa: E402
 import comfy.ops  # noqa: E402
 import comfy_extras.nodes_depth_anything_3 as nodes_da3  # noqa: E402
@@ -134,3 +136,45 @@ def test_hidream_o1_weight_change_is_not_hidden_by_prefix_cache(o1):
     o1.clear_kv_cache()
     torch.testing.assert_close(after, run_o1(o1, x), rtol=0, atol=0)
     assert not torch.equal(after, before)
+
+
+def track_masks(monkeypatch, frames):
+    """Run the real SAM3.1 tracking loop on given low-res masks, one (objects, 1, 16, 16) tensor per frame."""
+    tracker = sam3_tracker.SAM31Tracker.__new__(sam3_tracker.SAM31Tracker)
+    torch.nn.Module.__init__(tracker)
+    tracker.image_size = 64
+    tracker.num_maskmem = 0
+    tracker.max_obj_ptrs_in_encoder = 4
+    tracker.num_multiplex = 16
+
+    def output(frame_idx):
+        masks = frames[frame_idx].clone()
+        return {"pred_masks": masks, "pred_masks_high_res": F.interpolate(masks, size=(64, 64), mode="bilinear", align_corners=False)}
+
+    monkeypatch.setattr(tracker, "_compute_backbone_frame", lambda *args, **kwargs: ([], [], [(1, 1)], [], None))
+    monkeypatch.setattr(tracker, "_condition_with_masks", lambda *args, **kwargs: output(0))
+    monkeypatch.setattr(tracker, "track_step", lambda frame_idx, **kwargs: output(frame_idx))
+    result = tracker.track_video_with_detection(None, torch.zeros(len(frames), 3, 64, 64), torch.ones(frames[0].shape[0], 1, 64, 64))
+    return sam3_tracker.unpack_masks(result["packed_masks"])
+
+
+def low_res_masks(*rows):
+    masks = torch.full((len(rows), 1, 16, 16), -10.0)
+    for i, (start, end) in enumerate(rows):
+        masks[i, 0, start:end, 2:12] = 10.0
+    return masks
+
+
+def test_sam31_recently_occluded_object_is_suppressed_in_output(monkeypatch):
+    # Object 0 is hidden in frame 1, object 1 in frame 2, and both land on the same spot in frame 3.
+    frames = [low_res_masks((0, 6), (8, 14)), low_res_masks((0, 0), (8, 14)), low_res_masks((0, 6), (0, 0)), low_res_masks((2, 10), (2, 10))]
+    masks = track_masks(monkeypatch, frames)
+    assert masks[3, 0].any()
+    assert not masks[3, 1].any()
+
+
+def test_sam31_holes_are_filled_in_output(monkeypatch):
+    frames = [low_res_masks((2, 12)), low_res_masks((2, 12))]
+    frames[1][0, 0, 6:8, 6:8] = -5.0
+    masks = track_masks(monkeypatch, frames)
+    assert masks[1, 0, 12:44, 12:44].all()
