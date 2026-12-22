@@ -1,17 +1,49 @@
 import asyncio
+import io
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
+from PIL import Image
 
 from comfy.cli_args import args
 
 if not torch.cuda.is_available():
     args.cpu = True
 
+from comfy_api_nodes import nodes_bytedance  # noqa: E402
 from comfy_api_nodes import nodes_recraft  # noqa: E402
+from comfy_api_nodes.util import upload_helpers  # noqa: E402
 from comfy_api_nodes.util.conversions import tensor_to_bytesio  # noqa: E402
 from comfy_api_nodes.util.conversions import tensor_to_pil  # noqa: E402
+
+
+def png_array(data):
+    return np.array(Image.open(io.BytesIO(data)))
+
+
+def returns(value):
+    async def stub(*args, **kwargs):
+        return value
+    return stub
+
+
+@pytest.fixture
+def uploads(monkeypatch):
+    """Capture the bytes that would be sent to the Comfy API storage."""
+    sent = []
+
+    async def fake_upload_file(cls, upload_url, file, **kwargs):
+        file.seek(0)
+        sent.append(file.read())
+
+    async def fake_create(cls, **kwargs):
+        return SimpleNamespace(upload_url="put", download_url=f"https://upload/{len(sent)}")
+
+    monkeypatch.setattr(upload_helpers, "sync_op", fake_create)
+    monkeypatch.setattr(upload_helpers, "upload_file", fake_upload_file)
+    return sent
 
 
 @pytest.mark.parametrize("shape", [(1, 4, 6, 1), (4, 6, 1), (1, 4, 1, 1)])
@@ -41,3 +73,27 @@ def test_recraft_inpainting_repeats_a_single_mask_over_the_image_batch(monkeypat
     assert len(sent) == 2
     assert all(torch.equal(m, mask.unsqueeze(-1)) for m in sent)
     assert out.args[0].mean(dim=(1, 2, 3)).tolist() == [0.0, 1.0]
+
+
+def run_first_last_frame(monkeypatch, first_frame, last_frame):
+    monkeypatch.setattr(nodes_bytedance, "process_video_task", returns(None))
+    asyncio.run(
+        nodes_bytedance.ByteDanceFirstLastFrameNode.execute(
+            model="seedance-1-0-pro-250528",
+            prompt="p",
+            first_frame=first_frame,
+            last_frame=last_frame,
+            resolution="480p",
+            aspect_ratio="16:9",
+            duration=5,
+            seed=1,
+            camera_fixed=False,
+            watermark=False,
+        )
+    )
+
+
+def test_bytedance_first_last_frame_sends_the_last_frame_of_a_batched_first_frame(monkeypatch, uploads):
+    first = torch.cat([torch.full((1, 300, 300, 3), 0.2), torch.full((1, 300, 300, 3), 0.4)])
+    run_first_last_frame(monkeypatch, first, torch.ones(1, 300, 300, 3))
+    assert [png_array(data)[0, 0].tolist() for data in uploads] == [[51] * 3, [255] * 3]

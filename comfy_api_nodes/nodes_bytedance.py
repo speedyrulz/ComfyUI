@@ -2212,7 +2212,7 @@ class ByteDanceFirstLastFrameNode(IO.ComfyNode):
 
         download_urls = await upload_images_to_comfyapi(
             cls,
-            image_tensor_pair_to_batch(first_frame, last_frame),
+            image_tensor_pair_to_batch(first_frame[:1], last_frame[:1]),
             max_images=2,
             mime_type="image/png",
         )
