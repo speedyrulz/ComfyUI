@@ -103,6 +103,8 @@ def tensor_to_pil(image: torch.Tensor, total_pixels: int | None = 2048 * 2048) -
     if total_pixels is not None:
         input_tensor = downscale_image_tensor(input_tensor.unsqueeze(0), total_pixels=total_pixels).squeeze(0)
     image_np = (input_tensor.numpy() * 255).clip(0, 255).astype(np.uint8)
+    if image_np.shape[-1] == 1:
+        image_np = image_np[..., 0]
     img = Image.fromarray(image_np)
     return img
 
