@@ -2887,8 +2887,8 @@ class RemeshMesh(IO.ComfyNode):
                 # crossings in udf and sdf, and mid-cell its symmetric shell leaves the solid cut empty
                 rs_center = rs_center + ((resolution / 2 - 0.25) % 1) * cell
             elif resolution % 2 == 0 and (vv[ff] == 0).all(dim=1).any():
-                # a face on the grid's centre plane would vanish the same way
-                rs_center = rs_center + 0.25 * rs_scale / resolution
+                # a face on the grid's centre plane would vanish the same way; the shell has only half a cell to spare at the border
+                rs_center = rs_center + 0.0625 * rs_scale / resolution
 
             rv, rf, rc = remesh_narrow_band_dc(
                 vv, ff,

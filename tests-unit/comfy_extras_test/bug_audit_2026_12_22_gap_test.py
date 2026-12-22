@@ -206,15 +206,16 @@ def _open_edges(faces):
     return int((edges.unique(dim=0, return_counts=True)[1] == 1).sum())
 
 
+@pytest.mark.parametrize("band", [0.5, 1.0])
 @pytest.mark.parametrize("sign_mode", [{"sign_mode": "udf"}, {"sign_mode": "sdf"}, {"sign_mode": "sdf", "manifold": True}])
-def test_gapb1_remesh_keeps_a_face_on_the_centre_plane(monkeypatch, sign_mode):
+def test_gapb1_remesh_keeps_a_face_on_the_centre_plane(monkeypatch, sign_mode, band):
     monkeypatch.setattr(nodes_mesh_postprocess.RemeshMesh, "hidden", SimpleNamespace(unique_id=None))
     lo, hi = torch.tensor([-0.5, -0.4, -0.4]), torch.tensor([0.5, 0.4, 0.0])
     corners = torch.tensor([[(i >> k) & 1 for k in range(3)] for i in range(8)])
     faces = torch.tensor([[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4],
                           [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]])
     box = Types.MESH(torch.where(corners == 1, hi, lo)[None], faces[None])
-    out = nodes_mesh_postprocess.RemeshMesh.execute(box, 32, sign_mode, 1.0, 0.0, False, 0, 0.01, 20_000_000).args[0]
+    out = nodes_mesh_postprocess.RemeshMesh.execute(box, 32, sign_mode, band, 0.0, False, 0, 0.01, 20_000_000).args[0]
     assert out.faces.shape[1] > 0
     assert _open_edges(out.faces[0].long()) == 0
     # udf offsets the surface by one cell
