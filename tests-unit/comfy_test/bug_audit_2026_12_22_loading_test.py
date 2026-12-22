@@ -14,6 +14,8 @@ import comfy.sd  # noqa: E402
 import comfy.sd1_clip  # noqa: E402
 import comfy.supported_models  # noqa: E402
 import comfy.text_encoders.ace15  # noqa: E402
+import nodes  # noqa: E402
+from comfy.ldm.models.autoencoder import AutoencoderKL  # noqa: E402
 from comfy.text_encoders.longcat_image import split_quotation  # noqa: E402
 from comfy.weight_adapter import LoKrAdapter  # noqa: E402
 
@@ -129,3 +131,14 @@ def test_longcat_prompt_keeps_every_apostrophe_word(prompt):
 
 def test_longcat_quoted_text_next_to_apostrophe_words():
     assert split_quotation("it isn't a sign that doesn't say 'hello'") == [("it isn't a sign that doesn't say ", False), ("'hello'", True)]
+
+
+def test_vae_decode_tiled_single_frame_5d_latent_with_image_vae():
+    torch.manual_seed(0)
+    ddconfig = {"double_z": True, "z_channels": 4, "resolution": 32, "in_channels": 3, "out_ch": 3, "ch": 128, "ch_mult": [1, 2, 4, 4], "num_res_blocks": 2, "attn_resolutions": [], "dropout": 0.0}
+    sd = {k: torch.randn_like(v) * 0.02 for k, v in AutoencoderKL(ddconfig=ddconfig, embed_dim=4).state_dict().items()}
+    vae = comfy.sd.VAE(sd=sd)
+    latent = torch.randn(1, 4, 1, 4, 4)
+    out = nodes.VAEDecodeTiled().decode(vae, {"samples": latent}, 64)[0]
+    assert out.shape == (1, 32, 32, 3)
+    assert torch.equal(out, nodes.VAEDecodeTiled().decode(vae, {"samples": latent[:, :, 0]}, 64)[0])
