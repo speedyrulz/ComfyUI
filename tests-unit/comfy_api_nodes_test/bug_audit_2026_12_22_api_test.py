@@ -2,6 +2,7 @@ import asyncio
 import io
 from types import SimpleNamespace
 
+import av
 import numpy as np
 import pytest
 import torch
@@ -12,6 +13,7 @@ from comfy.cli_args import args
 if not torch.cuda.is_available():
     args.cpu = True
 
+from comfy_api.latest import InputImpl  # noqa: E402
 from comfy_api_nodes import nodes_bytedance  # noqa: E402
 from comfy_api_nodes import nodes_gemini  # noqa: E402
 from comfy_api_nodes import nodes_ideogram  # noqa: E402
@@ -19,6 +21,7 @@ from comfy_api_nodes import nodes_kling  # noqa: E402
 from comfy_api_nodes import nodes_openai  # noqa: E402
 from comfy_api_nodes import nodes_recraft  # noqa: E402
 from comfy_api_nodes import nodes_rodin  # noqa: E402
+from comfy_api_nodes import nodes_topaz  # noqa: E402
 from comfy_api_nodes.apis.bytedance import ImageTaskCreationResponse  # noqa: E402
 from comfy_api_nodes.apis.kling import TaskStatusResponse  # noqa: E402
 from comfy_api_nodes.util import upload_helpers  # noqa: E402
@@ -52,6 +55,18 @@ def uploads(monkeypatch):
     monkeypatch.setattr(upload_helpers, "sync_op", fake_create)
     monkeypatch.setattr(upload_helpers, "upload_file", fake_upload_file)
     return sent
+
+
+def write_video(path, frames, rate=30, size=64):
+    with av.open(str(path), "w") as container:
+        stream = container.add_stream("libx264", rate=rate)
+        stream.width = stream.height = size
+        stream.pix_fmt = "yuv420p"
+        for i in range(frames):
+            image = np.full((size, size, 3), i * 2, np.uint8)
+            container.mux(stream.encode(av.VideoFrame.from_ndarray(image, format="rgb24")))
+        container.mux(stream.encode())
+    return str(path)
 
 
 @pytest.mark.parametrize("shape", [(1, 4, 6, 1), (4, 6, 1), (1, 4, 1, 1)])
@@ -242,3 +257,76 @@ def test_openai_and_rodin_references_clip_out_of_range_pixels(monkeypatch):
     ]
     for file in sent:
         assert (png_array(file.getvalue()) == [255, 0, 127]).all()
+
+
+def run_topaz(monkeypatch, node, video):
+    """Return the task creation request and the uploaded file."""
+    requests, puts = [], []
+
+    async def fake_sync_op(cls, endpoint, data=None, **kwargs):
+        requests.append(data)
+        return SimpleNamespace(requestId="r", urls=["put"])
+
+    class FakeSession:
+        headers = {"Etag": "e"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        def put(self, url, data, **kwargs):
+            puts.append(data.read())
+            return self
+
+    monkeypatch.setattr(nodes_topaz, "sync_op", fake_sync_op)
+    monkeypatch.setattr(nodes_topaz, "aiohttp", SimpleNamespace(ClientSession=lambda **kwargs: FakeSession()))
+    monkeypatch.setattr(
+        nodes_topaz, "_poll_video", returns(SimpleNamespace(download=SimpleNamespace(url="u")))
+    )
+    monkeypatch.setattr(nodes_topaz, "download_url_to_video_output", returns(None))
+    if node is nodes_topaz.TopazVideoEnhance:
+        kwargs = {
+            "upscaler_enabled": True,
+            "upscaler_model": "Starlight (Astra) Fast",
+            "upscaler_resolution": "FullHD (1080p)",
+        }
+    else:
+        kwargs = {
+            "upscaler_model": {
+                "upscaler_model": "Starlight (Astra) Fast",
+                "upscaler_resolution": "FullHD (1080p)",
+            },
+            "interpolation_model": {"interpolation_model": "Disabled"},
+        }
+    asyncio.run(node.execute(video=video, **kwargs))
+    return requests[0], puts[0]
+
+
+TOPAZ_NODES = [nodes_topaz.TopazVideoEnhance, nodes_topaz.TopazVideoEnhanceV2]
+
+
+@pytest.mark.parametrize("node", TOPAZ_NODES)
+@pytest.mark.parametrize("edit", ["trim", "crop"])
+def test_topaz_uploads_the_edited_video(monkeypatch, tmp_path, node, edit):
+    video = InputImpl.VideoFromFile(write_video(tmp_path / "a.mp4", 45))
+    if edit == "trim":
+        video = video.as_trimmed(0.5, 1.0)
+        expected = (30, 64, 64)
+    else:
+        video = video.as_cropped(0, 0, 32, 48)
+        expected = (45, 32, 48)
+    request, sent = run_topaz(monkeypatch, node, video)
+    source = request.source
+    assert (source.frameCount, source.resolution.width, source.resolution.height) == expected
+    assert source.size == len(sent)
+    uploaded = InputImpl.VideoFromFile(io.BytesIO(sent))
+    assert (uploaded.get_frame_count(), *uploaded.get_dimensions()) == expected
+
+
+@pytest.mark.parametrize("node", TOPAZ_NODES)
+def test_topaz_uploads_an_unedited_file_as_is(monkeypatch, tmp_path, node):
+    path = tmp_path / "a.mp4"
+    _, sent = run_topaz(monkeypatch, node, InputImpl.VideoFromFile(write_video(path, 5)))
+    assert sent == path.read_bytes()

@@ -5,7 +5,7 @@ from uuid import UUID
 import aiohttp
 from typing_extensions import override
 
-from comfy_api.latest import IO, ComfyExtension, Input
+from comfy_api.latest import IO, ComfyExtension, Input, Types
 from comfy_api_nodes.apis.topaz import (
     CreateVideoRequest,
     CreateVideoRequestSource,
@@ -740,6 +740,9 @@ class TopazVideoEnhance(IO.ComfyNode):
         src_frame_rate = int(video.get_frame_rate())
         duration_sec = video.get_duration()
         src_video_stream = video.get_stream_source()
+        if video.get_active_trim_window() != (0.0, 0.0) or video.get_active_crop_rect() is not None:
+            src_video_stream = BytesIO()
+            video.save_to(src_video_stream, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
         target_width = src_width
         target_height = src_height
         target_frame_rate = src_frame_rate
@@ -1052,6 +1055,9 @@ class TopazVideoEnhanceV2(IO.ComfyNode):
         src_frame_rate = int(video.get_frame_rate())
         duration_sec = video.get_duration()
         src_video_stream = video.get_stream_source()
+        if video.get_active_trim_window() != (0.0, 0.0) or video.get_active_crop_rect() is not None:
+            src_video_stream = BytesIO()
+            video.save_to(src_video_stream, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
         target_width = src_width
         target_height = src_height
         target_frame_rate = src_frame_rate
