@@ -515,7 +515,7 @@ class ReplaceVideoLatentFrames(io.ComfyNode):
         if index + source_frames > dest_frames:
             logging.warning(f"ReplaceVideoLatentFrames: Source latent frames {source_frames} do not fit within destination latent frames {dest_frames} at the specified index {index}.")
             return io.NodeOutput(destination)
-        s = source.copy()
+        s = destination.copy()
         s_source = source["samples"]
         s_destination = destination["samples"].clone()
         s_destination[:, :, index:index + s_source.shape[2]] = s_source

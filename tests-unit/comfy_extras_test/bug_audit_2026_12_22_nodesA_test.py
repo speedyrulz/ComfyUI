@@ -149,3 +149,13 @@ def test_8_video_frame_sampling_applies_crop_and_rotation(tmp_path, rotated, cro
     sampled = nodes_dataset.VideoFrameSampleNode.execute(video, 6, "uniform", 0).result[0].get_components().images
     assert sampled.shape == (6, *size, 3)
     torch.testing.assert_close(sampled, video.get_components().images.to(sampled), atol=0.03, rtol=0)
+
+
+def test_9_replace_video_latent_frames_keeps_destination_mask():
+    mask = torch.rand(1, 1, 5, 4, 4)
+    destination = {"samples": torch.zeros(1, 4, 5, 4, 4), "noise_mask": mask}
+    source = {"samples": torch.ones(1, 4, 1, 4, 4), "noise_mask": torch.zeros(1, 1, 1, 4, 4)}
+    out = nodes_latent.ReplaceVideoLatentFrames.execute(destination, 2, source).result[0]
+    assert out["noise_mask"] is mask
+    assert out["samples"][0, 0, :, 0, 0].tolist() == [0, 0, 1, 0, 0]
+    assert "noise_mask" not in nodes_latent.ReplaceVideoLatentFrames.execute({"samples": destination["samples"]}, 2, source).result[0]
