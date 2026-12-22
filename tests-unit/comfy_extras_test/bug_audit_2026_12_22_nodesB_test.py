@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+from PIL import Image
 import pytest
 import torch
 
@@ -8,8 +9,10 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import folder_paths  # noqa: E402
 from comfy_extras import (  # noqa: E402
     nodes_model_advanced,
+    nodes_painter,
     nodes_video_model,
     nodes_wan,
     nodes_wanmove,
@@ -113,3 +116,14 @@ def test_10_rescale_cfg_uses_one_scale_per_batch_item(shape):
 
     # the scale depends only on the values, so the 4D layout gives the same result
     assert torch.allclose(run(shape), run((2, 4, 12, -1)).reshape(shape), atol=1e-5)
+
+
+def test_11_painter_drops_alpha_of_painted_image(monkeypatch, tmp_path):
+    monkeypatch.setattr(folder_paths, "input_directory", str(tmp_path))
+    monkeypatch.setattr(folder_paths, "temp_directory", str(tmp_path))
+    Image.new("RGBA", (32, 32), (255, 0, 0, 128)).save(tmp_path / "mask.png")
+    image = torch.rand(1, 32, 32, 3)
+    rgb, alpha = [nodes_painter.PainterNode.execute("mask.png", 32, 32, image=i).args[0] for i in (image, rgba(image))]
+    assert alpha.shape == (1, 32, 32, 3)
+    assert torch.equal(rgb, alpha)
+    assert nodes_painter.PainterNode.execute("", 32, 32, image=rgba(image)).args[0].shape == (1, 32, 32, 4)
