@@ -35,3 +35,11 @@ def test_1_phantom_subject_runs_without_images():
     assert latent["samples"].shape == (1, 16, 2, 4, 4)
     for c in (positive, negative_text, negative_img_text):
         assert "time_dim_concat" not in c[0][1]
+
+
+def test_2_first_last_frame_drops_alpha():
+    start, end = torch.rand(1, 32, 32, 3), torch.rand(1, 32, 32, 3)
+    for name, image in (("start_image", start), ("end_image", end)):
+        rgb, alpha = [nodes_wan.WanFirstLastFrameToVideo.execute(cond(), cond(), StubVAE(), 32, 32, 9, 1, **{name: i}).args[0][0][1] for i in (image, rgba(image))]
+        assert torch.equal(rgb["concat_latent_image"], alpha["concat_latent_image"])
+        assert torch.equal(rgb["concat_mask"], alpha["concat_mask"])
