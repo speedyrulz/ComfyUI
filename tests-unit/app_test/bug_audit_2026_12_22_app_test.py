@@ -14,6 +14,7 @@ import folder_paths
 import nodes
 from app import subgraph_manager
 from app.custom_node_manager import CustomNodeManager
+from app.model_manager import ModelFileManager
 from app.node_replace_manager import NodeReplaceManager
 from app.subgraph_manager import SubgraphManager
 from comfy_api.latest import IO
@@ -82,3 +83,20 @@ def test_custom_node_files_are_found_below_a_folder_with_brackets(tmp_path, monk
     assert asyncio.run(get_workflow_templates()) == {"pack": ["flow"]}
     assert [entry["name"] for entry in asyncio.run(SubgraphManager().get_custom_node_subgraphs([])).values()] == ["graph"]
     assert [entry["name"] for entry in asyncio.run(SubgraphManager().get_blueprint_subgraphs()).values()] == ["blueprint"]
+
+
+def test_model_folder_shared_by_two_types_keeps_each_path_index(tmp_path, monkeypatch):
+    own, shared = tmp_path / "own", tmp_path / "shared"
+    own.mkdir()
+    shared.mkdir()
+    (shared / "model.safetensors").write_bytes(b"x")
+    monkeypatch.setitem(folder_paths.folder_names_and_paths, "audit_first", ([str(shared)], set()))
+    monkeypatch.setitem(folder_paths.folder_names_and_paths, "audit_second", ([str(own), str(shared)], set()))
+    manager = ModelFileManager()
+
+    indices = [
+        [(model["name"], model["pathIndex"]) for model in manager.get_model_file_list(folder_name)]
+        for folder_name in ("audit_first", "audit_second", "audit_first")
+    ]
+
+    assert indices == [[("model.safetensors", 0)], [("model.safetensors", 1)], [("model.safetensors", 0)]]
