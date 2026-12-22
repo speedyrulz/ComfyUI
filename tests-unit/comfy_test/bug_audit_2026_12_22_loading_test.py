@@ -21,6 +21,7 @@ from comfy.text_encoders.longcat_image import split_quotation  # noqa: E402
 from comfy.weight_adapter import GLoRAAdapter  # noqa: E402
 from comfy.weight_adapter import LoHaAdapter  # noqa: E402
 from comfy.weight_adapter import LoKrAdapter  # noqa: E402
+from comfy.weight_adapter import LoRAAdapter  # noqa: E402
 from comfy.weight_adapter.bypass import BypassInjectionManager  # noqa: E402
 
 CPU = torch.device("cpu")
@@ -193,3 +194,15 @@ def test_loha_bypass_training_matches_weight_training(layer, x_shape):
     out.square().mean().backward()
     for name in ("hada_w1_a", "hada_w1_b", "hada_w2_a", "hada_w2_b"):
         assert getattr(adapter, name).grad.abs().sum() > 0
+
+
+def test_continue_training_conv_lora_matches_merge():
+    torch.manual_seed(0)
+    layer = torch.nn.Conv2d(4, 8, 3)
+    adapter = LoRAAdapter.load("m", {"m.lora_up.weight": torch.randn(8, 2, 1, 1), "m.lora_down.weight": torch.randn(2, 4, 3, 3)}, 1.0, None)
+    merged = adapter.calculate_weight(layer.weight.detach().clone(), "m.weight", 1.0, 1.0, None, lambda a: a)
+    train = adapter.to_train()
+    torch.testing.assert_close(train(layer.weight).detach(), merged)
+
+    x = torch.randn(1, 4, 5, 5)
+    torch.testing.assert_close(_run_bypass(layer, train, x), torch.nn.functional.conv2d(x, merged, layer.bias), atol=1e-4, rtol=1e-4)
