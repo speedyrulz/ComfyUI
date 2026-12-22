@@ -468,8 +468,8 @@ class LatentOperationSharpen(io.ComfyNode):
     def execute(cls, sharpen_radius, sigma, alpha) -> io.NodeOutput:
         def sharpen(latent, **kwargs):
             luminance = (torch.linalg.vector_norm(latent, dim=(1)) + 1e-6)[:,None]
-            normalized_latent = latent / luminance
-            channels = latent.shape[1]
+            normalized_latent = (latent / luminance).flatten(1, -3)
+            channels = normalized_latent.shape[1]
 
             kernel_size = sharpen_radius * 2 + 1
             kernel = comfy_extras.nodes_post_processing.gaussian_kernel(kernel_size, sigma, device=luminance.device)
@@ -481,7 +481,7 @@ class LatentOperationSharpen(io.ComfyNode):
             padded_image = torch.nn.functional.pad(normalized_latent, (sharpen_radius,sharpen_radius,sharpen_radius,sharpen_radius), 'reflect')
             sharpened = torch.nn.functional.conv2d(padded_image, kernel.repeat(channels, 1, 1).unsqueeze(1), padding=kernel_size // 2, groups=channels)[:,:,sharpen_radius:-sharpen_radius, sharpen_radius:-sharpen_radius]
 
-            return luminance * sharpened
+            return luminance * sharpened.reshape(latent.shape)
         return io.NodeOutput(sharpen)
 
 class ReplaceVideoLatentFrames(io.ComfyNode):

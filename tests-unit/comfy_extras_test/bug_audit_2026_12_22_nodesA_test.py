@@ -260,3 +260,10 @@ def test_17_dataset_images_16bit_gray_and_exif_rotation(tmp_path):
     torch.testing.assert_close(gray[0, :, :, 0], torch.tensor([[0.0, 0.5], [0.25, 1.0]]), atol=0.005, rtol=0)
     assert photo.shape == (1, 32, 16, 3)
     assert photo[0, :14].min() > 0.9 and photo[0, 18:].max() < 0.1
+
+
+def test_18_latent_sharpen_filters_each_video_frame():
+    sharpen = nodes_latent.LatentOperationSharpen.execute(2, 1.0, 0.1).result[0]
+    latent = torch.rand(2, 4, 3, 8, 10)
+    expected = torch.stack([sharpen(latent=latent[:, :, t]) for t in range(3)], dim=2)
+    torch.testing.assert_close(sharpen(latent=latent), expected)
