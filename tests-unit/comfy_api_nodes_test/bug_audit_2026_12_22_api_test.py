@@ -60,13 +60,13 @@ def uploads(monkeypatch):
     return sent
 
 
-def write_video(path, frames, rate=30, size=64):
+def write_video(path, frames, rate=30, size=(64, 64)):
     with av.open(str(path), "w") as container:
         stream = container.add_stream("libx264", rate=rate)
-        stream.width = stream.height = size
+        stream.width, stream.height = size
         stream.pix_fmt = "yuv420p"
         for i in range(frames):
-            image = np.full((size, size, 3), i * 2, np.uint8)
+            image = np.full((size[1], size[0], 3), i * 2, np.uint8)
             container.mux(stream.encode(av.VideoFrame.from_ndarray(image, format="rgb24")))
         container.mux(stream.encode())
     return str(path)
@@ -326,6 +326,20 @@ def test_topaz_uploads_the_edited_video(monkeypatch, tmp_path, node, edit):
     assert source.size == len(sent)
     uploaded = InputImpl.VideoFromFile(io.BytesIO(sent))
     assert (uploaded.get_frame_count(), *uploaded.get_dimensions()) == expected
+
+
+@pytest.mark.parametrize("node", TOPAZ_NODES)
+def test_topaz_declares_the_uploaded_clip_of_a_trimmed_portrait_video(monkeypatch, tmp_path, node):
+    path = write_video(tmp_path / "a.mp4", 60, Fraction(30000, 1001), size=(64, 48))
+    with open(path, "r+b") as file:
+        file.seek(file.read().index(b"tkhd") + 44)
+        file.write(struct.pack(">9i", 0, 1 << 16, 0, -1 << 16, 0, 0, 48 << 16, 0, 1 << 30))
+    request, sent = run_topaz(monkeypatch, node, InputImpl.VideoFromFile(path).as_trimmed(0, 1.14))
+    source, output = request.source, request.output
+    uploaded = InputImpl.VideoFromFile(io.BytesIO(sent))
+    assert (source.resolution.width, source.resolution.height) == uploaded.get_dimensions() == (48, 64)
+    assert (output.resolution.width, output.resolution.height) == (1080, 1440)
+    assert source.frameCount == uploaded.get_frame_count() == 35
 
 
 @pytest.mark.parametrize("node", TOPAZ_NODES)
