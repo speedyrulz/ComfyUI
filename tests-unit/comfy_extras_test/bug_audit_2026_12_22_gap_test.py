@@ -31,7 +31,6 @@ from app.frontend_management import FrontendManager
 from app.model_state import state_path
 from comfy.ldm.modules.diffusionmodules.mmdit import ContextProcessor
 from comfy_api.latest import ComfyAPI, Types
-from comfy_api_nodes import nodes_pixverse
 from comfy_api_nodes.util import svg_layering
 from comfy_extras import nodes_audio, nodes_mesh_postprocess, nodes_sam3d_body
 from comfy_extras.frame_interpolation_models.film_net import FILMNet

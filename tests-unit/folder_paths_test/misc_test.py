@@ -1,7 +1,14 @@
 import pytest
 import os
 import tempfile
-from folder_paths import get_input_subfolders, set_input_directory
+from folder_paths import get_input_directory, get_input_subfolders, set_input_directory
+
+@pytest.fixture(scope="module", autouse=True)
+def restore_input_directory():
+    previous = get_input_directory()
+    yield
+    set_input_directory(previous)
+
 
 @pytest.fixture(scope="module")
 def mock_folder_structure():
