@@ -1306,7 +1306,8 @@ class VideoFromFile(VideoInput):
                             last_output_slot = output_slot
                         last_video_pts = frame.pts
                         last_video_end = frame.pts + frame_duration
-                        video_frame_durations[frame.pts] = frame_duration
+                        if preserve_source_timestamps:
+                            video_frame_durations[frame.pts] = frame_duration
                         # the decoded pict_type would force x264's frame types (intra-only
                         # sources like MJPEG/ProRes would come out all-keyframe)
                         frame.pict_type = 0
@@ -1354,7 +1355,7 @@ class VideoFromFile(VideoInput):
                 drain_audio(final=True)
             if not preserve_source_timestamps:
                 repeat_last_frame_until(math.floor(last_video_end * video_stream.time_base * rate + Fraction(1, 2)))
-            window_fill = last_video_end - last_video_pts if video_done and last_video_pts is not None else 0
+            window_fill = last_video_end - last_video_pts if preserve_source_timestamps and video_done and last_video_pts is not None else 0
             for out_packet in out_video.encode(None):
                 duration = video_frame_durations.pop(out_packet.pts, 0)
                 if out_packet.pts == last_video_pts:
@@ -1643,12 +1644,19 @@ class VideoFromList(VideoInput):
                 raise ValueError("Cannot materialize accumulated videos with missing audio segments")
             sample_rate = int(components[0].audio["sample_rate"])
             channels = components[0].audio["waveform"].shape[1]
-            audio = AudioInput({
-                "waveform": torch.cat(
-                    [conformed_waveform(component.audio, sample_rate, channels) for component in components], dim=-1
-                )[..., :round(len(images) / frame_rate * sample_rate)],
-                "sample_rate": sample_rate,
-            })
+            waveforms = []
+            samples = 0
+            frame_count = 0
+            for component in components:
+                missing = round(frame_count / frame_rate * sample_rate) - samples
+                if missing > sample_rate // 10:  # codec padding makes small differences normal
+                    waveforms.append(torch.zeros((1, channels, missing)))
+                    samples += missing
+                frame_count += conformed_frame_count(len(component.images), component.frame_rate, frame_rate)
+                waveform = conformed_waveform(component.audio, sample_rate, channels)
+                waveforms.append(waveform[..., :round(frame_count / frame_rate * sample_rate) - samples])
+                samples += waveforms[-1].shape[-1]
+            audio = AudioInput({"waveform": torch.cat(waveforms, dim=-1), "sample_rate": sample_rate})
         else:
             audio = None
 
@@ -1883,8 +1891,15 @@ class VideoFromList(VideoInput):
                         for packet in filter_hevc_packet(hevc_filter, packet) if hevc_filter else (packet,):
                             packet.stream = output_video
                             output.mux(packet)
-                    video_offset = video_end
+                    clip_start, video_offset = video_offset, video_end
                     if audio_stream is not None:
+                        missing = round(float(clip_start) * output_audio.rate) - audio_pts
+                        if missing > output_audio.rate // 10:  # codec padding makes small differences normal
+                            silence = av.AudioFrame.from_ndarray(
+                                np.zeros((output_audio.layout.nb_channels, missing), np.float32), format="fltp", layout=audio_layout
+                            )
+                            silence.sample_rate = output_audio.rate
+                            mux_audio_frames((silence,), audio_pts + missing)
                         container.seek(0)
                         write_audio_frames(
                             itertools.chain.from_iterable(packet.decode() for packet in container.demux(audio_stream)),

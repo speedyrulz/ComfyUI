@@ -339,3 +339,42 @@ def test_trim_of_an_mpeg_program_stream_keeps_every_frame(tmp_path):
     assert len(video.as_trimmed(0, 1).get_components().images) == 25
     images = video.as_trimmed(6.2, 1, strict_duration=False).get_components().images
     assert [round(float(image.mean()) * 255) for image in images] == pytest.approx(list(range(155, 180)), abs=2)
+
+
+def tone_level(audio, second):
+    start = int(second * audio["sample_rate"])
+    return float(audio["waveform"][0, 0, start:start + 2000].abs().mean())
+
+
+@pytest.mark.parametrize("container", [VideoContainer.MP4, VideoContainer.WEBM])
+def test_joined_clips_keep_audio_in_sync_after_a_clip_with_short_audio(container):
+    images = torch.zeros(10, 32, 32, 3)
+    clips = []
+    for seconds in (0.3, 1.0):
+        waveform = torch.sin(torch.arange(int(seconds * 48000)) * 0.05).mul(0.5).reshape(1, 1, -1)
+        audio = {"waveform": waveform, "sample_rate": 48000}
+        clip = io.BytesIO()
+        VideoFromComponents(VideoComponents(images=images, audio=audio, frame_rate=Fraction(10))).save_to(clip, format=VideoContainer.MP4)
+        clips.append(VideoFromFile(clip))
+    joined = VideoFromList([clips[0], clips[1], clips[0]])
+    buffer = io.BytesIO()
+    joined.save_to(buffer, format=container)
+    saved = VideoFromFile(buffer)
+
+    assert saved.get_duration() == pytest.approx(3, abs=0.1)
+    for video in (joined, saved):
+        components = video.get_components()
+        assert len(components.images) == 30
+        for second, audible in ((0.1, True), (0.6, False), (0.9, False), (1.1, True), (1.8, True), (2.1, True)):
+            assert (tone_level(components.audio, second) > 0.1) == audible, second
+
+
+@pytest.mark.parametrize("container", [VideoContainer.MP4, VideoContainer.WEBM])
+def test_joined_single_frame_trims_last_one_frame_each(tmp_path, container):
+    clip = write_clip(tmp_path / "clip.mp4", 30)
+    buffer = io.BytesIO()
+    VideoFromList([clip.as_trimmed(start, 0.1) for start in (0, 1, 2)]).save_to(buffer, format=container)
+    saved = VideoFromFile(buffer)
+
+    assert saved.get_duration() == pytest.approx(0.3, abs=0.01)
+    assert frame_numbers(saved) == [0, 10, 20]
