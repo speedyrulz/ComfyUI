@@ -16,6 +16,7 @@ from comfy_api_nodes import nodes_bytedance  # noqa: E402
 from comfy_api_nodes import nodes_kling  # noqa: E402
 from comfy_api_nodes import nodes_recraft  # noqa: E402
 from comfy_api_nodes.apis.bytedance import ImageTaskCreationResponse  # noqa: E402
+from comfy_api_nodes.apis.kling import TaskStatusResponse  # noqa: E402
 from comfy_api_nodes.util import upload_helpers  # noqa: E402
 from comfy_api_nodes.util.conversions import image_tensor_pair_to_batch  # noqa: E402
 from comfy_api_nodes.util.conversions import tensor_to_bytesio  # noqa: E402
@@ -143,3 +144,43 @@ def test_kling_omni_image_sends_all_ten_references(monkeypatch, uploads):
             )
         )
     assert len(requests[0].image_list) == len(uploads) == 10
+
+
+KLING_REJECTION = TaskStatusResponse(code=1301, message="prompt violates content policy")
+
+
+def run_kling_video(start_frame):
+    return asyncio.run(
+        nodes_kling.KlingVideoNode.execute(
+            multi_shot={"multi_shot": "disabled", "duration": 5, "prompt": "p", "negative_prompt": ""},
+            generate_audio=False,
+            model={"model": "kling-v3", "resolution": "720p", "aspect_ratio": "16:9"},
+            seed=0,
+            start_frame=start_frame,
+        )
+    )
+
+
+@pytest.mark.parametrize("start_frame", [None, torch.zeros(1, 300, 300, 3)])
+def test_kling_video_reports_a_rejected_request(monkeypatch, uploads, start_frame):
+    monkeypatch.setattr(nodes_kling, "sync_op", returns(KLING_REJECTION))
+    with pytest.raises(RuntimeError, match="Code: 1301, Message: prompt violates content policy"):
+        run_kling_video(start_frame)
+
+
+@pytest.mark.parametrize(
+    "start_frame, path", [(None, "text2video"), (torch.zeros(1, 300, 300, 3), "image2video")]
+)
+def test_kling_video_polls_the_created_task(monkeypatch, uploads, start_frame, path):
+    polled = []
+
+    async def fake_poll_op(cls, endpoint, **kwargs):
+        polled.append(endpoint.path)
+        return SimpleNamespace(data=SimpleNamespace(task_result=SimpleNamespace(videos=[SimpleNamespace(url="u")])))
+
+    created = SimpleNamespace(code=0, data=SimpleNamespace(task_id="42"))
+    monkeypatch.setattr(nodes_kling, "sync_op", returns(created))
+    monkeypatch.setattr(nodes_kling, "poll_op", fake_poll_op)
+    monkeypatch.setattr(nodes_kling, "download_url_to_video_output", returns("video"))
+    assert run_kling_video(start_frame).args == ("video",)
+    assert polled == [f"/proxy/kling/v1/videos/{path}/42"]

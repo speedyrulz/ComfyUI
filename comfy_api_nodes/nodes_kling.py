@@ -2420,7 +2420,7 @@ class KlingVideoNode(IO.ComfyNode):
                     shot_type=shot_type,
                 ),
             )
-            poll_path = f"/proxy/kling/v1/videos/image2video/{response.data.task_id}"
+            poll_path = "/proxy/kling/v1/videos/image2video"
         else:
             response = await sync_op(
                 cls,
@@ -2439,7 +2439,7 @@ class KlingVideoNode(IO.ComfyNode):
                     shot_type=shot_type,
                 ),
             )
-            poll_path = f"/proxy/kling/v1/videos/text2video/{response.data.task_id}"
+            poll_path = "/proxy/kling/v1/videos/text2video"
 
         if response.code:
             raise RuntimeError(
@@ -2447,7 +2447,7 @@ class KlingVideoNode(IO.ComfyNode):
             )
         final_response = await poll_op(
             cls,
-            ApiEndpoint(path=poll_path),
+            ApiEndpoint(path=f"{poll_path}/{response.data.task_id}"),
             response_model=TaskStatusResponse,
             status_extractor=lambda r: (r.data.task_status if r.data else None),
         )
