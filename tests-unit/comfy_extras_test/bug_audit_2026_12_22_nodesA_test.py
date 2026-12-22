@@ -106,3 +106,16 @@ def test_6_ltxv_scheduler_single_step_starts_at_one(max_shift):
     assert nodes_lt.LTXVScheduler.execute(1, max_shift, 0.95, True, 0.1).result[0].tolist() == pytest.approx([1.0, 0.0])
     two_steps = nodes_lt.LTXVScheduler.execute(2, max_shift, 0.95, True, 0.1).result[0]
     assert two_steps.tolist() == pytest.approx([1.0, 0.1, 0.0])
+
+
+def test_7_ltxv_dilated_guide_is_kept_above_full_strength():
+    def guide_mask(strength):
+        cond = [[torch.zeros(1, 4, 8), {}]]
+        noise_mask = nodes_lt.LTXVAddGuide.attach_guide_latent(
+            cond, cond, torch.zeros(1, 128, 3, 4, 4), torch.ones(1, 1, 3, 1, 1), torch.ones(1, 128, 1, 2, 2), 0, strength, (8, 32, 32), latent_downscale_factor=2)[3]
+        return noise_mask[0, 0, 3]
+
+    expected = torch.full((4, 4), -1.0)
+    expected[::2, ::2] = 0.0
+    assert torch.equal(guide_mask(1.5) < 0, expected < 0)
+    assert torch.equal(guide_mask(1.5), guide_mask(1.0))

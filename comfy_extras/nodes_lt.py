@@ -398,7 +398,7 @@ class LTXVAddGuide(io.ComfyNode):
 
             if guide_mask.shape[3] == 1 or guide_mask.shape[4] == 1:
                 guide_mask = guide_mask.expand(-1, -1, -1, target_h, target_w)
-            mask = guide_mask - strength
+            mask = guide_mask - min(strength, 1.0) # negative mask values drop the token
         else:
             mask = torch.full(
                 (noise_mask.shape[0], 1, guiding_latent.shape[2], noise_mask.shape[3], noise_mask.shape[4]),
