@@ -215,3 +215,12 @@ def test_core13_single_hint_keeps_cached_features():
     for batch, batched_number in ((4, 2), (2, 1), (4, 2)):
         t2i_control(adapter, batch, batched_number)
     assert len(runs) == 1
+
+
+def test_core15_lazy_linear_missing_weight_shape(monkeypatch):
+    monkeypatch.setattr(comfy.memory_management, "aimdo_enabled", True)
+    linear = comfy.ops.disable_weight_init.Linear(8, 3)
+    linear.load_state_dict({"bias": torch.ones(3)}, strict=False)
+
+    assert linear.weight.shape == (3, 8)
+    assert torch.equal(linear(torch.zeros(1, 8)), torch.ones(1, 3))
