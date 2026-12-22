@@ -954,6 +954,8 @@ def create_windows_uniform_standard(num_frames: int, handler: IndexListContextHa
     context_stride = min(handler.context_stride, int(np.ceil(np.log2(num_frames / handler.context_length))) + 1)
     # first, obtain uniform windows as normal, looping and all
     for context_step in 1 << np.arange(context_stride):
+        if (handler.context_length - 1) * context_step >= num_frames:  # strided window is longer than the video
+            break
         pad = int(round(num_frames * ordered_halving(handler._step)))
         for j in range(
             int(ordered_halving(handler._step) * context_step) + pad,

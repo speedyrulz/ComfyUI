@@ -126,3 +126,38 @@ def test_core9_lcm_short_sigmas(sigmas, expected):
     out = comfy.k_diffusion.sampling.sample_lcm(Model(), x, torch.tensor(sigmas), extra_args={"seed": 1}, disable=True)
 
     assert torch.equal(out, torch.full_like(x, expected))
+
+
+def run_windows(schedule, length, overlap, stride, frames, step=0, dim=2, conds=None, causal_window_fix=True):
+    calls = []
+
+    def calc_cond_batch(model, conds, x_in, timestep, model_options):
+        calls.append((x_in, conds[0][0]["model_conds"]))
+        return [x_in.clone() for _ in conds]
+
+    model = SimpleNamespace(latent_format=SimpleNamespace(temporal_downscale_ratio=4),
+                            context_window_modality_dims=lambda *args: [dim],
+                            resize_cond_for_context_window=lambda *args, **kwargs: None,
+                            memory_required=lambda *args, **kwargs: 1.0)
+    handler = cw.IndexListContextHandler(cw.get_matching_context_schedule(schedule), cw.get_matching_fuse_method("pyramid"),
+                                         context_length=length, context_overlap=overlap, context_stride=stride, dim=dim, causal_window_fix=causal_window_fix)
+    shape = [1, 4, 2, 2]
+    shape.insert(dim, frames)
+    x = torch.arange(1.0, frames + 1).reshape([-1] + [1] * (4 - dim)).expand(shape) if dim == 2 else torch.ones(frames, 4, 2, 2)
+    sigmas = torch.linspace(1, 0, 9)
+    out = handler.execute(calc_cond_batch, model, [[{"model_conds": conds or {}}]], x, sigmas[step].repeat(x.shape[0]),
+                          {"transformer_options": {"sample_sigmas": sigmas}})[0]
+    return x, out, calls
+
+
+@pytest.mark.parametrize("frames", [24, 33])
+@pytest.mark.parametrize("step", [0, 1, 2, 3])
+def test_core10_strided_window_longer_than_video(frames, step):
+    x, out, _ = run_windows(cw.ContextSchedules.UNIFORM_STANDARD, 21, 4, 2, frames, step)
+    assert torch.allclose(out, x)
+
+
+def test_core10_strided_window_that_fits_is_kept():
+    handler = SimpleNamespace(context_length=8, context_overlap=2, context_stride=2, _step=0)
+    windows = cw.create_windows_uniform_standard(32, handler, {})
+    assert list(range(0, 16, 2)) in windows
