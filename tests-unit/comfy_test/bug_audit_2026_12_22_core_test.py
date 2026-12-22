@@ -99,3 +99,16 @@ def test_core6_control_on_positive_without_full_size_negative(uncond):
     comfy.samplers.apply_empty_x_to_equal_area([{"control": "cnet"}], uncond, "control", lambda cnets, i: cnets[i])
 
     assert uncond == before
+
+
+@pytest.mark.parametrize("variant", ["bh1", "bh2"])
+@pytest.mark.parametrize("sigmas", [[14.0, 0.0], [14.0, 3.0]])
+def test_core8_unipc_single_step(variant, sigmas):
+    noise = 0.7 + sigmas[0] * torch.randn(2, 4, 8, 8, generator=torch.manual_seed(0))
+    steps = []
+
+    out = uni_pc.sample_unipc(lambda x, sigma, **kwargs: torch.full_like(x, 0.7), noise, torch.tensor(sigmas), extra_args={},
+                              callback=lambda d: steps.append(d["i"]), disable=True, variant=variant)
+
+    assert steps == [0]
+    assert torch.allclose(out, 0.7 + (noise - 0.7) * sigmas[1] / sigmas[0], atol=1e-2)
