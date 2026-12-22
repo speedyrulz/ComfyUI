@@ -206,3 +206,10 @@ def test_continue_training_conv_lora_matches_merge():
 
     x = torch.randn(1, 4, 5, 5)
     torch.testing.assert_close(_run_bypass(layer, train, x), torch.nn.functional.conv2d(x, merged, layer.bias), atol=1e-4, rtol=1e-4)
+
+
+@pytest.mark.parametrize("prompt,same_as", [("a cat, embedding:", "a cat, "), ("photo of embedding:(cat:1.2)", "photo of (cat:1.2)"), ("embedding: ", "")])
+def test_empty_embedding_name_is_ignored(tmp_path, prompt, same_as):
+    tokenizer = comfy.sd1_clip.SD1Tokenizer(embedding_directory=str(tmp_path))
+    tokens = [t[:2] for t in tokenizer.tokenize_with_weights(prompt)["l"][0]]
+    assert tokens == [t[:2] for t in tokenizer.tokenize_with_weights(same_as)["l"][0]]

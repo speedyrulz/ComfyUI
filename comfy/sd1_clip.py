@@ -558,6 +558,8 @@ class SDTokenizer:
         Returns a Tuple consisting of the embedding, the cleaned embedding name, and any leftover string, embedding can be None.
         '''
         split_embed = embedding_name.split()
+        if len(split_embed) == 0:
+            return (None, "", "")
         embedding_name = split_embed[0]
         leftover = ' '.join(split_embed[1:])
 
