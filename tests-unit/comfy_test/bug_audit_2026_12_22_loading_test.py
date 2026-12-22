@@ -17,7 +17,9 @@ import comfy.text_encoders.ace15  # noqa: E402
 import nodes  # noqa: E402
 from comfy.ldm.models.autoencoder import AutoencoderKL  # noqa: E402
 from comfy.text_encoders.longcat_image import split_quotation  # noqa: E402
+from comfy.weight_adapter import GLoRAAdapter  # noqa: E402
 from comfy.weight_adapter import LoKrAdapter  # noqa: E402
+from comfy.weight_adapter.bypass import BypassInjectionManager  # noqa: E402
 
 CPU = torch.device("cpu")
 
@@ -142,3 +144,28 @@ def test_vae_decode_tiled_single_frame_5d_latent_with_image_vae():
     out = nodes.VAEDecodeTiled().decode(vae, {"samples": latent}, 64)[0]
     assert out.shape == (1, 32, 32, 3)
     assert torch.equal(out, nodes.VAEDecodeTiled().decode(vae, {"samples": latent[:, :, 0]}, 64)[0])
+
+
+def _run_bypass(module, adapter, x, strength=1.0):
+    manager = BypassInjectionManager()
+    manager.add_adapter("0.weight", adapter, strength=strength)
+    injection = manager.create_injections(torch.nn.Sequential(module))[0]
+    injection.inject(None)
+    try:
+        return module(x)
+    finally:
+        injection.eject(None)
+
+
+@pytest.mark.parametrize("shapes", [
+    {"a1": (6, 2), "a2": (2, 6), "b1": (8, 2), "b2": (2, 6)},
+    {"a1": (2, 6), "a2": (6, 2), "b1": (2, 6), "b2": (8, 2)},
+], ids=["new", "old"])
+def test_glora_linear_bypass_matches_merge(shapes):
+    torch.manual_seed(0)
+    layer = torch.nn.Linear(6, 8)
+    x = torch.randn(3, 6)
+    adapter = GLoRAAdapter.load("m", {"m.{}.weight".format(k): torch.randn(s) for k, s in shapes.items()}, 1.0, None, set())
+    merged = adapter.calculate_weight(layer.weight.detach().clone(), "m.weight", 0.5, 1.0, None, lambda a: a)
+    out = _run_bypass(layer, adapter, x, strength=0.5)
+    torch.testing.assert_close(out, torch.nn.functional.linear(x, merged, layer.bias), atol=1e-4, rtol=1e-4)

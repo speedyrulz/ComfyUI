@@ -234,12 +234,12 @@ class GLoRAAdapter(WeightAdapterBase):
         else:
             # Linear case
             if old_glora:
-                # Old format: a1 @ a2 @ x, b2 @ b1
-                a_out = F.linear(F.linear(x, a2), a1) * scale
+                # Old format: W @ a2 @ a1, b2 @ b1
+                a_out = F.linear(F.linear(x, a1), a2) * scale
                 b_out = F.linear(F.linear(x, b1), b2) * scale
             else:
-                # New format: x @ a1 @ a2, b1 @ b2
-                a_out = F.linear(F.linear(x, a1), a2) * scale
+                # New format: W @ a1 @ a2, b1 @ b2
+                a_out = F.linear(F.linear(x, a2), a1) * scale
                 b_out = F.linear(F.linear(x, b2), b1) * scale
 
         return a_out, b_out
