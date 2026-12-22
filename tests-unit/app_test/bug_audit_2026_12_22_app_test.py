@@ -178,3 +178,29 @@ def test_preview_images_clip_values_outside_the_range(tmp_path, monkeypatch):
     monkeypatch.setattr(latest, "get_progress_state", lambda: SimpleNamespace(update_progress=lambda **kwargs: updates.append(kwargs)))
     asyncio.run(latest.ComfyAPI_latest().execution.set_progress(1, 2, node_id="1", preview_image=image))
     assert updates[0]["image"][1].getpixel((0, 0)) == (255, 0, 127)
+
+
+def test_node_subclass_does_not_inherit_the_schema_of_its_parent():
+    class Parent(IO.ComfyNode):
+        @classmethod
+        def define_schema(cls):
+            return IO.Schema(node_id="AuditParent", category="parent", inputs=[], outputs=[IO.Image.Output()])
+
+        @classmethod
+        def execute(cls):
+            return IO.NodeOutput()
+
+    class Child(Parent):
+        @classmethod
+        def define_schema(cls):
+            return IO.Schema(
+                node_id="AuditChild", category="child", inputs=[], is_input_list=True, is_output_node=True,
+                outputs=[IO.Int.Output(), IO.Mask.Output(display_name="masks", is_output_list=True)],
+            )
+
+    Parent.GET_SCHEMA()
+    Child.GET_SCHEMA()
+
+    assert (Child.RETURN_TYPES, Child.RETURN_NAMES, Child.OUTPUT_IS_LIST) == (["INT", "MASK"], ["INT", "masks"], [False, True])
+    assert (Child.CATEGORY, Child.INPUT_IS_LIST, Child.OUTPUT_NODE) == ("child", True, True)
+    assert (Parent.RETURN_TYPES, Parent.CATEGORY, Parent.INPUT_IS_LIST, Parent.OUTPUT_NODE) == (["IMAGE"], "parent", False, False)
