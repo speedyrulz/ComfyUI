@@ -359,3 +359,9 @@ def test_27_ltxv_preprocess_drops_alpha():
     image = torch.rand(1, 32, 32, 4)
     out = nodes_lt.LTXVPreprocess.execute(image, 35).result[0]
     assert torch.equal(out, nodes_lt.LTXVPreprocess.execute(image[..., :3], 35).result[0])
+
+
+def test_28_set_first_sigma():
+    execute = nodes_custom_sampler.SetFirstSigma.execute
+    assert execute(torch.FloatTensor([]), 5.0).result[0].tolist() == []
+    assert execute(torch.tensor([3.0, 1.0, 0.0]), 5.0).result[0].tolist() == [5.0, 1.0, 0.0]
