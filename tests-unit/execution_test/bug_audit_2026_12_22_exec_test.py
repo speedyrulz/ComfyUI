@@ -284,3 +284,31 @@ def test_exec_9_upload_mask_applies_exif_orientation(input_dir):
     with Image.open(input_dir / "masked.png") as masked:
         assert_upright(masked)
         assert masked.getchannel("A").getextrema() == (128, 128)
+
+
+def test_exec_11_resumed_prompt_keeps_its_preview_method(register, monkeypatch):
+    monkeypatch.setattr(args, "preview_method", args.preview_method)
+    seen = []
+
+    async def run():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def wait(self):
+            started.set()
+            await release.wait()
+            return (1,)
+
+        register("Wait", wait, returns=("INT",))
+        register("Sample", lambda self, v: seen.append(("A", args.preview_method.value)) or (), ["v"], output=True)
+        register("Quick", lambda self: seen.append(("B", args.preview_method.value)) or (), output=True)
+        executor = make_executor()
+        first = asyncio.create_task(executor.execute_async(
+            {"1": {"class_type": "Wait", "inputs": {}}, "2": {"class_type": "Sample", "inputs": {"v": ["1", 0]}}}, "A", {"preview_method": "taesd"}, ["2"]))
+        await started.wait()
+        await executor.wait_for_start()
+        await executor.execute_async({"1": {"class_type": "Quick", "inputs": {}}}, "B", {"preview_method": "none"}, ["1"])
+        release.set()
+        assert (await first).success
+
+    asyncio.run(run())
+    assert seen == [("B", "none"), ("A", "taesd")]
