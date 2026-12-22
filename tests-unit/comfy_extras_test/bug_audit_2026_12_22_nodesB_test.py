@@ -16,6 +16,7 @@ from comfy_extras import (  # noqa: E402
     nodes_painter,
     nodes_photomaker,
     nodes_post_processing,
+    nodes_rtdetr,
     nodes_sag,
     nodes_video_model,
     nodes_wan,
@@ -186,3 +187,10 @@ def test_17_quantize_clamps_overshoot():
     image[:, :2] = -0.02
     out = nodes_post_processing.Quantize.execute(image, 4, "none").args[0]
     assert torch.equal(out, image.clamp(0, 1))
+
+
+def test_18_draw_bboxes_clamps_overshoot():
+    image = torch.full((1, 8, 8, 3), 1.02)
+    image[:, :4] = -0.02
+    out = nodes_rtdetr.DrawBBoxes.execute([[]], image).args[0]
+    assert torch.equal(out.cpu().float(), image.clamp(0, 1))

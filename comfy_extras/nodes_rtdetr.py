@@ -119,7 +119,7 @@ class DrawBBoxes(io.ComfyNode):
                 labels = []
                 scores = []
 
-            pil_image = image[i].movedim(-1, 0)
+            pil_image = image[i].clamp(0, 1).movedim(-1, 0)
             img = ToPILImage()(pil_image)
             if detections:
                 img = cls.draw_detections(img, boxes, labels, scores)
