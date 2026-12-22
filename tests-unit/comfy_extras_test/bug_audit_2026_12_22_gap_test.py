@@ -9,6 +9,7 @@ from comfy.cli_args import args
 if not torch.cuda.is_available():
     args.cpu = True
 
+from comfy_extras import nodes_audio
 from comfy_extras.nodes_math import MathExpressionNode
 
 
@@ -68,3 +69,18 @@ def test_gapa3_void_inpaint_start_is_a_frame_index(start, duration, fps):
 
     assert inputs("ImageFromBatch", "batch_index", "length") == [start, int(duration * fps)]
     assert inputs("TrimAudioDuration", "start_index", "duration") == [start / fps, duration]
+
+
+def test_gapa4_merge_videos_plays_the_second_audio_after_the_first():
+    graph, nodes_by_id, links = _subgraph("Merge Videos.json", "Merge Videos")
+    labels = [i.get("label") for i in graph["inputs"]]
+    clips = {"base_video": torch.full((1, 2, 2000), 0.1), "second_video": torch.full((1, 2, 1000), 0.4)}
+    join = next(n for n in nodes_by_id.values() if n["type"].startswith("Audio"))
+
+    def audio(name):
+        components = nodes_by_id[links[_node_input(join, name)["link"]]["origin_id"]]
+        clip = labels[links[_node_input(components, "video")["link"]]["origin_slot"]]
+        return {"waveform": clips[clip], "sample_rate": 1000}
+
+    out = getattr(nodes_audio, join["type"]).execute(audio("audio1"), audio("audio2"), *join["widgets_values"]).args[0]
+    assert torch.equal(out["waveform"], torch.cat([clips["base_video"], clips["second_video"]], dim=2))
