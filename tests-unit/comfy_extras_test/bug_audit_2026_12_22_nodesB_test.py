@@ -1,0 +1,37 @@
+import torch
+
+from comfy.cli_args import args as cli_args
+
+if not torch.cuda.is_available():
+    cli_args.cpu = True
+
+from comfy_extras import nodes_wan  # noqa: E402
+
+
+class StubVAE:
+    latent_channels = 16
+
+    def spacial_compression_encode(self):
+        return 8
+
+    def encode(self, pixels):
+        """Keep the mean of every 8x8 patch, so that the latent shows what was encoded."""
+        assert pixels.shape[-1] == 3
+        latent = torch.nn.functional.avg_pool2d(pixels[::4].movedim(-1, 1), 8).mean(1)
+        return latent[None, None].repeat(1, 16, 1, 1, 1)
+
+
+def cond():
+    return [[torch.zeros(1, 4, 8), {}]]
+
+
+def rgba(rgb):
+    """rgb with an alpha channel that must not end up in the result."""
+    return torch.cat((rgb, torch.full_like(rgb[..., :1], 0.123)), dim=-1)
+
+
+def test_1_phantom_subject_runs_without_images():
+    positive, negative_text, negative_img_text, latent = nodes_wan.WanPhantomSubjectToVideo.execute(cond(), cond(), StubVAE(), 32, 32, 5, 1).args
+    assert latent["samples"].shape == (1, 16, 2, 4, 4)
+    for c in (positive, negative_text, negative_img_text):
+        assert "time_dim_concat" not in c[0][1]
