@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import math
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,6 +24,8 @@ import comfy.model_management
 import comfy.utils
 import comfy_api.latest
 import nodes
+from app import frontend_management
+from app.frontend_management import FrontendManager
 from comfy_api.latest import ComfyAPI, Types
 from comfy_api_nodes import nodes_pixverse
 from comfy_api_nodes.util import svg_layering
@@ -371,3 +374,33 @@ def test_gapc3_noise_mask_on_a_1d_latent():
     half[:, :, 32:] = 1
     mask = nodes.SetLatentNoiseMask().set_mask(latent, half)[0]["noise_mask"]
     assert torch.equal(comfy.utils.reshape_mask(mask, (2, 4, 8)), torch.tensor([0.0] * 4 + [1.0] * 4).expand(2, 4, 8))
+
+
+def test_gapc4_interrupted_frontend_extraction_is_retried(tmp_path, monkeypatch):
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("assets/a.js", "code")
+        z.writestr("index.html", "<html>")
+    release = {"tag_name": "v1.2.3", "assets": [{"name": "dist.zip", "url": "http://localhost/dist.zip"}]}
+    response = SimpleNamespace(status_code=200, json=lambda: release, raise_for_status=lambda: None, content=archive.getvalue())
+    monkeypatch.setattr(frontend_management.requests, "get", lambda url, **kwargs: response)
+    monkeypatch.setattr(FrontendManager, "CUSTOM_FRONTENDS_ROOT", str(tmp_path))
+    version = "Comfy-Org/ComfyUI_frontend@v1.2.3"
+
+    extract = zipfile.ZipFile._extract_member
+
+    def full_disk(self, member, *args, **kwargs):
+        if "index.html" in str(member):
+            raise OSError(28, "No space left on device")
+        return extract(self, member, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(zipfile.ZipFile, "_extract_member", full_disk)
+        with pytest.raises(OSError, match="No space left"):
+            FrontendManager.init_frontend_unsafe(version)
+
+    root = Path(FrontendManager.init_frontend_unsafe(version))
+    assert root == tmp_path / "Comfy-Org_ComfyUI_frontend" / "1.2.3"
+    assert (root / "index.html").read_text() == "<html>"
+    assert (root / "assets" / "a.js").read_text() == "code"
+    assert [p.name for p in root.parent.iterdir()] == ["1.2.3"]

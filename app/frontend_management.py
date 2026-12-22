@@ -439,8 +439,10 @@ comfyui-workflow-templates is not installed.
             Path(cls.CUSTOM_FRONTENDS_ROOT) / provider.folder_name / semantic_version
         )
         if not os.path.exists(web_root):
+            # Renamed once complete, so an interrupted extraction is never served
+            partial_root = web_root + ".partial"
             try:
-                os.makedirs(web_root, exist_ok=True)
+                os.makedirs(partial_root, exist_ok=True)
                 logging.info(
                     "Downloading frontend(%s) version(%s) to (%s)",
                     provider.folder_name,
@@ -448,11 +450,13 @@ comfyui-workflow-templates is not installed.
                     web_root,
                 )
                 logging.debug(release)
-                download_release_asset_zip(release, destination_path=web_root)
-            finally:
+                download_release_asset_zip(release, destination_path=partial_root)
+                os.replace(partial_root, web_root)
+            except Exception:
                 # Clean up the directory if it is empty, i.e. the download failed
-                if not os.listdir(web_root):
-                    os.rmdir(web_root)
+                if not os.listdir(partial_root):
+                    os.rmdir(partial_root)
+                raise
 
         return web_root
 
