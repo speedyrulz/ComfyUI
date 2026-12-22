@@ -662,7 +662,6 @@ class VideoFromFile(VideoInput):
 
             # 3. Last resort: decode frames and count them (streaming)
             start_time, duration = self.get_active_trim_window()
-            frame_count = 1
             start_pts = int(start_time / video_stream.time_base)
             end_pts = int((start_time + duration) / video_stream.time_base) if duration else None
             container.seek(start_pts, stream=video_stream)
@@ -671,15 +670,13 @@ class VideoFromFile(VideoInput):
                 if video_stream.codec.capabilities & 0x100
                 else container.demux(video_stream)
             )
-            for frame in frame_iterator:
-                if frame.pts >= start_pts:
-                    break
-            else:
+            # packets come in decode order, and demuxing ends with an empty packet that has no pts
+            frame_count = sum(
+                frame.pts is not None and frame.pts >= start_pts and (end_pts is None or frame.pts < end_pts)
+                for frame in frame_iterator
+            )
+            if not frame_count:
                 raise ValueError(f"Could not determine frame count for file '{self.__file}'\nNo frames exist for start_time {self.__start_time}")
-            for frame in frame_iterator:
-                if end_pts is not None and frame.pts >= end_pts:
-                    break
-                frame_count += 1
             return frame_count
 
     def get_frame_rate(self) -> Fraction:

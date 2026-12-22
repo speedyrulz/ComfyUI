@@ -256,10 +256,10 @@ def test_video_with_surround_audio_can_be_saved(channels, container):
         assert sum(frame.samples for frame in frames) == pytest.approx(24000, abs=2400)
 
 
-def write_clip(path, frame_count, first_pts=0, format=None):
+def write_clip(path, frame_count, first_pts=0, format=None, b_frames=0):
     """Write a 10 fps clip whose frame i has the grey level 4 * i."""
     with av.open(str(path), "w", format=format) as container:
-        stream = container.add_stream("libx264", rate=10, options={"g": "10", "bf": "0", "sc_threshold": "0"})
+        stream = container.add_stream("libx264", rate=10, options={"g": "10", "bf": str(b_frames), "sc_threshold": "0"})
         stream.width = stream.height = 32
         stream.pix_fmt = "yuv420p"
         for i in range(frame_count):
@@ -297,3 +297,13 @@ def test_strict_trim_of_a_trimmed_file_checks_the_remaining_length(tmp_path):
     assert video.as_trimmed(2, 3).as_trimmed(1, 3) is None
     assert video.as_trimmed(2, 3).as_trimmed(3, 0) is None
     assert video.as_trimmed(0, 0.3).as_trimmed(0.1, 0.2).get_duration() == 0.2
+
+
+@pytest.mark.parametrize("b_frames", [0, 2])
+def test_frame_count_of_mkv_files(tmp_path, b_frames):
+    video = write_clip(tmp_path / "clip.mkv", 20, b_frames=b_frames)
+
+    assert video.get_frame_count() == 20
+    for trim in ((0, 0.5), (0.5, 0.7), (1, 5)):
+        trimmed = video.as_trimmed(*trim, strict_duration=False)
+        assert trimmed.get_frame_count() == len(frame_numbers(trimmed)) == min(round(trim[1] * 10), 10)
