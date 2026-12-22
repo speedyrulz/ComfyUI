@@ -163,6 +163,13 @@ def test_core10_strided_window_that_fits_is_kept():
     assert list(range(0, 16, 2)) in windows
 
 
+@pytest.mark.parametrize("stride", [2, 3])
+@pytest.mark.parametrize("frames, length, overlap", [(18, 8, 2), (37, 16, 4)])
+def test_core10_strided_windows_cover_every_frame(frames, length, overlap, stride):
+    x, out, _ = run_windows(cw.ContextSchedules.UNIFORM_STANDARD, length, overlap, stride, frames, step=2)
+    assert torch.allclose(out, x)
+
+
 @pytest.mark.parametrize("schedule", [cw.ContextSchedules.STATIC_STANDARD, cw.ContextSchedules.UNIFORM_STANDARD, cw.ContextSchedules.UNIFORM_LOOPED])
 @pytest.mark.parametrize("overlap", [8, 10])
 def test_core11_overlap_not_below_length(schedule, overlap):

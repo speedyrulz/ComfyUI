@@ -989,6 +989,10 @@ def create_windows_uniform_standard(num_frames: int, handler: IndexListContextHa
     for i in delete_idxs:
         windows.pop(i)
 
+    # strided windows can skip frames at the start
+    if get_missing_indexes(windows, num_frames):
+        windows.append(list(range(handler.context_length)))
+
     return windows
 
 
