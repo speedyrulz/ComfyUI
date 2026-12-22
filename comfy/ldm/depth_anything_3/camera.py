@@ -154,10 +154,11 @@ class CameraDec(nn.Module):
             operations.Linear(d, d, device=device, dtype=dtype),
             nn.ReLU(),
         )
-        self.fc_t = operations.Linear(d, 3, device=device, dtype=dtype)
-        self.fc_qvec = operations.Linear(d, 4, device=device, dtype=dtype)
+        # The pose heads run in fp32, see forward.
+        self.fc_t = operations.Linear(d, 3, device=device, dtype=torch.float32)
+        self.fc_qvec = operations.Linear(d, 4, device=device, dtype=torch.float32)
         self.fc_fov = nn.Sequential(
-            operations.Linear(d, 2, device=device, dtype=dtype),
+            operations.Linear(d, 2, device=device, dtype=torch.float32),
             nn.ReLU(),
         )
 

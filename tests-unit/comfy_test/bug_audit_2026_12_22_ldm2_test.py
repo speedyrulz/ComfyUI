@@ -12,6 +12,7 @@ if not torch.cuda.is_available():
 import comfy.ops  # noqa: E402
 import comfy_extras.nodes_depth_anything_3 as nodes_da3  # noqa: E402
 from comfy.ldm.ace.ace_step15 import AceStepConditionGenerationModel  # noqa: E402
+from comfy.ldm.depth_anything_3.camera import CameraDec  # noqa: E402
 from comfy.ldm.depth_anything_3.transform import pose_encoding_to_extri_intri  # noqa: E402
 
 ops = comfy.ops.disable_weight_init
@@ -69,3 +70,15 @@ def test_da3_multiview_intrinsics_match_returned_depth(monkeypatch):
     focal = 64 / math.tan(math.radians(30))
     expected = torch.tensor([[focal, 0.0, 64.0], [0.0, focal, 48.0], [0.0, 0.0, 1.0]])
     torch.testing.assert_close(geometry["intrinsics"], expected.expand(1, 2, 3, 3), rtol=1e-5, atol=1e-4)
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
+def test_da3_camera_decoder_native_half_precision(dtype):
+    decoder = init_weights(CameraDec(16, device="cpu", dtype=dtype, operations=ops))
+    reference = CameraDec(16, device="cpu", dtype=dtype, operations=comfy.ops.manual_cast)
+    reference.load_state_dict(decoder.state_dict())
+    feat = torch.randn(1, 2, 16, dtype=dtype)
+    out = decoder(feat)
+    assert out.shape == (1, 2, 9)
+    assert out.dtype == torch.float32
+    torch.testing.assert_close(out, reference(feat))
