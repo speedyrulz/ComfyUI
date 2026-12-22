@@ -44,8 +44,7 @@ class RenormCFG(io.ComfyNode):
                     new_pos_norm = torch.linalg.vector_norm(
                             half_eps, dim=tuple(range(1, len(half_eps.shape))), keepdim=True
                         )
-                    if new_pos_norm >= max_new_norm:
-                        half_eps = half_eps * (max_new_norm / new_pos_norm)
+                    half_eps = torch.where(new_pos_norm >= max_new_norm, half_eps * (max_new_norm / new_pos_norm), half_eps)
             else:
                 cond_eps, uncond_eps = cond_denoised[:, :in_channels], uncond_denoised[:, :in_channels]
                 cond_rest, _ = cond_denoised[:, in_channels:], uncond_denoised[:, in_channels:]

@@ -1745,6 +1745,7 @@ class SAM31Tracker(nn.Module):
                 if last_occluded.shape[0] == N_obj and N_obj > 1:
                     self._suppress_recently_occluded(
                         current_out["pred_masks"], last_occluded, frame_idx)
+                current_out["pred_masks_high_res"] = F.interpolate(current_out["pred_masks"].float(), size=(self.image_size, self.image_size), mode="bilinear", align_corners=False)
                 if self.num_maskmem > 0:
                     self._deferred_memory_encode(current_out, N_obj, vision_feats, feat_sizes, mux_state, device)
                 output_dict["non_cond_frame_outputs"][frame_idx] = current_out

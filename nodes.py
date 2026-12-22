@@ -411,6 +411,8 @@ class VAEEncodeTiled:
     CATEGORY = "model/latent"
 
     def encode(self, vae, pixels, tile_size, overlap, temporal_size=64, temporal_overlap=8):
+        if overlap >= tile_size:
+            overlap = tile_size // 4
         t = vae.encode_tiled(pixels, tile_x=tile_size, tile_y=tile_size, overlap=overlap, tile_t=temporal_size, overlap_t=temporal_overlap)
         return ({"samples": t}, )
 
@@ -852,7 +854,7 @@ class VAELoader:
         elif vae_name in self.image_taes:
             sd = self.load_taesd(vae_name)
         else:
-            if os.path.splitext(vae_name)[0] in self.video_taes:
+            if os.path.splitext(vae_name)[0] in self.video_taes or (vae_name.startswith(tuple(self.video_taes)) and folder_paths.get_full_path("vae", vae_name) is None):
                 vae_path = folder_paths.get_full_path_or_raise("vae_approx", vae_name)
             else:
                 vae_path = folder_paths.get_full_path_or_raise("vae", vae_name)
@@ -1419,7 +1421,7 @@ class LatentRotate:
         elif rotation.startswith("270"):
             rotate_by = 3
 
-        s["samples"] = torch.rot90(samples["samples"], k=rotate_by, dims=[3, 2])
+        s["samples"] = torch.rot90(samples["samples"], k=rotate_by, dims=[-1, -2])
         return (s,)
 
 class LatentFlip:
@@ -1438,9 +1440,9 @@ class LatentFlip:
     def flip(self, samples, flip_method):
         s = samples.copy()
         if flip_method.startswith("x"):
-            s["samples"] = torch.flip(samples["samples"], dims=[2])
+            s["samples"] = torch.flip(samples["samples"], dims=[-2])
         elif flip_method.startswith("y"):
-            s["samples"] = torch.flip(samples["samples"], dims=[3])
+            s["samples"] = torch.flip(samples["samples"], dims=[-1])
 
         return (s,)
 
@@ -1468,26 +1470,26 @@ class LatentComposite:
         s = samples_to["samples"].clone()
         samples_to = samples_to["samples"]
         samples_from = samples_from["samples"]
-        if x >= samples_to.shape[3] or y >= samples_to.shape[2]:
+        if x >= samples_to.shape[-1] or y >= samples_to.shape[-2]:
             samples_out["samples"] = s
             return (samples_out,)
         if feather == 0:
-            s[:,:,y:y+samples_from.shape[2],x:x+samples_from.shape[3]] = samples_from[:,:,:samples_to.shape[2] - y, :samples_to.shape[3] - x]
+            s[..., y:y+samples_from.shape[-2],x:x+samples_from.shape[-1]] = samples_from[..., :samples_to.shape[-2] - y, :samples_to.shape[-1] - x]
         else:
-            samples_from = samples_from[:,:,:samples_to.shape[2] - y, :samples_to.shape[3] - x]
+            samples_from = samples_from[..., :samples_to.shape[-2] - y, :samples_to.shape[-1] - x]
             mask = torch.ones_like(samples_from)
             for t in range(feather):
                 if y != 0:
-                    mask[:,:,t:1+t,:] *= ((1.0/feather) * (t + 1))
+                    mask[..., t:1+t,:] *= ((1.0/feather) * (t + 1))
 
-                if y + samples_from.shape[2] < samples_to.shape[2]:
-                    mask[:,:,mask.shape[2] -1 -t: mask.shape[2]-t,:] *= ((1.0/feather) * (t + 1))
+                if y + samples_from.shape[-2] < samples_to.shape[-2]:
+                    mask[..., mask.shape[-2] -1 -t: mask.shape[-2]-t,:] *= ((1.0/feather) * (t + 1))
                 if x != 0:
-                    mask[:,:,:,t:1+t] *= ((1.0/feather) * (t + 1))
-                if x + samples_from.shape[3] < samples_to.shape[3]:
-                    mask[:,:,:,mask.shape[3]- 1 - t: mask.shape[3]- t] *= ((1.0/feather) * (t + 1))
+                    mask[..., t:1+t] *= ((1.0/feather) * (t + 1))
+                if x + samples_from.shape[-1] < samples_to.shape[-1]:
+                    mask[..., mask.shape[-1]- 1 - t: mask.shape[-1]- t] *= ((1.0/feather) * (t + 1))
             rev_mask = torch.ones_like(mask) - mask
-            s[:,:,y:y+samples_from.shape[2],x:x+samples_from.shape[3]] = samples_from[:,:,:samples_to.shape[2] - y, :samples_to.shape[3] - x] * mask + s[:,:,y:y+samples_from.shape[2],x:x+samples_from.shape[3]] * rev_mask
+            s[..., y:y+samples_from.shape[-2],x:x+samples_from.shape[-1]] = samples_from * mask + s[..., y:y+samples_from.shape[-2],x:x+samples_from.shape[-1]] * rev_mask
         samples_out["samples"] = s
         return (samples_out,)
 
@@ -1519,9 +1521,7 @@ class LatentBlend:
         samples2 = samples2["samples"]
 
         if samples1.shape != samples2.shape:
-            samples2.permute(0, 3, 1, 2)
-            samples2 = comfy.utils.common_upscale(samples2, samples1.shape[3], samples1.shape[2], 'bicubic', crop='center')
-            samples2.permute(0, 2, 3, 1)
+            samples2 = comfy.utils.common_upscale(samples2, samples1.shape[-1], samples1.shape[-2], 'bicubic', crop='center')
 
         samples_blended = self.blend_mode(samples1, samples2, blend_mode)
         samples_blended = samples1 * blend_factor + samples_blended * (1 - blend_factor)
@@ -1557,16 +1557,16 @@ class LatentCrop:
         y = y // 8
 
         #enfonce minimum size of 64
-        if x > (samples.shape[3] - 8):
-            x = samples.shape[3] - 8
-        if y > (samples.shape[2] - 8):
-            y = samples.shape[2] - 8
+        if x > (samples.shape[-1] - 8):
+            x = samples.shape[-1] - 8
+        if y > (samples.shape[-2] - 8):
+            y = samples.shape[-2] - 8
 
         new_height = height // 8
         new_width = width // 8
         to_x = new_width + x
         to_y = new_height + y
-        s['samples'] = samples[:,:,y:to_y, x:to_x]
+        s['samples'] = samples[..., y:to_y, x:to_x]
         return (s,)
 
 class SetLatentNoiseMask:

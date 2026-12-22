@@ -714,6 +714,8 @@ class UniPC:
                     vec_t = timesteps[0].expand((x.shape[0]))
                     model_prev_list = [self.model_fn(x, vec_t)]
                     t_prev_list = [vec_t]
+                    if steps == 1:
+                        x, _ = self.multistep_uni_pc_update(x, model_prev_list, t_prev_list, timesteps[1].expand(x.shape[0]), 1, use_corrector=False)
                 elif step_index < order:
                     init_order = step_index
                 # Init the first `order` values by lower order multistep DPM-Solver.

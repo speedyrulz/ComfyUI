@@ -237,9 +237,9 @@ def voxel_to_mesh_surfnet(voxels, threshold=0.5, device=None):
 
     padded = torch.nn.functional.pad(voxels, (1, 1, 1, 1, 1, 1), 'constant', 0)
     z, y, x = torch.meshgrid(
-        torch.arange(D, device=device),
-        torch.arange(H, device=device),
-        torch.arange(W, device=device),
+        torch.arange(D + 1, device=device),
+        torch.arange(H + 1, device=device),
+        torch.arange(W + 1, device=device),
         indexing='ij'
     )
     cell_positions = torch.stack([z.flatten(), y.flatten(), x.flatten()], dim=1)
@@ -305,7 +305,7 @@ def voxel_to_mesh_surfnet(voxels, threshold=0.5, device=None):
     vertices = []
     vertex_lookup = {}
 
-    vert_progress_mod = round(len(cell_vertices)/50)
+    vert_progress_mod = max(1, round(len(cell_vertices)/50))
 
     for i, points in cell_vertices.items():
         if not i % vert_progress_mod:
@@ -355,7 +355,7 @@ def voxel_to_mesh_surfnet(voxels, threshold=0.5, device=None):
     faces = []
     all_keys = set(vertex_lookup.keys())
 
-    face_progress_mod = round(len(active_cells)/38*3)
+    face_progress_mod = max(1, round(len(active_cells)/38*3))
 
     for pair_idx, (i, j) in enumerate([(0,1), (0,2), (1,2)]):
         dir_i = pos_dirs[i]

@@ -238,6 +238,8 @@ class StartLoop(io.ComfyNode):
 
 
 class LoopIteration(io.ComfyNode):
+    ACCEPT_BLOCKED_INPUTS = True  # a blocked iteration must not block the ones after it
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -310,6 +312,8 @@ class LoopProgress(io.ComfyNode):
 
 
 class LoopResult(io.ComfyNode):
+    ACCEPT_BLOCKED_INPUTS = True  # End Loop waits until this node has run
+
     @classmethod
     def define_schema(cls):
         return io.Schema(

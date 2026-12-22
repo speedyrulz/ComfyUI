@@ -289,7 +289,7 @@ class SetFirstSigma(io.ComfyNode):
     @classmethod
     def execute(cls, sigmas, sigma) -> io.NodeOutput:
         sigmas = sigmas.clone()
-        sigmas[0] = sigma
+        sigmas[:1] = sigma
         return io.NodeOutput(sigmas)
 
     set_first_sigma = execute

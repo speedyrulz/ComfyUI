@@ -192,6 +192,8 @@ class VAEDecodeAudioTiled(IO.ComfyNode):
 
     @classmethod
     def execute(cls, vae, samples, tile_size, overlap) -> IO.NodeOutput:
+        if overlap >= tile_size:
+            overlap = tile_size // 4
         return IO.NodeOutput(vae_decode_audio(vae, samples, tile_size, overlap))
 
 
@@ -886,7 +888,7 @@ class AudioEqualizer3Band(IO.ComfyNode):
             )
 
         # 2. Apply Peaking EQ (Mids)
-        if mid_gain_dB != 0:
+        if mid_gain_dB != 0 and mid_freq < sample_rate / 2:
             eq_waveform = comfy.audio.equalizer_biquad(
                 eq_waveform,
                 sample_rate,
@@ -896,7 +898,7 @@ class AudioEqualizer3Band(IO.ComfyNode):
             )
 
         # 3. Apply High Shelf (Treble)
-        if high_gain_dB != 0:
+        if high_gain_dB != 0 and high_freq < sample_rate / 2:
             eq_waveform = comfy.audio.treble_biquad(
                 eq_waveform,
                 sample_rate,

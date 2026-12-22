@@ -345,6 +345,9 @@ class DA3Inference(io.ComfyNode):
         if "extrinsics" in out and "intrinsics" in out:
             extrinsics = out["extrinsics"].float().cpu()
             intrinsics = out["intrinsics"].float().cpu()
+            # The model works in pixels of the resized image, depth is returned at the input size.
+            intrinsics[..., 0, :] *= W / x.shape[-1]
+            intrinsics[..., 1, :] *= H / x.shape[-2]
         else:
             extrinsics = torch.eye(4)[None, None].expand(1, S, 4, 4).clone()
             intrinsics = torch.eye(3)[None, None].expand(1, S, 3, 3).clone()

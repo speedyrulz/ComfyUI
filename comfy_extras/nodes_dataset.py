@@ -5,12 +5,13 @@ import json
 import av
 import numpy as np
 import torch
-from PIL import Image
+from PIL import Image, ImageOps
 from typing_extensions import override
 
 import folder_paths
 import node_helpers
 from comfy_api.latest import ComfyExtension, io, Input, InputImpl, Types
+from comfy_api.latest._input_impl.video_types import _FrameOrientationReader
 
 
 def load_and_process_images(image_files, input_dir):
@@ -32,8 +33,9 @@ def load_and_process_images(image_files, input_dir):
     for file in image_files:
         image_path = os.path.join(input_dir, file)
         img = node_helpers.pillow(Image.open, image_path)
+        img = node_helpers.pillow(ImageOps.exif_transpose, img)
 
-        if img.mode == "I":
+        if img.mode in ("I", "I;16"):
             img = img.point(lambda i: i * (1 / 255))
         img = img.convert("RGB")
         img_array = np.array(img).astype(np.float32) / 255.0
@@ -149,9 +151,12 @@ def _decode_selected_frames(video: Input.Video, indices: list[int]) -> Input.Vid
     indices_sorted = sorted(set(indices))
     max_idx = indices_sorted[-1]
     start_time = 0.0
+    crop_rect = None
     if isinstance(video, InputImpl.VideoFromFile):
         start_time, _ = video.get_active_trim_window()
+        crop_rect = video.get_active_crop_rect()
     source = video.get_stream_source()
+    orientation_reader = _FrameOrientationReader()
 
     frames_by_idx: dict[int, torch.Tensor] = {}
     with av.open(source, mode="r") as container:
@@ -164,6 +169,13 @@ def _decode_selected_frames(video: Input.Video, indices: list[int]) -> Input.Vid
                 continue
             if frame_idx in wanted:
                 img = frame.to_ndarray(format="rgb24")
+                rotation, mirrored = orientation_reader.read(frame)
+                if mirrored:
+                    img = img[::-1]
+                img = np.rot90(img, k=rotation)
+                if crop_rect is not None:
+                    x, y, w, h = crop_rect
+                    img = img[y:y + h, x:x + w]
                 frames_by_idx[frame_idx] = torch.from_numpy(img.copy()).float() / 255.0
             if frame_idx >= max_idx:
                 break
@@ -1825,13 +1837,12 @@ class ResolutionBucket(io.ComfyNode):
                 flat_latents.append(samples[i])  # (C, H, W)
                 flat_conditions.append(cond[i])  # single condition
 
-        # Group by resolution (H, W)
-        buckets = {}  # (H, W) -> {"latents": list, "conditions": list}
+        # Group by resolution, and by length for videos
+        buckets = {}  # (..., H, W) -> {"latents": list, "conditions": list}
 
         for latent, cond in zip(flat_latents, flat_conditions):
             # latent shape is (..., H, W) (B, C, H, W) or (B, T, C, H ,W)
-            h, w = latent.shape[-2], latent.shape[-1]
-            key = (h, w)
+            key = tuple(latent.shape)
 
             if key not in buckets:
                 buckets[key] = {"latents": [], "conditions": []}
@@ -1843,7 +1854,7 @@ class ResolutionBucket(io.ComfyNode):
         output_latents = []  # list[{"samples": tensor}] where tensor is (Bi, ..., H, W)
         output_conditions = []  # list[list[cond]] where each inner list has Bi conditions
 
-        for (h, w), bucket_data in buckets.items():
+        for shape, bucket_data in buckets.items():
             # Stack latents into batch: list of (..., H, W) -> (Bi, ..., H, W)
             stacked_latents = torch.stack(bucket_data["latents"], dim=0)
             output_latents.append({"samples": stacked_latents})
@@ -1852,7 +1863,7 @@ class ResolutionBucket(io.ComfyNode):
             output_conditions.append(bucket_data["conditions"])
 
             logging.info(
-                f"Resolution bucket ({h}x{w}): {len(bucket_data['latents'])} samples"
+                f"Resolution bucket ({shape[-2]}x{shape[-1]}): {len(bucket_data['latents'])} samples"
             )
 
         logging.info(f"Created {len(buckets)} resolution buckets from {len(flat_latents)} samples")

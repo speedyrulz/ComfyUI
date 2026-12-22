@@ -70,7 +70,7 @@ def parse_color(value):
             return 0, 0, 0
     m = re.match(r"rgba?\(([^)]*)\)", value)
     if m:
-        channels = [x.strip() for x in m.group(1).split(",")]
+        channels = [x for x in re.split(r"[\s,/]+", m.group(1)) if x]
         return tuple(int(float(x[:-1]) * 2.55) if x.endswith("%") else int(float(x)) for x in channels[:3])
     return NAMED_COLORS.get(value.lower(), (0, 0, 0))
 

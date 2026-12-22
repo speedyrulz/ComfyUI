@@ -1128,7 +1128,7 @@ class AceStepConditionGenerationModel(nn.Module):
         x = x.movedim(-1, -2)
 
         if refer_audio_order_mask is None:
-            refer_audio_order_mask = torch.zeros((x.shape[0],), device=x.device, dtype=torch.long)
+            refer_audio_order_mask = torch.arange(x.shape[0], device=x.device)
 
         if src_latents is None:
             src_latents = x

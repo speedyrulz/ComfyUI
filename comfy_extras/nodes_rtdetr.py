@@ -50,7 +50,7 @@ class RTDETR_detect(io.ComfyNode):
         comfy.model_management.load_model_gpu(model)
         results = []
         for i in range(0, B, 32):
-            batch = image[i:i + 32]
+            batch = image[i:i + 32, :, :, :3]
             image_in = comfy.utils.common_upscale(batch.movedim(-1, 1), 640, 640, "bilinear", crop="disabled")
             results.extend(model.model.diffusion_model(image_in, (W, H)))
 
@@ -119,7 +119,7 @@ class DrawBBoxes(io.ComfyNode):
                 labels = []
                 scores = []
 
-            pil_image = image[i].movedim(-1, 0)
+            pil_image = image[i].clamp(0, 1).movedim(-1, 0)
             img = ToPILImage()(pil_image)
             if detections:
                 img = cls.draw_detections(img, boxes, labels, scores)

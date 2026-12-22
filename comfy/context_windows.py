@@ -347,7 +347,7 @@ class IndexListContextHandler(ContextHandlerABC):
         self.context_schedule = context_schedule
         self.fuse_method = fuse_method
         self.context_length = context_length
-        self.context_overlap = context_overlap
+        self.context_overlap = min(context_overlap, context_length - 1)
         self.context_stride = context_stride
         self.closed_loop = closed_loop
         self.dim = dim
@@ -552,7 +552,7 @@ class IndexListContextHandler(ContextHandlerABC):
                                     new_cond_item[cond_key] = cond_value._copy_with(window.get_tensor(cond_value.cond, device, retain_index_list=self.cond_retain_index_list))
                             elif cond_key == "num_video_frames": # for SVD
                                 new_cond_item[cond_key] = cond_value._copy_with(cond_value.cond)
-                                new_cond_item[cond_key].cond = window.context_length
+                                new_cond_item[cond_key].cond = window.context_length + (1 if getattr(window, 'causal_anchor_index', None) is not None else 0)
                         resized_actual_cond[key] = new_cond_item
                     else:
                         resized_actual_cond[key] = cond_item
@@ -954,6 +954,8 @@ def create_windows_uniform_standard(num_frames: int, handler: IndexListContextHa
     context_stride = min(handler.context_stride, int(np.ceil(np.log2(num_frames / handler.context_length))) + 1)
     # first, obtain uniform windows as normal, looping and all
     for context_step in 1 << np.arange(context_stride):
+        if (handler.context_length - 1) * context_step >= num_frames:  # strided window is longer than the video
+            break
         pad = int(round(num_frames * ordered_halving(handler._step)))
         for j in range(
             int(ordered_halving(handler._step) * context_step) + pad,
@@ -986,6 +988,10 @@ def create_windows_uniform_standard(num_frames: int, handler: IndexListContextHa
     delete_idxs.reverse()
     for i in delete_idxs:
         windows.pop(i)
+
+    # strided windows can skip frames at the start
+    if get_missing_indexes(windows, num_frames):
+        windows.append(list(range(handler.context_length)))
 
     return windows
 

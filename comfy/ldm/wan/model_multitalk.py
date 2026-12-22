@@ -56,7 +56,7 @@ def get_attn_map_with_target(visual_q, ref_k, shape, ref_target_masks=None, spli
     ref_k     = ref_k[:, :x_seqlens]
     _, seq_lens, heads, _ = visual_q.shape
     class_num, _ = ref_target_masks.shape
-    x_ref_attn_maps = torch.zeros(class_num, seq_lens).to(visual_q)
+    x_ref_attn_maps = torch.zeros(class_num * visual_q.shape[0], seq_lens).to(visual_q)
 
     split_chunk = heads // split_num
 
@@ -257,6 +257,11 @@ class SingleStreamMultiAttention(SingleStreamAttention):
         shape=None,
         x_ref_attn_map=None
     ) -> torch.Tensor:
+        B = x.shape[0]
+        if B > 1:
+            # the audio is shared by the batch, x_ref_attn_map rows are ordered by speaker, then batch item
+            return torch.cat([self.forward(x[i:i + 1], encoder_hidden_states, shape, x_ref_attn_map[i::B] if x_ref_attn_map is not None else None) for i in range(B)])
+
         encoder_hidden_states = encoder_hidden_states.squeeze(0).to(x.device)
         human_num = x_ref_attn_map.shape[0] if x_ref_attn_map is not None else 1
         # Single-speaker fall-through

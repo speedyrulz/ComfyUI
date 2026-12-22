@@ -99,6 +99,7 @@ class FrameInterpolate(io.ComfyNode):
         num_frames = images.shape[0]
         if num_frames < 2 or multiplier < 2:
             return io.NodeOutput(images)
+        images = images[..., :3]
 
         device = interp_model.load_device
         dtype = interp_model.model_dtype()

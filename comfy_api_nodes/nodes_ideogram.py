@@ -403,14 +403,13 @@ class IdeogramV3(IO.ComfyNode):
         character_mask_binary = None
 
         if character_image is not None:
-            input_tensor = character_image.squeeze().cpu()
             if character_mask is not None:
                 character_mask = resize_mask_to_image(character_mask, character_image, allow_gradient=False)
                 character_mask = 1.0 - character_mask
                 if character_mask.shape[1:] != character_image.shape[1:-1]:
                     raise Exception("Character mask and image must be the same size")
 
-                mask_np = (character_mask.squeeze().cpu().numpy() * 255).astype(np.uint8)
+                mask_np = (character_mask[0].cpu().numpy() * 255).astype(np.uint8)
                 mask_img = Image.fromarray(mask_np)
                 mask_byte_arr = BytesIO()
                 mask_img.save(mask_byte_arr, format="PNG")
@@ -418,8 +417,7 @@ class IdeogramV3(IO.ComfyNode):
                 character_mask_binary = mask_byte_arr
                 character_mask_binary.name = "mask.png"
 
-            img_np = (input_tensor.numpy() * 255).astype(np.uint8)
-            img = Image.fromarray(img_np)
+            img = tensor_to_pil(character_image, total_pixels=None)
             img_byte_arr = BytesIO()
             img.save(img_byte_arr, format="PNG")
             img_byte_arr.seek(0)
@@ -431,7 +429,6 @@ class IdeogramV3(IO.ComfyNode):
         # Check if both image and mask are provided for editing mode
         if image is not None and mask is not None:
             # Process image and mask
-            input_tensor = image.squeeze().cpu()
             # Resize mask to match image dimension
             mask = resize_mask_to_image(mask, image, allow_gradient=False)
             # Invert mask, as Ideogram API will edit black areas instead of white areas (opposite of convention).
@@ -442,8 +439,7 @@ class IdeogramV3(IO.ComfyNode):
                 raise Exception("Mask and Image must be the same size")
 
             # Process image
-            img_np = (input_tensor.numpy() * 255).astype(np.uint8)
-            img = Image.fromarray(img_np)
+            img = tensor_to_pil(image, total_pixels=None)
             img_byte_arr = BytesIO()
             img.save(img_byte_arr, format="PNG")
             img_byte_arr.seek(0)
@@ -451,7 +447,7 @@ class IdeogramV3(IO.ComfyNode):
             img_binary.name = "image.png"
 
             # Process mask - white areas will be replaced
-            mask_np = (mask.squeeze().cpu().numpy() * 255).astype(np.uint8)
+            mask_np = (mask[0].cpu().numpy() * 255).astype(np.uint8)
             mask_img = Image.fromarray(mask_np)
             mask_byte_arr = BytesIO()
             mask_img.save(mask_byte_arr, format="PNG")

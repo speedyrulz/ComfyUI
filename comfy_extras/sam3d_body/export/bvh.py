@@ -107,10 +107,11 @@ def build_bvh(
     tracks = collect_tracks(pose_data, track_index)
     if not tracks:
         raise ValueError("build_bvh: no valid tracks in pose_data")
-    person_k, frame_indices = tracks[0]
+    person_k, valid = tracks[0]
+    # BVH has one fixed frame time: frames without the person hold the previous pose, or the first one before it appears
+    held = np.searchsorted(valid, np.arange(len(frames)), side="right") - 1
+    frame_indices = [valid[i] for i in np.maximum(held, 0)]
     n_frames = len(frame_indices)
-    if n_frames == 0:
-        raise ValueError("build_bvh: track has zero frames")
 
     body_root = _find_bvh_root(parents, is_external)
     children_map = _build_children_map(parents)

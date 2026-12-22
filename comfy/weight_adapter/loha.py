@@ -111,12 +111,10 @@ class LohaDiff(WeightAdapterTrainBase):
         self.rank = w1b.shape[0]
         self.alpha = torch.nn.Parameter(torch.tensor(alpha), requires_grad=False)
 
-    def __call__(self, w):
-        org_dtype = w.dtype
-
+    def diff_weight(self):
         scale = self.alpha / self.rank
         if self.use_tucker:
-            diff_weight = HadaWeightTucker.apply(
+            return HadaWeightTucker.apply(
                 self.hada_t1,
                 self.hada_w1_a,
                 self.hada_w1_b,
@@ -125,15 +123,26 @@ class LohaDiff(WeightAdapterTrainBase):
                 self.hada_w2_b,
                 scale,
             )
-        else:
-            diff_weight = HadaWeight.apply(
-                self.hada_w1_a, self.hada_w1_b, self.hada_w2_a, self.hada_w2_b, scale
-            )
+        return HadaWeight.apply(
+            self.hada_w1_a, self.hada_w1_b, self.hada_w2_a, self.hada_w2_b, scale
+        )
+
+    def __call__(self, w):
+        org_dtype = w.dtype
+        diff_weight = self.diff_weight()
 
         # Add the scaled difference to the original weight
         weight = w.to(diff_weight) + diff_weight.reshape(w.shape)
 
         return weight.to(org_dtype)
+
+    def h(self, x: torch.Tensor, base_out: torch.Tensor) -> torch.Tensor:
+        _warn_loha_bypass_inefficient()
+        diff_weight = self.diff_weight() * self.multiplier
+        if self.is_conv:
+            conv_fn = (F.conv1d, F.conv2d, F.conv3d)[self.conv_dim - 1]
+            return conv_fn(x, diff_weight.view(self.out_channels, -1, *self.kernel_size), **self.kw_dict)
+        return F.linear(x, diff_weight)
 
     def passive_memory_usage(self):
         """Calculates memory usage of the trainable parameters."""

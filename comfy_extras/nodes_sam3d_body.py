@@ -197,7 +197,7 @@ class SAM3DBody_Predict(io.ComfyNode):
             if per_frame_bboxes[f].shape[0] == 0:
                 frames_rgb.append(None)
             else:
-                frames_rgb.append(image_to_uint8(image[f]))
+                frames_rgb.append(image_to_uint8(image[f, ..., :3]))
 
         frames_out: List[List[Dict[str, Any]]] = [[] for _ in range(B)]
         pbar = comfy.utils.ProgressBar(B)
@@ -316,7 +316,7 @@ class SAM3DBody_FaceExpression(io.ComfyNode):
         if B == 0:
             return io.NodeOutput(mhr_pose_data)
 
-        img_np = (image * 255.0).clamp(0.0, 255.0).to(torch.uint8).cpu().numpy()
+        img_np = (image[..., :3] * 255.0).clamp(0.0, 255.0).to(torch.uint8).cpu().numpy()
         new_frames: List[List[Dict[str, Any]]] = [[dict(p) for p in f] for f in frames]
 
         max_persons = max((len(f) for f in new_frames), default=0)
@@ -576,7 +576,7 @@ class SAM3DBody_Smooth(io.ComfyNode):
                     if valid[fi] and key in frames[fi][pid] and frames[fi][pid][key] is not None:
                         stacked[fi] = np.asarray(frames[fi][pid][key], dtype=np.float32)
                     else:
-                        stacked[fi] = stacked[fi - 1] if fi > 0 else 0.0
+                        stacked[fi] = stacked[fi - 1] if fi > 0 else ref
                 filter_input = _unwrap_pose_angles(key, stacked)
                 filtered = _apply_temporal_filter(filter_input, kernel)
                 blend_input = filter_input if key in {"global_rot", "body_pose_params", "mhr_model_params"} else stacked
@@ -949,7 +949,7 @@ class SAM3DBody_Render(io.ComfyNode):
         if B == 0:
             return io.NodeOutput(torch.zeros(1, H, W, 3, dtype=out_dtype, device=out_device))
 
-        bg_t = None if background is None else background.to(device=out_device, dtype=torch.float32)
+        bg_t = None if background is None else background[..., :3].to(device=out_device, dtype=torch.float32)
 
         if bg_t is not None and tuple(bg_t.shape[1:3]) != (H, W): # Match the background to the render resolution
             bg_t = comfy.utils.common_upscale(bg_t.movedim(-1, 1), W, H, "bilinear", "disabled").movedim(1, -1)

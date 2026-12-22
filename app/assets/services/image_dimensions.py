@@ -100,7 +100,7 @@ def extract_image_dimensions(
     try:
         with Image.open(file_path) as img:
             width, height = img.size
-    except (OSError, UnidentifiedImageError, ValueError) as exc:
+    except (OSError, UnidentifiedImageError, Image.DecompressionBombError, ValueError) as exc:
         logger.debug(
             "Failed to read image dimensions from %s: %s", file_path, exc
         )

@@ -1459,8 +1459,9 @@ class ModelPatcher:
     def eject_model(self):
         if not self.is_injected:
             return
-        for injections in self.injections.values():
-            for inj in injections:
+        # Reverse order, so forwards wrapped more than once are unwound to the original.
+        for injections in reversed(self.injections.values()):
+            for inj in reversed(injections):
                 inj.eject(self)
         self.is_injected = False
         for callback in self.get_all_callbacks(CallbacksMP.ON_EJECT_MODEL):

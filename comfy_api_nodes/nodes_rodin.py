@@ -95,7 +95,7 @@ def tensor_to_filelike(tensor, max_pixels: int = 2048 * 2048):
     - io.BytesIO: A file-like object containing the image data.
     """
     array = tensor.cpu().numpy()
-    array = (array * 255).astype("uint8")
+    array = (array * 255).clip(0, 255).astype("uint8")
     image = Image.fromarray(array)
 
     original_width, original_height = image.size

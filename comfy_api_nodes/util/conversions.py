@@ -55,7 +55,7 @@ def image_tensor_pair_to_batch(image1: torch.Tensor, image2: torch.Tensor) -> to
             "bilinear",
             "center",
         ).movedim(1, -1)
-    return torch.cat((image1, image2), dim=0)
+    return torch.cat(pad_images_to_common_channels([image1, image2]), dim=0)
 
 
 def pad_images_to_common_channels(images: list[torch.Tensor]) -> list[torch.Tensor]:
@@ -103,6 +103,8 @@ def tensor_to_pil(image: torch.Tensor, total_pixels: int | None = 2048 * 2048) -
     if total_pixels is not None:
         input_tensor = downscale_image_tensor(input_tensor.unsqueeze(0), total_pixels=total_pixels).squeeze(0)
     image_np = (input_tensor.numpy() * 255).clip(0, 255).astype(np.uint8)
+    if image_np.shape[-1] == 1:
+        image_np = image_np[..., 0]
     img = Image.fromarray(image_np)
     return img
 

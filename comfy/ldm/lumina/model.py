@@ -757,6 +757,7 @@ class NextDiT(nn.Module):
                 else:
                     sig_feat = None
 
+                ref = comfy.ldm.common_dit.pad_to_patch_size(ref, (self.patch_size, self.patch_size))
                 out = self.embed_all(ref, ref_con, sig_feat, offset=start_t, omni=omni, transformer_options=transformer_options)
                 for i, e in enumerate(out[0]):
                     if e is not None:

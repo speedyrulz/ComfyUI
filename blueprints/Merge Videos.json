@@ -582,7 +582,7 @@
           },
           {
             "id": 9,
-            "type": "AudioMerge",
+            "type": "AudioConcat",
             "pos": [
               -990,
               890
@@ -599,20 +599,20 @@
                 "localized_name": "audio1",
                 "name": "audio1",
                 "type": "AUDIO",
-                "link": 9
+                "link": 10
               },
               {
                 "localized_name": "audio2",
                 "name": "audio2",
                 "type": "AUDIO",
-                "link": 10
+                "link": 9
               },
               {
-                "localized_name": "merge_method",
-                "name": "merge_method",
+                "localized_name": "direction",
+                "name": "direction",
                 "type": "COMBO",
                 "widget": {
-                  "name": "merge_method"
+                  "name": "direction"
                 },
                 "link": null
               }
@@ -628,7 +628,7 @@
               }
             ],
             "properties": {
-              "Node name for S&R": "AudioMerge",
+              "Node name for S&R": "AudioConcat",
               "cnr_id": "comfy-core",
               "ver": "0.21.1",
               "enableTabs": false,
@@ -640,7 +640,7 @@
               "secondTabWidth": 65
             },
             "widgets_values": [
-              "add"
+              "after"
             ]
           },
           {
@@ -1045,7 +1045,7 @@
             "origin_id": 2,
             "origin_slot": 1,
             "target_id": 9,
-            "target_slot": 0,
+            "target_slot": 1,
             "type": "AUDIO"
           },
           {
@@ -1053,7 +1053,7 @@
             "origin_id": 1,
             "origin_slot": 1,
             "target_id": 9,
-            "target_slot": 1,
+            "target_slot": 0,
             "type": "AUDIO"
           },
           {

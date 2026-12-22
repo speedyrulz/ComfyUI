@@ -233,14 +233,9 @@ def collect_models_files() -> list[str]:
     for folder_name, bases, _exts in get_comfy_models_folders():
         try:
             rel_files = folder_paths.get_filename_list(folder_name) or []
-        except OSError:
-            # The cached listing raises on every call once a folder it recorded has gone
-            # away; a fresh listing skips that folder and lists the rest.
-            try:
-                rel_files = folder_paths.get_filename_list_(folder_name)[0]
-            except OSError as e:
-                logging.warning("Asset scan: skipping model category %s, it can't be listed: %s", folder_name, e)
-                continue
+        except OSError as e:
+            logging.warning("Asset scan: skipping model category %s, it can't be listed: %s", folder_name, e)
+            continue
         for rel_path in rel_files:
             if not all(is_visible(part) for part in Path(rel_path).parts):
                 continue
@@ -634,6 +629,12 @@ def build_asset_specs(
         if should_stop():
             return [], set(), skipped
         abs_p = os.path.abspath(p)
+        try:
+            abs_p.encode("utf-8")
+        except UnicodeEncodeError:
+            logging.warning("Asset scan: skipping %r, its name is not valid UTF-8", abs_p)
+            skipped += 1
+            continue
         if _should_skip_extension(abs_p):
             skipped += 1
             continue

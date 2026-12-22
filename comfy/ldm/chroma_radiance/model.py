@@ -338,6 +338,6 @@ class ChromaRadiance(Chroma):
 
         # If x0 variant → v-pred, just return this instead
         if hasattr(self, "__x0__"):
-            out = self._apply_x0_residual(out, img, timestep)
+            out = self._apply_x0_residual(out, x, timestep)
         return out
 

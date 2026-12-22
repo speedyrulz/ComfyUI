@@ -111,7 +111,7 @@ class LTXVImgToVideo(io.ComfyNode):
 
     @classmethod
     def execute(cls, positive, negative, image, vae, width, height, length, batch_size, strength) -> io.NodeOutput:
-        pixels = comfy.utils.common_upscale(image.movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
+        pixels = comfy.utils.common_upscale(image[:length].movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
         encode_pixels = pixels[:, :, :, :3]
         t = vae.encode(encode_pixels)
 
@@ -232,6 +232,8 @@ def get_noise_mask(latent):
             dtype=torch.float32,
             device=latent_image.device,
         )
+    elif noise_mask.ndim < 5:  # Set Latent Noise Mask stores [N, 1, H, W]
+        noise_mask = comfy.utils.reshape_mask(noise_mask, (latent_image.shape[0], 1) + tuple(latent_image.shape[2:]))
     else:
         noise_mask = noise_mask.clone()
     return noise_mask
@@ -398,7 +400,7 @@ class LTXVAddGuide(io.ComfyNode):
 
             if guide_mask.shape[3] == 1 or guide_mask.shape[4] == 1:
                 guide_mask = guide_mask.expand(-1, -1, -1, target_h, target_w)
-            mask = guide_mask - strength
+            mask = guide_mask - min(strength, 1.0) # negative mask values drop the token
         else:
             mask = torch.full(
                 (noise_mask.shape[0], 1, guiding_latent.shape[2], noise_mask.shape[3], noise_mask.shape[4]),
@@ -568,10 +570,7 @@ class LTXVAddLatentGuide(io.ComfyNode):
                     min=0.0,
                     max=1.0,
                     step=0.01,
-                    tooltip="Capped at 1.0. A dilated guide marks its padding positions with a "
-                            "negative denoise mask so the model drops them; above 1.0 the kept "
-                            "positions would go negative too and the whole guide would be dropped. "
-                            "Amplify beyond 1.0 with attention_mask instead.",
+                    tooltip="Capped at 1.0. Amplify beyond 1.0 with attention_mask instead.",
                 ),
                 io.Mask.Input(
                     "attention_mask",
@@ -820,7 +819,7 @@ class LTXVScheduler(io.ComfyNode):
         )
 
         # Stretch sigmas so that its final value matches the given terminal value.
-        if stretch:
+        if stretch and steps > 1:
             non_zero_mask = sigmas != 0
             non_zero_sigmas = sigmas[non_zero_mask]
             one_minus_z = 1.0 - non_zero_sigmas
@@ -861,7 +860,7 @@ def preprocess(image: torch.Tensor, crf=29):
     if crf == 0:
         return image
 
-    image_array = (image[:(image.shape[0] // 2) * 2, :(image.shape[1] // 2) * 2] * 255.0).byte().cpu().numpy()
+    image_array = (image[:(image.shape[0] // 2) * 2, :(image.shape[1] // 2) * 2, :3] * 255.0).byte().cpu().numpy()
     with BytesIO() as output_file:
         encode_single_frame(output_file, image_array, crf)
         video_bytes = output_file.getvalue()

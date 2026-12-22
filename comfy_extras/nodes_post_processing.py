@@ -170,7 +170,7 @@ class Quantize(io.ComfyNode):
         result = torch.zeros_like(rgb)
 
         for b in range(batch_size):
-            im = Image.fromarray((rgb[b] * 255).to(torch.uint8).numpy(), mode='RGB')
+            im = Image.fromarray((rgb[b] * 255).clamp(0, 255).to(torch.uint8).numpy(), mode='RGB')
 
             pal_im = im.quantize(colors=colors) # Required as described in https://github.com/python-pillow/Pillow/issues/5836
 
@@ -808,7 +808,7 @@ class ColorTransfer(io.ComfyNode):
         for i in range(images.shape[0]):
             frame = images[i].to(device, dtype=torch.float32).permute(2, 0, 1).reshape(C, -1)
             bins = (frame * (num_bins - 1)).long().clamp(0, num_bins - 1)
-            hist.scatter_add_(1, bins, torch.ones_like(frame))
+            hist += torch.zeros_like(hist).scatter_add_(1, bins, torch.ones_like(frame))
         cdf = hist.cumsum(1)
         return cdf / cdf[:, -1:]
 

@@ -304,31 +304,9 @@ def _expand_decimal_point(m, lang="en"):
 
 def _expand_currency(m, lang="en", currency="USD"):
     amount = float((re.sub(r"[^\d.]", "", m.group(0).replace(",", "."))))
-    full_amount = number_to_text(amount)
-
-    and_equivalents = {
-        "en": ", ",
-        "es": " con ",
-        "fr": " et ",
-        "de": " und ",
-        "pt": " e ",
-        "it": " e ",
-        "pl": ", ",
-        "cs": ", ",
-        "ru": ", ",
-        "nl": ", ",
-        "ar": ", ",
-        "tr": ", ",
-        "hu": ", ",
-        "ko": ", ",
-    }
-
     if amount.is_integer():
-        last_and = full_amount.rfind(and_equivalents[lang])
-        if last_and != -1:
-            full_amount = full_amount[:last_and]
-
-    return full_amount
+        amount = int(amount)
+    return number_to_text(amount)
 
 
 def _expand_ordinal(m, lang="en"):

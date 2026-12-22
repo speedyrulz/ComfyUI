@@ -113,6 +113,7 @@ class VideoInput(ABC):
                 else None,
             ),
             bit_depth=self.get_bit_depth(),
+            color_space=self.get_color_space(),
             chroma_subsampling=self.get_chroma_subsampling(),
         )
 

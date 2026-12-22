@@ -275,6 +275,8 @@ class MaskComposite(IO.ComfyNode):
         output = destination.reshape((-1, destination.shape[-2], destination.shape[-1])).clone()
         source = source.reshape((-1, source.shape[-2], source.shape[-1]))
         source = source.to(output.device)
+        if output.shape[0] == 1:
+            output = output.repeat(source.shape[0], 1, 1)
 
         left, top = (x, y,)
         right, bottom = (min(left + source.shape[-1], destination.shape[-1]), min(top + source.shape[-2], destination.shape[-2]))

@@ -933,7 +933,10 @@ class T2IAdapter(ControlBase):
             if self.channels_in == 1 and self.cond_hint.shape[1] > 1:
                 self.cond_hint = torch.mean(self.cond_hint, 1, keepdim=True)
         if x_noisy.shape[0] != self.cond_hint.shape[0]:
+            hint_batch = self.cond_hint.shape[0]
             self.cond_hint = broadcast_image_to(self.cond_hint, x_noisy.shape[0], batched_number)
+            if self.cond_hint.shape[0] != hint_batch:
+                self.control_input = None
         if self.control_input is None:
             self.t2i_model.to(x_noisy.dtype)
             self.t2i_model.to(self.device)

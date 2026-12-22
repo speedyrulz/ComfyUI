@@ -657,7 +657,7 @@ class ByteDanceSeedreamNode(IO.ComfyNode):
                 output_format="png" if model == "seedream-5-0-260128" else None,
             ),
         )
-        if len(response.data) == 1:
+        if len(response.data) <= 1:
             return IO.NodeOutput(await download_url_to_image_tensor(get_image_url_from_response(response)))
         urls = [str(d["url"]) for d in response.data if isinstance(d, dict) and "url" in d]
         if fail_on_partial and len(urls) < len(response.data):
@@ -1111,7 +1111,7 @@ class ByteDanceSeedreamNodeV3(IO.ComfyNode):
                 optimize_prompt_options=optimize_prompt_options,
             ),
         )
-        if len(response.data) == 1:
+        if len(response.data) <= 1:
             return IO.NodeOutput(await download_url_to_image_tensor(get_image_url_from_response(response)))
         urls = [str(d["url"]) for d in response.data if isinstance(d, dict) and "url" in d]
         if fail_on_partial and len(urls) < len(response.data):
@@ -2212,7 +2212,7 @@ class ByteDanceFirstLastFrameNode(IO.ComfyNode):
 
         download_urls = await upload_images_to_comfyapi(
             cls,
-            image_tensor_pair_to_batch(first_frame, last_frame),
+            image_tensor_pair_to_batch(first_frame[:1], last_frame[:1]),
             max_images=2,
             mime_type="image/png",
         )

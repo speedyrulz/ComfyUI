@@ -977,6 +977,7 @@ class UsoStyleProjectorPatch:
         txt_ids = kwargs.get("txt_ids")
         txt = kwargs.get("txt")
         siglip_embedding = self.model_patch.model(self.encoded_image.to(txt.dtype)).to(txt.dtype)
+        siglip_embedding = comfy.utils.repeat_to_batch_size(siglip_embedding, txt.shape[0])
         txt = torch.cat([siglip_embedding, txt], dim=1)
         kwargs['txt'] = txt
         kwargs['txt_ids'] = torch.cat([torch.zeros(siglip_embedding.shape[0], siglip_embedding.shape[1], 3, dtype=txt_ids.dtype, device=txt_ids.device), txt_ids], dim=1)

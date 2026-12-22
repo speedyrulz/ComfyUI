@@ -106,7 +106,7 @@ def apply_camera_override(mhr_pose_data: Dict[str, Any], camera_info: Dict[str, 
     """Re-project every frame's pose through a Load3D 6DOF camera (position/
     target/zoom + optional FOV). Returns a new mhr_pose_data, unchanged on
     empty/invalid input."""
-    first_frame = mhr_pose_data["frames"][0] if mhr_pose_data["frames"] else []
+    first_frame = next((f for f in mhr_pose_data["frames"] if f), [])
     if not first_frame:
         return mhr_pose_data
     # Per-person rig root (pred_cam_t) and body centroid (mesh mean), in camera space.

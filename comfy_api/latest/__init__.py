@@ -66,12 +66,14 @@ class ComfyAPI_latest(ComfyAPIBase):
                         tensor = tensor[0]
 
                     # Convert to numpy array and scale to 0-255
-                    image_np = (tensor.cpu().numpy() * 255).astype(np.uint8)
+                    image_np = np.clip(255.0 * tensor.cpu().numpy(), 0, 255).astype(np.uint8)
                     to_display = Image.fromarray(image_np)
 
                 if isinstance(to_display, Image.Image):
                     # Detect image format from PIL Image
                     image_format = to_display.format if to_display.format else "JPEG"
+                    if image_format == "JPEG":
+                        to_display = to_display.convert("RGB")
                     # Use None for preview_size if ignore_size_limit is True
                     preview_size = None if ignore_size_limit else args.preview_size
                     to_display = (image_format, to_display, preview_size)

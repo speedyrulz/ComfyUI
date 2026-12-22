@@ -217,9 +217,9 @@ class WanFirstLastFrameToVideo(io.ComfyNode):
         spacial_scale = vae.spacial_compression_encode()
         latent = torch.zeros([batch_size, vae.latent_channels, ((length - 1) // 4) + 1, height // spacial_scale, width // spacial_scale], device=comfy.model_management.intermediate_device())
         if start_image is not None:
-            start_image = comfy.utils.common_upscale(start_image[:length].movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
+            start_image = comfy.utils.common_upscale(start_image[:length, :, :, :3].movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
         if end_image is not None:
-            end_image = comfy.utils.common_upscale(end_image[-length:].movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
+            end_image = comfy.utils.common_upscale(end_image[-length:, :, :, :3].movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
 
         image = torch.ones((length, height, width, 3)) * 0.5
         mask = torch.ones((1, 1, latent.shape[2] * 4, latent.shape[-2], latent.shape[-1]))
@@ -480,7 +480,7 @@ class WanPhantomSubjectToVideo(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, positive, negative, vae, width, height, length, batch_size, images) -> io.NodeOutput:
+    def execute(cls, positive, negative, vae, width, height, length, batch_size, images=None) -> io.NodeOutput:
         latent = torch.zeros([batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8], device=comfy.model_management.intermediate_device())
         cond2 = negative
         if images is not None:
@@ -923,7 +923,7 @@ def wan_sound_to_video(positive, negative, vae, width, height, length, batch_siz
         if ref_motion.shape[0] > 73:
             ref_motion = ref_motion[-73:]
 
-        ref_motion = comfy.utils.common_upscale(ref_motion.movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
+        ref_motion = comfy.utils.common_upscale(ref_motion[:, :, :, :3].movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
 
         if ref_motion.shape[0] < 73:
             r = torch.ones([73, height, width, 3]) * 0.5
@@ -1173,7 +1173,7 @@ class WanAnimateToVideo(io.ComfyNode):
             continue_motion = continue_motion[-continue_motion_max_frames:]
             video_frame_offset -= continue_motion.shape[0]
             video_frame_offset = max(0, video_frame_offset)
-            continue_motion = comfy.utils.common_upscale(continue_motion[-length:].movedim(-1, 1), width, height, "area", "center").movedim(1, -1)
+            continue_motion = comfy.utils.common_upscale(continue_motion[-length:, :, :, :3].movedim(-1, 1), width, height, "area", "center").movedim(1, -1)
             image = torch.ones((length, height, width, continue_motion.shape[-1]), device=continue_motion.device, dtype=continue_motion.dtype) * 0.5
             image[:continue_motion.shape[0]] = continue_motion
             ref_motion_latent_length += ((continue_motion.shape[0] - 1) // 4) + 1
@@ -1210,7 +1210,7 @@ class WanAnimateToVideo(io.ComfyNode):
                 face_video = face_video[video_frame_offset:]
 
         if face_video is not None:
-            face_video = comfy.utils.common_upscale(face_video[:length].movedim(-1, 1), 512, 512, "area", "center") * 2.0 - 1.0
+            face_video = comfy.utils.common_upscale(face_video[:length, :, :, :3].movedim(-1, 1), 512, 512, "area", "center") * 2.0 - 1.0
             face_video = face_video.movedim(0, 1).unsqueeze(0)
             positive = node_helpers.conditioning_set_values(positive, {"face_video_pixels": face_video})
             negative = node_helpers.conditioning_set_values(negative, {"face_video_pixels": face_video * 0.0 - 1.0})
@@ -1219,7 +1219,7 @@ class WanAnimateToVideo(io.ComfyNode):
         if background_video is not None:
             if background_video.shape[0] > video_frame_offset:
                 background_video = background_video[video_frame_offset:]
-                background_video = comfy.utils.common_upscale(background_video[:length].movedim(-1, 1), width, height, "area", "center").movedim(1, -1)
+                background_video = comfy.utils.common_upscale(background_video[:length, :, :, :3].movedim(-1, 1), width, height, "area", "center").movedim(1, -1)
                 if background_video.shape[0] > ref_images_num:
                     image[ref_images_num:background_video.shape[0]] = background_video[ref_images_num:]
 

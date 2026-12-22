@@ -94,7 +94,7 @@ class PainterNode(io.ComfyNode):
 
             mask_tensor = torch.from_numpy(painter_np[:, :, 3]).unsqueeze(0)
 
-            base_np = base_image[0].cpu().numpy()
+            base_np = base_image[0, :, :, :3].cpu().numpy()
             composited = painter_rgb * painter_alpha + base_np * (1.0 - painter_alpha)
             out_image = torch.from_numpy(composited).unsqueeze(0)
         else:

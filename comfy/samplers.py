@@ -68,13 +68,14 @@ def get_area_and_mult(conds, x_in, timestep_in):
         mask = conds['mask']
         # assert (mask.shape[1:] == x_in.shape[2:])
 
-        mask = mask[:input_x.shape[0]]
+        mask = comfy.utils.repeat_to_batch_size(mask, input_x.shape[0])
         if area is not None:
             for i in range(len(dims)):
-                mask = mask.narrow(i + 1, area[len(dims) + i], area[i])
+                if mask.shape[i + 1] != 1:
+                    mask = mask.narrow(i + 1, area[len(dims) + i], area[i])
 
         mask = mask * mask_strength
-        mask = mask.unsqueeze(1).repeat((input_x.shape[0] // mask.shape[0], input_x.shape[1]) + (1, ) * (mask.ndim - 1))
+        mask = mask.unsqueeze(1).repeat((1, input_x.shape[1]) + (1, ) * (mask.ndim - 1))
         mult = mask * strength
     elif area is None:
         mult = strength  # uniform weight over the whole input, no latent sized tensor needed
@@ -780,11 +781,12 @@ def resolve_areas_and_cond_masks_multidim(conditions, dims, device):
                 modified = c.copy()
                 a = area[1:]
                 a_len = len(a) // 2
+                area_dims = dims[-a_len:]
                 area = ()
-                for d in range(len(dims)):
-                    area += (max(1, round(a[d] * dims[d])),)
-                for d in range(len(dims)):
-                    area += (round(a[d + a_len] * dims[d]),)
+                for d in range(len(area_dims)):
+                    area += (max(1, round(a[d] * area_dims[d])),)
+                for d in range(len(area_dims)):
+                    area += (round(a[d + a_len] * area_dims[d]),)
 
                 modified['area'] = area
                 c = modified
@@ -802,8 +804,8 @@ def resolve_areas_and_cond_masks_multidim(conditions, dims, device):
                 else:
                     mask = comfy.utils.common_upscale(mask, dims[-1], dims[-2], 'bilinear', 'none')
 
-            if modified.get("set_area_to_bounds", False): #TODO: handle dim != 2
-                bounds = torch.max(torch.abs(mask),dim=0).values.unsqueeze(0)
+            if modified.get("set_area_to_bounds", False):
+                bounds = torch.abs(mask).flatten(0, -3).amax(dim=0, keepdim=True)
                 boxes, is_empty = get_mask_aabb(bounds)
                 if is_empty[0]:
                     # Use the minimum possible size for efficiency reasons. (Since the mask is all-0, this becomes a noop anyway)
@@ -930,7 +932,7 @@ def apply_empty_x_to_equal_area(conds, uncond, name, uncond_fill_func):
             else:
                 uncond_other.append((x, t))
 
-    if len(uncond_cnets) > 0:
+    if len(uncond_cnets) > 0 or len(uncond_other) == 0:
         return
 
     for x in range(len(cond_cnets)):

@@ -593,12 +593,29 @@ class VideoFromFile(VideoInput):
             return min(self.__duration, duration_from_start)
         return duration_from_start
 
+    def _get_trim_origin(self, container: InputContainer) -> float:
+        """Timestamp that trim windows count from: MPEG files usually do not start at 0."""
+        if self.__start_time or self.__duration:
+            return max(container.start_time or 0, 0) / av.time_base
+        return 0.0
+
+    def _seek_to_trim_start(self, container: InputContainer, video_stream, start_time: float, trim_origin: float):
+        if container.format.name in ("mpeg", "mpegts"):
+            # without an index, seeking lands past the keyframe that start_time needs
+            start_time -= 5
+        if start_time > trim_origin:
+            container.seek(int(start_time / video_stream.time_base), stream=video_stream)
+
     def _get_raw_duration(self) -> float:
         if isinstance(self.__file, io.BytesIO):
             self.__file.seek(0)
         with av.open(self.__file, mode="r") as container:
             if container.duration is not None:
-                return float(container.duration / av.time_base)
+                duration = container.duration
+                if container.format.name == "matroska,webm":
+                    # MKV and WebM durations count from 0, not from the first timestamp
+                    duration -= max(container.start_time or 0, 0)
+                return float(duration / av.time_base)
 
             # Fallback: calculate from frame count and frame rate
             video_stream = next(
@@ -662,24 +679,23 @@ class VideoFromFile(VideoInput):
 
             # 3. Last resort: decode frames and count them (streaming)
             start_time, duration = self.get_active_trim_window()
-            frame_count = 1
+            trim_origin = self._get_trim_origin(container)
+            start_time += trim_origin
             start_pts = int(start_time / video_stream.time_base)
             end_pts = int((start_time + duration) / video_stream.time_base) if duration else None
-            container.seek(start_pts, stream=video_stream)
+            self._seek_to_trim_start(container, video_stream, start_time, trim_origin)
             frame_iterator = (
                 container.decode(video_stream)
                 if video_stream.codec.capabilities & 0x100
                 else container.demux(video_stream)
             )
-            for frame in frame_iterator:
-                if frame.pts >= start_pts:
-                    break
-            else:
+            # packets come in decode order, and demuxing ends with an empty packet that has no pts
+            frame_count = sum(
+                frame.pts is not None and frame.pts >= start_pts and (end_pts is None or frame.pts < end_pts)
+                for frame in frame_iterator
+            )
+            if not frame_count:
                 raise ValueError(f"Could not determine frame count for file '{self.__file}'\nNo frames exist for start_time {self.__start_time}")
-            for frame in frame_iterator:
-                if end_pts is not None and frame.pts >= end_pts:
-                    break
-                frame_count += 1
             return frame_count
 
     def get_frame_rate(self) -> Fraction:
@@ -719,12 +735,13 @@ class VideoFromFile(VideoInput):
 
     def _decode_frames(self, container, video_stream, audio_stream, audio_frames, alphas):
         start_time, duration = self.get_active_trim_window()
+        trim_origin = self._get_trim_origin(container)
+        start_time += trim_origin
 
         start_pts = int(start_time / video_stream.time_base)
         end_pts = int((start_time + duration) / video_stream.time_base)
 
-        if start_pts != 0:
-            container.seek(start_pts, stream=video_stream)
+        self._seek_to_trim_start(container, video_stream, start_time, trim_origin)
 
         image_format = 'gbrpf32le'
         process_image_format = lambda a: a
@@ -803,10 +820,11 @@ class VideoFromFile(VideoInput):
                                     strides=(plane.line_size, dtype.itemsize),
                                 ))
                             img = np.stack(planes * 3 if len(planes) == 1 else planes, axis=-1, dtype=np.float32)
-                        elif image_format in ('gbrpf32le', 'gbrapf32le') and frame.width % 32 != 0:
+                        elif image_format in ('gbrpf32le', 'gbrapf32le') and frame.width % 32 != 0 and min(frame.width, frame.height) >= 16:
                             # Fix non-deterministic video decode when the video width is not a multiple of 32
                             # For non-yuvj pixel formats: most H.264/H.265 video and static images (e.g. lossy WebP via LoadImage)
                             # Pad both axes to a multiple of 32 and smear the border so the alignment padding never bleeds into the cropped edges
+                            # fillborders fails when the border is larger than the frame, so frames under 16 px are left out
                             if align_graph is None:
                                 pad_w = ((frame.width + 31) // 32) * 32
                                 pad_h = ((frame.height + 31) // 32) * 32
@@ -1017,6 +1035,8 @@ class VideoFromFile(VideoInput):
         if chroma_subsampling is None:
             chroma_subsampling = video_stream_chroma_subsampling(video_stream)
         start_time, duration = self.get_active_trim_window()
+        trim_origin = self._get_trim_origin(container)
+        start_time += trim_origin
         start_pts = int(start_time / video_stream.time_base)
         end_pts = int((start_time + duration) / video_stream.time_base) if duration else None
         stream_end_pts = None
@@ -1025,8 +1045,7 @@ class VideoFromFile(VideoInput):
         output_end_pts = end_pts
         if stream_end_pts is not None and (output_end_pts is None or stream_end_pts < output_end_pts):
             output_end_pts = stream_end_pts
-        if start_pts != 0:
-            container.seek(start_pts, stream=video_stream)
+        self._seek_to_trim_start(container, video_stream, start_time, trim_origin)
 
         audio_stream = last_decodable_audio_stream(container)
         source_color_space = video_stream_color_space(video_stream)
@@ -1042,7 +1061,8 @@ class VideoFromFile(VideoInput):
             channels = audio_stream.codec_context.channels
             if not sample_rate:
                 sample_rate, channels = probe_audio_params(container, audio_stream)
-                container.seek(start_pts, stream=video_stream)
+                container.seek(0)
+                self._seek_to_trim_start(container, video_stream, start_time, trim_origin)
                 if sample_rate:
                     audio_stream.codec_context.flush_buffers()
                 else:
@@ -1060,7 +1080,7 @@ class VideoFromFile(VideoInput):
             window_seconds = duration
         else:
             try:
-                window_seconds = max(self._get_raw_duration() - start_time, 0.0)
+                window_seconds = max(self._get_raw_duration() + trim_origin - start_time, 0.0)
             except ValueError:
                 window_seconds = 0.0
         progress_total = max(1, int(round(window_seconds * float(rate))))
@@ -1292,7 +1312,8 @@ class VideoFromFile(VideoInput):
                             last_output_slot = output_slot
                         last_video_pts = frame.pts
                         last_video_end = frame.pts + frame_duration
-                        video_frame_durations[frame.pts] = frame_duration
+                        if preserve_source_timestamps:
+                            video_frame_durations[frame.pts] = frame_duration
                         # the decoded pict_type would force x264's frame types (intra-only
                         # sources like MJPEG/ProRes would come out all-keyframe)
                         frame.pict_type = 0
@@ -1340,7 +1361,7 @@ class VideoFromFile(VideoInput):
                 drain_audio(final=True)
             if not preserve_source_timestamps:
                 repeat_last_frame_until(math.floor(last_video_end * video_stream.time_base * rate + Fraction(1, 2)))
-            window_fill = last_video_end - last_video_pts if video_done and last_video_pts is not None else 0
+            window_fill = last_video_end - last_video_pts if preserve_source_timestamps and video_done and last_video_pts is not None else 0
             for out_packet in out_video.encode(None):
                 duration = video_frame_durations.pop(out_packet.pts, 0)
                 if out_packet.pts == last_video_pts:
@@ -1367,13 +1388,26 @@ class VideoFromFile(VideoInput):
     def as_trimmed(
         self, start_time: float = 0, duration: float = 0, strict_duration: bool = True
     ) -> VideoInput | None:
+        requested_duration = duration
+        if self.__start_time or self.__duration:
+            available = self.get_duration()
+            if start_time < 0:
+                start_time = max(available + start_time, 0)
+            available -= start_time
+            if available <= 0:
+                return None
+            outer_start, outer_duration = self.get_active_trim_window()
+            start_time += outer_start
+            # the tolerance keeps a rounding error in `available` from shortening an exact fit
+            if outer_duration and (not duration or duration > available + 1e-6):
+                duration = available
         trimmed = VideoFromFile(
             self.get_stream_source(),
-            start_time=start_time + self.__start_time,
+            start_time=start_time,
             duration=duration,
             crop=self.__crop,
         )
-        if strict_duration and duration and trimmed.get_duration() < duration:
+        if strict_duration and requested_duration and trimmed.get_duration() < requested_duration:
             return None
         return trimmed
 
@@ -1496,7 +1530,7 @@ class VideoFromComponents(VideoInput):
                 audio_sample_rate = 48000 if output_format == VideoContainer.WEBM else source_audio_sample_rate
                 waveform = self.__components.audio['waveform']
                 waveform = waveform[0, :, :math.ceil((source_audio_sample_rate / frame_rate) * self.__components.images.shape[0])]
-                layout = {1: 'mono', 2: 'stereo', 6: '5.1'}.get(waveform.shape[0], 'stereo')
+                layout = {1: 'mono', 3: '3.0', 4: 'quad', 5: '5.0', 6: '5.1', 7: '6.1', 8: '7.1'}.get(waveform.shape[0], 'stereo')
                 audio_codec = "libopus" if output_format == VideoContainer.WEBM else "aac"
                 audio_stream = output.add_stream(audio_codec, rate=audio_sample_rate, layout=layout)
                 if audio_sample_rate != source_audio_sample_rate:
@@ -1616,12 +1650,19 @@ class VideoFromList(VideoInput):
                 raise ValueError("Cannot materialize accumulated videos with missing audio segments")
             sample_rate = int(components[0].audio["sample_rate"])
             channels = components[0].audio["waveform"].shape[1]
-            audio = AudioInput({
-                "waveform": torch.cat(
-                    [conformed_waveform(component.audio, sample_rate, channels) for component in components], dim=-1
-                )[..., :round(len(images) / frame_rate * sample_rate)],
-                "sample_rate": sample_rate,
-            })
+            waveforms = []
+            samples = 0
+            frame_count = 0
+            for component in components:
+                missing = round(frame_count / frame_rate * sample_rate) - samples
+                if missing > sample_rate // 10:  # codec padding makes small differences normal
+                    waveforms.append(torch.zeros((1, channels, missing)))
+                    samples += missing
+                frame_count += conformed_frame_count(len(component.images), component.frame_rate, frame_rate)
+                waveform = conformed_waveform(component.audio, sample_rate, channels)
+                waveforms.append(waveform[..., :round(frame_count / frame_rate * sample_rate) - samples])
+                samples += waveforms[-1].shape[-1]
+            audio = AudioInput({"waveform": torch.cat(waveforms, dim=-1), "sample_rate": sample_rate})
         else:
             audio = None
 
@@ -1826,7 +1867,7 @@ class VideoFromList(VideoInput):
                         if self.complete_audio is not None:
                             source_rate = int(self.complete_audio["sample_rate"])
                             channels = self.complete_audio["waveform"].shape[1]
-                            layout = {1: "mono", 2: "stereo", 6: "5.1"}.get(channels, "stereo")
+                            layout = {1: "mono", 3: "3.0", 4: "quad", 5: "5.0", 6: "5.1", 7: "6.1", 8: "7.1"}.get(channels, "stereo")
                         elif audio_stream is not None:
                             source_rate = audio_stream.sample_rate
                             layout = audio_stream.layout.name
@@ -1856,8 +1897,15 @@ class VideoFromList(VideoInput):
                         for packet in filter_hevc_packet(hevc_filter, packet) if hevc_filter else (packet,):
                             packet.stream = output_video
                             output.mux(packet)
-                    video_offset = video_end
+                    clip_start, video_offset = video_offset, video_end
                     if audio_stream is not None:
+                        missing = round(float(clip_start) * output_audio.rate) - audio_pts
+                        if missing > output_audio.rate // 10:  # codec padding makes small differences normal
+                            silence = av.AudioFrame.from_ndarray(
+                                np.zeros((output_audio.layout.nb_channels, missing), np.float32), format="fltp", layout=audio_layout
+                            )
+                            silence.sample_rate = output_audio.rate
+                            mux_audio_frames((silence,), audio_pts + missing)
                         container.seek(0)
                         write_audio_frames(
                             itertools.chain.from_iterable(packet.decode() for packet in container.demux(audio_stream)),

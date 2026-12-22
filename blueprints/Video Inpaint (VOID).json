@@ -269,8 +269,8 @@
         "version": 1,
         "state": {
           "lastGroupId": 13,
-          "lastNodeId": 171,
-          "lastLinkId": 406,
+          "lastNodeId": 172,
+          "lastLinkId": 407,
           "lastRerouteId": 0
         },
         "revision": 5,
@@ -2659,7 +2659,8 @@
                 "name": "INT",
                 "type": "INT",
                 "links": [
-                  360
+                  360,
+                  407
                 ]
               }
             ],
@@ -2736,9 +2737,7 @@
                 "localized_name": "FLOAT",
                 "name": "FLOAT",
                 "type": "FLOAT",
-                "links": [
-                  385
-                ]
+                "links": []
               },
               {
                 "localized_name": "INT",
@@ -2903,7 +2902,8 @@
                 "name": "INT",
                 "type": "INT",
                 "links": [
-                  382
+                  382,
+                  384
                 ]
               }
             ],
@@ -2988,9 +2988,7 @@
                 "localized_name": "INT",
                 "name": "INT",
                 "type": "INT",
-                "links": [
-                  384
-                ]
+                "links": []
               },
               {
                 "localized_name": "BOOL",
@@ -3003,7 +3001,86 @@
               "Node name for S&R": "ComfyMathExpression"
             },
             "widgets_values": [
-              "a * b"
+              "a / b"
+            ]
+          },
+          {
+            "id": 172,
+            "type": "ComfyMathExpression",
+            "pos": [
+              -740,
+              1240
+            ],
+            "size": [
+              230,
+              100
+            ],
+            "flags": {
+              "collapsed": true
+            },
+            "order": 37,
+            "mode": 0,
+            "inputs": [
+              {
+                "label": "a",
+                "localized_name": "values.a",
+                "name": "values.a",
+                "type": "FLOAT,INT,BOOLEAN",
+                "link": 407
+              },
+              {
+                "label": "b",
+                "localized_name": "values.b",
+                "name": "values.b",
+                "shape": 7,
+                "type": "FLOAT,INT,BOOLEAN",
+                "link": null
+              },
+              {
+                "label": "c",
+                "localized_name": "values.c",
+                "name": "values.c",
+                "shape": 7,
+                "type": "FLOAT,INT,BOOLEAN",
+                "link": null
+              },
+              {
+                "localized_name": "expression",
+                "name": "expression",
+                "type": "STRING",
+                "widget": {
+                  "name": "expression"
+                },
+                "link": null
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "FLOAT",
+                "name": "FLOAT",
+                "type": "FLOAT",
+                "links": [
+                  385
+                ]
+              },
+              {
+                "localized_name": "INT",
+                "name": "INT",
+                "type": "INT",
+                "links": null
+              },
+              {
+                "localized_name": "BOOL",
+                "name": "BOOL",
+                "type": "BOOLEAN",
+                "links": null
+              }
+            ],
+            "properties": {
+              "Node name for S&R": "ComfyMathExpression"
+            },
+            "widgets_values": [
+              "a"
             ]
           }
         ],
@@ -3632,15 +3709,15 @@
           },
           {
             "id": 384,
-            "origin_id": 169,
-            "origin_slot": 1,
+            "origin_id": 168,
+            "origin_slot": 0,
             "target_id": 145,
             "target_slot": 1,
             "type": "INT"
           },
           {
             "id": 385,
-            "origin_id": 164,
+            "origin_id": 172,
             "origin_slot": 0,
             "target_id": 158,
             "target_slot": 2,
@@ -3765,6 +3842,14 @@
             "target_id": 3,
             "target_slot": 0,
             "type": "COMBO"
+          },
+          {
+            "id": 407,
+            "origin_id": 163,
+            "origin_slot": 0,
+            "target_id": 172,
+            "target_slot": 0,
+            "type": "INT"
           }
         ],
         "extra": {},

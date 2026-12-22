@@ -253,6 +253,7 @@ async def resolve_map_node_over_list_results(results):
 async def _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, func, allow_interrupt=False, execution_block_cb=None, pre_execute_cb=None, v3_data=None):
     # check if node wants the lists
     input_is_list = getattr(obj, "INPUT_IS_LIST", False)
+    accept_blocked_inputs = getattr(obj, "ACCEPT_BLOCKED_INPUTS", False)
 
     if len(input_data_all) == 0:
         max_len_input = 0
@@ -268,7 +269,7 @@ async def _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, f
         if allow_interrupt:
             nodes.before_node_execution()
         execution_block = None
-        for k, v in inputs.items():
+        for k, v in inputs.items() if not accept_blocked_inputs else ():
             if input_is_list:
                 for e in v:
                     if isinstance(e, ExecutionBlocker):
@@ -375,7 +376,7 @@ def get_output_from_returns(return_values, obj):
                 result = r.get("result", None)
                 if isinstance(result, ExecutionBlocker):
                     result = tuple([result] * len(obj.RETURN_TYPES))
-                subgraph_results.append((new_graph, result))
+                subgraph_results.append((new_graph, result if result is not None else ()))
             elif 'result' in r:
                 result = r.get("result", None)
                 if isinstance(result, ExecutionBlocker):
@@ -395,8 +396,8 @@ def get_output_from_returns(return_values, obj):
                 result = r.result
                 if r.block_execution is not None:
                     result = tuple([ExecutionBlocker(r.block_execution)] * len(obj.RETURN_TYPES))
-                subgraph_results.append((new_graph, result))
-            elif r.result is not None:
+                subgraph_results.append((new_graph, result if result is not None else ()))
+            elif r.result is not None or r.block_execution is not None:
                 result = r.result
                 if r.block_execution is not None:
                     result = tuple([ExecutionBlocker(r.block_execution)] * len(obj.RETURN_TYPES))
@@ -689,9 +690,10 @@ async def execute(server: "ExecutionServer", dynprompt, caches, current_item, ex
 
 class PromptRun:
     """State and results of one prompt execution."""
-    def __init__(self, prompt_id, client_id):
+    def __init__(self, prompt_id, client_id, preview_method=None):
         self.prompt_id = prompt_id
         self.client_id = client_id
+        self.preview_method = preview_method
         self.blocked = False
         self.interrupted = False
         self.last_node_id = None
@@ -756,6 +758,7 @@ class PromptExecutor:
         run.blocked = False
         nodes.interrupt_processing(run.interrupted)
         activate_progress_state(run.prompt_id)
+        set_preview_method(run.preview_method)
         self.server.client_id = run.client_id
         self.server.last_prompt_id = run.prompt_id
         self.server.last_node_id = run.last_node_id
@@ -828,14 +831,13 @@ class PromptExecutor:
         executes nodes only while every earlier prompt is blocked waiting for async nodes, and
         hands the turn back as soon as an earlier prompt can progress. Returns the PromptRun."""
         current_prompt_id.set(prompt_id)
-        run = PromptRun(prompt_id, extra_data.get("client_id"))
+        run = PromptRun(prompt_id, extra_data.get("client_id"), extra_data.get("preview_method"))
         self.runs.append(run)
         dynamic_prompt = DynamicPrompt(prompt)
         reset_progress_state(prompt_id, dynamic_prompt, run.client_id)
         add_progress_handler(WebUIProgressHandler(self.server))
         try:
             await self.acquire_turn(run)
-            set_preview_method(extra_data.get("preview_method"))
             self.add_message(run, "execution_start", { "prompt_id": prompt_id}, broadcast=False)
 
             self._notify_prompt_lifecycle("start", prompt_id)
@@ -944,6 +946,11 @@ class PromptExecutor:
                 if comfy.model_management.DISABLE_SMART_MEMORY:
                     comfy.model_management.unload_all_models()
         finally:
+            # The event loop outlives this prompt, so its unfinished async nodes would keep running
+            tasks = [r for results in run.pending_async_nodes.values() for r in results if isinstance(r, asyncio.Task)]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             self.runs.remove(run)
             for cache in self.caches.all:
                 cache.end_prompt()
@@ -1291,6 +1298,7 @@ async def validate_prompt(prompt_id, prompt, partial_execution_list: Union[list[
             }
             return (False, error, [], {})
 
+        prompt[x].setdefault('inputs', {})
         if hasattr(class_, 'OUTPUT_NODE') and class_.OUTPUT_NODE is True:
             if partial_execution_list is None or x in partial_execution_list:
                 outputs.add(x)

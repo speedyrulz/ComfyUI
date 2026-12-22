@@ -5,7 +5,7 @@ from uuid import UUID
 import aiohttp
 from typing_extensions import override
 
-from comfy_api.latest import IO, ComfyExtension, Input
+from comfy_api.latest import IO, ComfyExtension, Input, InputImpl, Types
 from comfy_api_nodes.apis.topaz import (
     CreateVideoRequest,
     CreateVideoRequestSource,
@@ -736,9 +736,13 @@ class TopazVideoEnhance(IO.ComfyNode):
         if upscaler_enabled is False and interpolation_enabled is False:
             raise ValueError("There is nothing to do: both upscaling and interpolation are disabled.")
         validate_container_format_is_mp4(video)
-        src_width, src_height = video.get_dimensions()
         src_frame_rate = int(video.get_frame_rate())
         duration_sec = video.get_duration()
+        if video.get_active_trim_window() != (0.0, 0.0) or video.get_active_crop_rect() is not None:
+            video_bytes = BytesIO()
+            video.save_to(video_bytes, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
+            video = InputImpl.VideoFromFile(video_bytes)
+        src_width, src_height = video.get_dimensions()
         src_video_stream = video.get_stream_source()
         target_width = src_width
         target_height = src_height
@@ -1048,9 +1052,13 @@ class TopazVideoEnhanceV2(IO.ComfyNode):
         if upscaler_choice == "Disabled" and interpolation_choice == "Disabled":
             raise ValueError("There is nothing to do: both upscaling and interpolation are disabled.")
         validate_container_format_is_mp4(video)
-        src_width, src_height = video.get_dimensions()
         src_frame_rate = int(video.get_frame_rate())
         duration_sec = video.get_duration()
+        if video.get_active_trim_window() != (0.0, 0.0) or video.get_active_crop_rect() is not None:
+            video_bytes = BytesIO()
+            video.save_to(video_bytes, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
+            video = InputImpl.VideoFromFile(video_bytes)
+        src_width, src_height = video.get_dimensions()
         src_video_stream = video.get_stream_source()
         target_width = src_width
         target_height = src_height

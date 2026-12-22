@@ -475,12 +475,11 @@ class ImageStitch(IO.ComfyNode):
         if match_image_size:
             h1, w1 = image1.shape[1:3]
             h2, w2 = image2.shape[1:3]
-            aspect_ratio = w2 / h2
 
             if direction in ["left", "right"]:
-                target_h, target_w = h1, int(h1 * aspect_ratio)
+                target_h, target_w = h1, h1 * w2 // h2
             else:  # up, down
-                target_w, target_h = w1, int(w1 / aspect_ratio)
+                target_w, target_h = w1, w1 * h2 // w2
 
             image2 = comfy.utils.common_upscale(
                 image2.movedim(-1, 1), target_w, target_h, "lanczos", "disabled"
@@ -621,12 +620,8 @@ class ResizeAndPadImage(IO.ComfyNode):
     def execute(cls, image, target_width, target_height, padding_color, interpolation) -> IO.NodeOutput:
         batch_size, orig_height, orig_width, channels = image.shape
 
-        scale_w = target_width / orig_width
-        scale_h = target_height / orig_height
-        scale = min(scale_w, scale_h)
-
-        new_width = int(orig_width * scale)
-        new_height = int(orig_height * scale)
+        new_width = max(1, min(target_width, orig_width * target_height // orig_height))
+        new_height = max(1, min(target_height, orig_height * target_width // orig_width))
 
         image_permuted = image.permute(0, 3, 1, 2)
 

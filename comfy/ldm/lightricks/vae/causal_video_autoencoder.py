@@ -607,7 +607,7 @@ class Decoder(nn.Module):
             assert (
                 timestep is not None
             ), "should pass timestep with timestep_conditioning=True"
-            scaled_timestep = timestep * self.timestep_scale_multiplier.to(dtype=sample.dtype, device=sample.device)
+            scaled_timestep = (timestep * self.timestep_scale_multiplier.to(dtype=sample.dtype, device=sample.device)).expand(batch_size)
             embedded_timestep = self.last_time_embedder(
                 timestep=scaled_timestep.flatten(),
                 resolution=None,

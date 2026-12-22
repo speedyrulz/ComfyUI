@@ -17,6 +17,8 @@ class LoraDiff(WeightAdapterTrainBase):
     def __init__(self, weights):
         super().__init__()
         mat1, mat2, alpha, mid, dora_scale, reshape = weights
+        if mid is None:
+            mat1, mat2 = mat1.flatten(1), mat2.flatten(1)
         out_dim, rank = mat1.shape[0], mat1.shape[1]
         rank, in_dim = mat2.shape[0], mat2.shape[1]
         if mid is not None:

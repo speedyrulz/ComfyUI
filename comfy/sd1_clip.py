@@ -479,6 +479,9 @@ def load_embed(embedding_name, embedding_directory, embedding_size, embed_key=No
                     if t.shape[-1] != embedding_size:
                         continue
                     out_list.append(t.reshape(-1, t.shape[-1]))
+            if len(out_list) == 0:
+                logging.warning("no tensor of size {} in embedding, skipping loading: {}".format(embedding_size, embedding_name))
+                return None
             embed_out = torch.cat(out_list, dim=0)
         elif embed_key is not None and embed_key in embed:
             embed_out = embed[embed_key]
@@ -558,6 +561,8 @@ class SDTokenizer:
         Returns a Tuple consisting of the embedding, the cleaned embedding name, and any leftover string, embedding can be None.
         '''
         split_embed = embedding_name.split()
+        if len(split_embed) == 0:
+            return (None, "", "")
         embedding_name = split_embed[0]
         leftover = ' '.join(split_embed[1:])
 

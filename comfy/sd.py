@@ -210,7 +210,7 @@ def load_bypass_lora_for_models(model, clip, lora, strength_model, strength_clip
         injections = manager.create_injections(new_modelpatcher.model)
 
         if manager.get_hook_count() > 0:
-            new_modelpatcher.set_injections("bypass_lora", injections)
+            new_modelpatcher.set_injections("bypass_lora", new_modelpatcher.injections.get("bypass_lora", []) + injections)
     else:
         new_modelpatcher = None
 
@@ -233,7 +233,7 @@ def load_bypass_lora_for_models(model, clip, lora, strength_model, strength_clip
 
         clip_injections = clip_manager.create_injections(new_clip.cond_stage_model)
         if clip_manager.get_hook_count() > 0:
-            new_clip.patcher.set_injections("bypass_lora", clip_injections)
+            new_clip.patcher.set_injections("bypass_lora", new_clip.patcher.injections.get("bypass_lora", []) + clip_injections)
     else:
         new_clip = None
 
@@ -846,7 +846,7 @@ class VAE:
                 self.latent_channels = sd["encoder.conv_out.conv.weight"].shape[0] // 2
                 self.first_stage_model = comfy.ldm.cogvideo.vae.AutoencoderKLCogVideoX(latent_channels=self.latent_channels)
                 self.memory_used_decode = lambda shape, dtype: (2800 * max(2, ((shape[2] - 1) * 4) + 1) * shape[3] * shape[4] * (8 * 8)) * model_management.dtype_size(dtype)
-                self.memory_used_encode = lambda shape, dtype: (1400 * max(1, shape[2]) * shape[3] * shape[4]) * model_management.dtype_size(dtype)
+                self.memory_used_encode = lambda shape, dtype: (1400 * max(2, shape[2]) * shape[3] * shape[4]) * model_management.dtype_size(dtype)
                 self.working_dtypes = [torch.bfloat16, torch.float16, torch.float32]
             elif "decoder.conv_in.conv.weight" in sd:
                 ddconfig = {'double_z': True, 'z_channels': 4, 'resolution': 256, 'in_channels': 3, 'out_ch': 3, 'ch': 128, 'ch_mult': [1, 2, 4, 4], 'num_res_blocks': 2, 'attn_resolutions': [], 'dropout': 0.0}
@@ -1535,6 +1535,8 @@ class VAE:
     def decode_tiled(self, samples, tile_x=None, tile_y=None, overlap=None, tile_t=None, overlap_t=None):
         self.throw_exception_if_invalid()
         samples = self.seamless_pad(samples, (-2, -1), 1)
+        if self.latent_dim == 2 and samples.ndim == 5:
+            samples = samples[:, :, 0]
         memory_used = self.memory_used_decode(self._tile_bounded_shape(samples.shape, tile_x, tile_y, tile_t), self.vae_dtype)
         model_management.load_models_gpu([self.patcher], memory_required=memory_used, force_full_load=self.disable_offload)
         dims = samples.ndim - 2

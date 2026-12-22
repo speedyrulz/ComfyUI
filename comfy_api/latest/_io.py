@@ -2233,7 +2233,7 @@ class _ComfyNodeBaseInternal(_ComfyNodeInternal):
         elif isinstance(to_return, dict):
             to_return = NodeOutput.from_dict(to_return)
         elif isinstance(to_return, ExecutionBlocker):
-            to_return = NodeOutput(block_execution=to_return.message)
+            to_return = NodeOutput(*[to_return] * len(cls.RETURN_TYPES))
         else:
             raise Exception(f"Invalid return type from node: {type(to_return)}")
         if to_return.expand is not None and not cls.SCHEMA.enable_expand:
@@ -2253,7 +2253,7 @@ class _ComfyNodeBaseInternal(_ComfyNodeInternal):
         elif isinstance(to_return, dict):
             to_return = NodeOutput.from_dict(to_return)
         elif isinstance(to_return, ExecutionBlocker):
-            to_return = NodeOutput(block_execution=to_return.message)
+            to_return = NodeOutput(*[to_return] * len(cls.RETURN_TYPES))
         else:
             raise Exception(f"Invalid return type from node: {type(to_return)}")
         if to_return.expand is not None and not cls.SCHEMA.enable_expand:
@@ -2425,30 +2425,31 @@ class _ComfyNodeBaseInternal(_ComfyNodeInternal):
         cls.VALIDATE_CLASS()
         schema = cls.FINALIZE_SCHEMA()
         schema.validate()
-        if cls._DESCRIPTION is None:
+        # look only at the class itself: a parent node class already holds its own values
+        if cls.__dict__.get("_DESCRIPTION") is None:
             cls._DESCRIPTION = schema.description
-        if cls._CATEGORY is None:
+        if cls.__dict__.get("_CATEGORY") is None:
             cls._CATEGORY = schema.category
-        if cls._EXPERIMENTAL is None:
+        if cls.__dict__.get("_EXPERIMENTAL") is None:
             cls._EXPERIMENTAL = schema.is_experimental
-        if cls._DEPRECATED is None:
+        if cls.__dict__.get("_DEPRECATED") is None:
             cls._DEPRECATED = schema.is_deprecated
-        if cls._DEV_ONLY is None:
+        if cls.__dict__.get("_DEV_ONLY") is None:
             cls._DEV_ONLY = schema.is_dev_only
-        if cls._API_NODE is None:
+        if cls.__dict__.get("_API_NODE") is None:
             cls._API_NODE = schema.is_api_node
-        if cls._OUTPUT_NODE is None:
+        if cls.__dict__.get("_OUTPUT_NODE") is None:
             cls._OUTPUT_NODE = schema.is_output_node
-        if cls._HAS_INTERMEDIATE_OUTPUT is None:
+        if cls.__dict__.get("_HAS_INTERMEDIATE_OUTPUT") is None:
             cls._HAS_INTERMEDIATE_OUTPUT = schema.has_intermediate_output
-        if cls._INPUT_IS_LIST is None:
+        if cls.__dict__.get("_INPUT_IS_LIST") is None:
             cls._INPUT_IS_LIST = schema.is_input_list
-        if cls._NOT_IDEMPOTENT is None:
+        if cls.__dict__.get("_NOT_IDEMPOTENT") is None:
             cls._NOT_IDEMPOTENT = schema.not_idempotent
-        if cls._ACCEPT_ALL_INPUTS is None:
+        if cls.__dict__.get("_ACCEPT_ALL_INPUTS") is None:
             cls._ACCEPT_ALL_INPUTS = schema.accept_all_inputs
 
-        if cls._RETURN_TYPES is None:
+        if cls.__dict__.get("_RETURN_TYPES") is None:
             output = []
             output_name = []
             output_is_list = []

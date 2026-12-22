@@ -316,7 +316,9 @@ class AudioSaveHelper:
             for key, value in metadata.items():
                 output_container.metadata[key] = value
 
-            layout = "mono" if waveform.shape[0] == 1 else "stereo"
+            source_layout = {1: "mono", 3: "3.0", 4: "quad", 5: "5.0", 6: "5.1", 7: "6.1", 8: "7.1"}.get(waveform.shape[0], "stereo")
+            # mp3 holds at most two channels, the encoder downmixes the rest
+            layout = "stereo" if format == "mp3" and waveform.shape[0] > 2 else source_layout
             # Set up the output stream with appropriate properties
             if format == "opus":
                 out_stream = output_container.add_stream("libopus", rate=sample_rate, layout=layout)
@@ -345,7 +347,7 @@ class AudioSaveHelper:
             frame = av.AudioFrame.from_ndarray(
                 waveform.movedim(0, 1).reshape(1, -1).float().numpy(),
                 format="flt",
-                layout=layout,
+                layout=source_layout,
             )
             frame.sample_rate = sample_rate
             frame.pts = 0
@@ -438,8 +440,7 @@ class PreviewUI3D(_UIOutput):
         self.bg_image_path = None
         bg_image = kwargs.get("bg_image", None)
         if bg_image is not None:
-            img_array = (bg_image[0].cpu().numpy() * 255).astype(np.uint8)
-            img = PILImage.fromarray(img_array)
+            img = ImageSaveHelper._convert_tensor_to_pil(bg_image[0])
             temp_dir = folder_paths.get_temp_directory()
             filename = f"bg_{uuid.uuid4().hex}.png"
             bg_image_path = os.path.join(temp_dir, filename)

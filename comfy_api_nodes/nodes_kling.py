@@ -272,7 +272,7 @@ async def finish_omni_video_task(cls: type[IO.ComfyNode], response: TaskStatusRe
 
 def is_valid_task_creation_response(response: KlingText2VideoResponse) -> bool:
     """Verifies that the initial response contains a task ID."""
-    return bool(response.data.task_id)
+    return response.data is not None and bool(response.data.task_id)
 
 
 def is_valid_video_response(response: KlingText2VideoResponse) -> bool:
@@ -1459,7 +1459,9 @@ class OmniProImageNode(IO.ComfyNode):
             for i in reference_images:
                 validate_image_dimensions(i, min_width=300, min_height=300)
                 validate_image_aspect_ratio(i, (1, 2.5), (2.5, 1))
-            for i in await upload_images_to_comfyapi(cls, reference_images, wait_label="Uploading reference image"):
+            for i in await upload_images_to_comfyapi(
+                cls, reference_images, max_images=10, wait_label="Uploading reference image"
+            ):
                 image_list.append(OmniImageParamImage(image=i))
         use_series = series_amount != "disabled"
         if use_series and model_name == "kling-image-o1":
@@ -2418,7 +2420,7 @@ class KlingVideoNode(IO.ComfyNode):
                     shot_type=shot_type,
                 ),
             )
-            poll_path = f"/proxy/kling/v1/videos/image2video/{response.data.task_id}"
+            poll_path = "/proxy/kling/v1/videos/image2video"
         else:
             response = await sync_op(
                 cls,
@@ -2437,7 +2439,7 @@ class KlingVideoNode(IO.ComfyNode):
                     shot_type=shot_type,
                 ),
             )
-            poll_path = f"/proxy/kling/v1/videos/text2video/{response.data.task_id}"
+            poll_path = "/proxy/kling/v1/videos/text2video"
 
         if response.code:
             raise RuntimeError(
@@ -2445,7 +2447,7 @@ class KlingVideoNode(IO.ComfyNode):
             )
         final_response = await poll_op(
             cls,
-            ApiEndpoint(path=poll_path),
+            ApiEndpoint(path=f"{poll_path}/{response.data.task_id}"),
             response_model=TaskStatusResponse,
             status_extractor=lambda r: (r.data.task_status if r.data else None),
         )

@@ -83,6 +83,8 @@ def test_wan_frame_packer_allocates_padding_on_target_device(monkeypatch):
 def test_nerf_embedder_is_not_kept_alive_and_output_unchanged():
     torch.manual_seed(0)
     embedder = NerfEmbedder(3, 12, max_freqs=4, dtype=torch.float32, device="cpu", operations=comfy.ops.disable_weight_init)
+    for p in embedder.parameters():
+        p.data.normal_()
     x = torch.randn(3, 16, 3)
     out = embedder(x)
     dct = embedder.fetch_pos(4, x.device, torch.float32)

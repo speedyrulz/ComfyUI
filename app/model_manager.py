@@ -120,7 +120,7 @@ class ModelFileManager:
             if out is None:
                 out = self.recursive_search_models_(folder, index)
                 self.set_cache(folder, out)
-            output_list.extend(out[0])
+            output_list.extend({**f, "pathIndex": index} for f in out[0])
 
         return output_list
 
@@ -195,7 +195,7 @@ class ModelFileManager:
         basename = os.path.splitext(filepath)[0]
         match_files = glob.glob(f"{glob.escape(basename)}.*", recursive=False)
         image_files = filter_files_content_types(match_files, "image")
-        safetensors_file = next(filter(lambda x: x.endswith(".safetensors"), match_files), None)
+        safetensors_file = next(filter(lambda x: x == f"{basename}.safetensors", match_files), None)
         safetensors_metadata = {}
 
         result: list[str | BytesIO] = []

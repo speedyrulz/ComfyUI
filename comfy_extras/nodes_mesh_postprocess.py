@@ -46,7 +46,7 @@ def paint_mesh_with_voxels(mesh, voxel_coords, voxel_colors, resolution):
     origin = torch.tensor([-0.5, -0.5, -0.5], device=device)
     voxel_size = 1.0 / resolution
 
-    voxel_pos = voxel_coords.to(device).float() * voxel_size + origin
+    voxel_pos = (voxel_coords.to(device).float() + 0.5) * voxel_size + origin
     verts = mesh.vertices.to(device).squeeze(0)
     voxel_colors = voxel_colors.to(device)
 
@@ -1738,7 +1738,7 @@ class BakeNormalMapFromMesh(IO.ComfyNode):
             hv_i, hf_i, *_ = get_mesh_batch_item(high_poly, i if h_batch > 1 else 0)
             hv = hv_i.to(dev).float()
             hf = hf_i.to(dev).long()
-            high_n = (high_n_attr[i, :hv.shape[0]].to(dev).float() if high_n_attr is not None
+            high_n = (high_n_attr[i if h_batch > 1 else 0, :hv.shape[0]].to(dev).float() if high_n_attr is not None
                       else _compute_vertex_normals(hv, hf))
 
             img = _bake_normal_map(
@@ -2886,6 +2886,9 @@ class RemeshMesh(IO.ComfyNode):
                 # the centre and the extremes land a quarter cell past a corner plane: a flat mesh or box face on a plane has no
                 # crossings in udf and sdf, and mid-cell its symmetric shell leaves the solid cut empty
                 rs_center = rs_center + ((resolution / 2 - 0.25) % 1) * cell
+            elif resolution % 2 == 0 and (vv[ff] == 0).all(dim=1).any():
+                # a face on the grid's centre plane would vanish the same way; the shell has only half a cell to spare at the border
+                rs_center = rs_center + 0.0625 * rs_scale / resolution
 
             rv, rf, rc = remesh_narrow_band_dc(
                 vv, ff,

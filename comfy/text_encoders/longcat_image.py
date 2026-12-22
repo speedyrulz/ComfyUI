@@ -28,7 +28,7 @@ def split_quotation(prompt):
     parts = re.split(f"({QUOTE_PATTERN})", prompt)
     result = []
     for part in parts:
-        for word_src, word_tgt in mapping:
+        for word_src, word_tgt in reversed(mapping):  # shorter placeholders are contained in the longer ones
             part = part.replace(word_tgt, word_src)
         if not part:
             continue
