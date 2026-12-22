@@ -2753,7 +2753,9 @@ class CogVideoX_T2V(supported_models_base.BASE):
         return out
 
     def clip_target(self, state_dict={}):
-        return supported_models_base.ClipTarget(comfy.text_encoders.cogvideo.CogVideoXT5Tokenizer, comfy.text_encoders.sd3_clip.T5XXLModel)
+        pref = self.text_encoder_key_prefix[0]
+        t5_detect = comfy.text_encoders.sd3_clip.t5_xxl_detect(state_dict, "{}t5xxl.transformer.".format(pref))
+        return supported_models_base.ClipTarget(comfy.text_encoders.cogvideo.CogVideoXTokenizer, comfy.text_encoders.cogvideo.cogvideo_te(**t5_detect))
 
 class CogVideoX_I2V(CogVideoX_T2V):
     unet_config = {

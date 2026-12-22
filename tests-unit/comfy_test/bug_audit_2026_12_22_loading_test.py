@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +11,7 @@ if not torch.cuda.is_available():
 
 import comfy.model_patcher  # noqa: E402
 import comfy.sd  # noqa: E402
+import comfy.sd1_clip  # noqa: E402
 import comfy.supported_models  # noqa: E402
 import comfy.text_encoders.ace15  # noqa: E402
 from comfy.weight_adapter import LoKrAdapter  # noqa: E402
@@ -96,3 +98,24 @@ def test_ace15_clip_target_without_text_encoder():
     target = comfy.supported_models.ACEStep15({}).clip_target({"model.diffusion_model.x.weight": torch.zeros(1)})
     assert target.tokenizer is comfy.text_encoders.ace15.ACE15Tokenizer
     assert issubclass(target.clip, torch.nn.Module)
+
+
+def test_cogvideox_checkpoint_text_encoder_loads(monkeypatch):
+    init = comfy.sd1_clip.SDClipModel.__init__
+
+    def tiny_init(self, *args, **kwargs):
+        with open(kwargs["textmodel_json_config"], encoding="utf-8") as f:
+            config = json.load(f)
+        config.update(num_layers=1, d_model=16, d_kv=8, num_heads=2, d_ff=8)
+        kwargs["textmodel_json_config"] = config
+        init(self, *args, **kwargs)
+
+    monkeypatch.setattr(comfy.sd1_clip.SDClipModel, "__init__", tiny_init)
+    config = comfy.supported_models.CogVideoX_T2V({"num_attention_heads": 30})
+    key = "t5xxl.transformer.encoder.final_layer_norm.weight"
+    sd = {"text_encoders." + key: torch.full((16,), 3.0, dtype=torch.float16)}
+
+    target = config.clip_target(sd)
+    clip = comfy.sd.CLIP(target, state_dict=config.process_clip_state_dict(sd))
+    assert torch.equal(clip.cond_stage_model.state_dict()[key], torch.full((16,), 3.0, dtype=torch.float16))
+    assert len(clip.tokenize("a cat")["t5xxl"][0]) == 226

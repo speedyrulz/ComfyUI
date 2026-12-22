@@ -6,8 +6,6 @@ class CogVideoXT5Tokenizer(comfy.text_encoders.sd3_clip.T5XXLTokenizer):
     """Inner T5 tokenizer for CogVideoX.
 
     CogVideoX was trained with T5 embeddings padded to 226 tokens (not 77 like SD3).
-    Used both directly by supported_models.CogVideoX_T2V.clip_target (paired with
-    the raw T5XXLModel) and by the CogVideoXTokenizer outer wrapper below.
     """
     def __init__(self, embedding_directory=None, tokenizer_data={}):
         super().__init__(embedding_directory=embedding_directory, tokenizer_data=tokenizer_data, min_length=226)
