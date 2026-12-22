@@ -949,7 +949,7 @@ class SAM3DBody_Render(io.ComfyNode):
         if B == 0:
             return io.NodeOutput(torch.zeros(1, H, W, 3, dtype=out_dtype, device=out_device))
 
-        bg_t = None if background is None else background.to(device=out_device, dtype=torch.float32)
+        bg_t = None if background is None else background[..., :3].to(device=out_device, dtype=torch.float32)
 
         if bg_t is not None and tuple(bg_t.shape[1:3]) != (H, W): # Match the background to the render resolution
             bg_t = comfy.utils.common_upscale(bg_t.movedim(-1, 1), W, H, "bilinear", "disabled").movedim(1, -1)

@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import av
+import numpy as np
 from PIL import Image
 import pytest
 import torch
@@ -22,6 +23,7 @@ from comfy_extras import (  # noqa: E402
     nodes_rtdetr,
     nodes_sag,
     nodes_sam3,
+    nodes_sam3d_body,
     nodes_video_model,
     nodes_wan,
     nodes_wanmove,
@@ -242,3 +244,19 @@ def test_21_sam3_track_preview_drops_alpha(monkeypatch, tmp_path):
                 frames.append(next(video.decode(video=0)).to_ndarray(format="rgb24"))
             path.unlink()
         assert (frames[0] == frames[1]).all()
+
+
+def sam3d_person(cam_t):
+    return {
+        "pred_vertices": np.array([[-1, -1, 0], [1, -1, 0], [0, 1, 0]], dtype=np.float32), "pred_cam_t": np.array(cam_t, dtype=np.float32), "focal_length": np.float32(40.0),
+        "pred_keypoints_3d": np.zeros((70, 3), np.float32), "pred_keypoints_2d": np.full((70, 2), 16.0, np.float32), "global_rot": np.zeros(3, np.float32),
+    }
+
+
+@pytest.mark.parametrize("style", ("mesh", "openpose_2d", "openpose_3d", "scail"))
+def test_22_sam3d_body_render_drops_background_alpha(style):
+    pose_data = {"image_size": (32, 32), "frames": [[sam3d_person((0, 0, 5))]], "faces": np.array([[0, 1, 2]], dtype=np.int64)}
+    background = torch.rand(1, 32, 32, 3)
+    rgb, alpha = [nodes_sam3d_body.SAM3DBody_Render.execute(pose_data, background=b, render_style={"render_style": style}).args[0] for b in (background, rgba(background))]
+    assert alpha.shape == (1, 32, 32, 3)
+    assert torch.equal(rgb, alpha)
