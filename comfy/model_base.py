@@ -2538,6 +2538,8 @@ class HiDreamO1(BaseModel):
         super().__init__(model_config, model_type, device=device, unet_model=comfy.ldm.hidream_o1.model.HiDreamO1Transformer)
 
     def extra_conds(self, **kwargs):
+        # The prefix cache is only valid within one run, the weights may have been patched since.
+        self.diffusion_model.clear_kv_cache()
         out = super().extra_conds(**kwargs)
         text_input_ids = kwargs.get("text_input_ids", None)
         noise = kwargs.get("noise", None)

@@ -9,12 +9,16 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.conds  # noqa: E402
+import comfy.model_base  # noqa: E402
 import comfy.ops  # noqa: E402
 import comfy_extras.nodes_depth_anything_3 as nodes_da3  # noqa: E402
 from comfy.ldm.ace.ace_step15 import AceStepConditionGenerationModel  # noqa: E402
 from comfy.ldm.cogvideo.vae import CausalConv3d  # noqa: E402
 from comfy.ldm.depth_anything_3.camera import CameraDec  # noqa: E402
 from comfy.ldm.depth_anything_3.transform import pose_encoding_to_extri_intri  # noqa: E402
+from comfy.ldm.hidream_o1.conditioning import build_extra_conds  # noqa: E402
+from comfy.ldm.hidream_o1.model import HiDreamO1Transformer, TMS_TOKEN_ID  # noqa: E402
 
 ops = comfy.ops.disable_weight_init
 
@@ -93,3 +97,40 @@ def test_cogvideo_causal_conv_chunks_match_whole(first_chunk):
     first, cache = conv(x[:, :, :first_chunk])
     rest, _ = conv(x[:, :, first_chunk:], cache)
     torch.testing.assert_close(torch.cat([first, rest], dim=2), whole, rtol=0, atol=1e-5)
+
+
+O1_IDS = torch.tensor([[151644, 872, 198, 100, 200, 300, 400, 151645, TMS_TOKEN_ID]])
+
+
+@pytest.fixture
+def o1():
+    return init_weights(HiDreamO1Transformer(
+        device="cpu", dtype=torch.float32, operations=ops,
+        text_config_overrides=dict(vocab_size=151680, hidden_size=16, intermediate_size=16, num_hidden_layers=2, num_attention_heads=1,
+                                   num_key_value_heads=1, head_dim=16, rope_dims=[4, 2, 2]),
+        vision_config_overrides=dict(hidden_size=16, num_heads=1, intermediate_size=16, depth=1, deepstack_visual_indexes=())))
+
+
+def run_o1(model, x, ref_images=None):
+    return model(x, torch.tensor([900.0]), **build_extra_conds(O1_IDS, x, ref_images=ref_images))
+
+
+def test_hidream_o1_weight_change_is_not_hidden_by_prefix_cache(o1):
+    base = comfy.model_base.HiDreamO1.__new__(comfy.model_base.HiDreamO1)
+    torch.nn.Module.__init__(base)
+    base.diffusion_model = o1
+    base.concat_keys = ()
+    base.adm_channels = 0
+    x = torch.randn(1, 3, 64, 64)
+
+    def sample():
+        conds = base.extra_conds(text_input_ids=O1_IDS, noise=x, device=x.device)
+        return o1(x, torch.tensor([900.0]), **{k: v.cond for k, v in conds.items()})
+
+    before = sample()
+    for layer in o1.language_model.layers:
+        layer.self_attn.v_proj.weight.data.mul_(-1.0)
+    after = sample()
+    o1.clear_kv_cache()
+    torch.testing.assert_close(after, run_o1(o1, x), rtol=0, atol=0)
+    assert not torch.equal(after, before)
