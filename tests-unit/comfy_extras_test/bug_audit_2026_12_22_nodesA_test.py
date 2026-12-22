@@ -194,3 +194,13 @@ def test_11_normalize_video_latent_start_without_reference_frames():
     samples[:, :, 4] *= 3
     out = nodes_kandinsky5.NormalizeVideoLatentStart.execute({"samples": samples}, 4, 5).result[0]["samples"]
     assert out.isfinite().all() and not torch.equal(out, samples)
+
+
+@pytest.mark.parametrize("gains", [{"high_gain_dB": 6.0}, {"high_gain_dB": -6.0}, {"mid_gain_dB": 6.0}])
+def test_12_equalizer_skips_bands_above_nyquist(gains):
+    waveform = torch.sin(torch.arange(4000) * 0.3)[None, None] * 0.5
+    settings = {"low_gain_dB": 0.0, "low_freq": 100, "mid_gain_dB": 0.0, "mid_freq": 4000, "mid_q": 0.707, "high_gain_dB": 0.0, "high_freq": 5000, **gains}
+    out = nodes_audio.AudioEqualizer3Band.execute({"waveform": waveform, "sample_rate": 8000}, **settings).result[0]["waveform"]
+    assert torch.equal(out, waveform)
+    out = nodes_audio.AudioEqualizer3Band.execute({"waveform": waveform, "sample_rate": 16000}, **settings).result[0]["waveform"]
+    assert out.isfinite().all() and not torch.equal(out, waveform)
