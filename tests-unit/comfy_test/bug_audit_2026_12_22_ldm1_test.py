@@ -11,6 +11,7 @@ if not torch.cuda.is_available():
 import comfy.ldm.common_dit
 import comfy.ldm.modules.attention as attention_module
 import comfy.ops
+from comfy.ldm.chroma_radiance.model import ChromaRadiance
 from comfy.ldm.flux.model import Flux
 from comfy.ldm.hunyuan3dv2_1.hunyuandit import HunYuanDiTPlain
 from comfy.ldm.hunyuan_video.model import HunyuanVideo
@@ -134,3 +135,19 @@ def test_flux2_index_timestep_zero_guidance_batch_matches_single():
         return model(x[s], timestep[s], context[s], guidance=guidance[s], ref_latents=[ref[s]], ref_latents_method="index_timestep_zero")
 
     torch.testing.assert_close(run(slice(None)), torch.cat([run(slice(0, 1)), run(slice(1, 2))]), rtol=1e-4, atol=1e-5)
+
+
+def test_radiance_x0_residual_uses_unpadded_image():
+    model = fill(ChromaRadiance(dtype=torch.float32, operations=ops, txt_ids_dims=[], vec_in_dim=None, in_channels=3, out_channels=3, context_in_dim=8, hidden_size=32, mlp_ratio=2,
+                                num_heads=2, depth=1, depth_single_blocks=1, axes_dim=[4, 6, 6], theta=10000, patch_size=16, qkv_bias=True, in_dim=64, out_dim=32, hidden_dim=32,
+                                n_layers=1, nerf_hidden_size=16, nerf_mlp_ratio=2, nerf_depth=1, nerf_max_freqs=4, nerf_tile_size=512, nerf_final_head_type="conv",
+                                nerf_embedder_dtype=torch.float32, use_x0=False, use_sequential_txt_ids=False))
+    x = rand(1, 3, 40, 24)
+
+    def run():
+        return model(x, torch.tensor([0.5]), rand(1, 3, 8), guidance=torch.zeros(1))
+
+    x0 = run()
+    model.register_buffer("__x0__", torch.tensor([]))
+
+    torch.testing.assert_close(run(), (x - x0) / 0.5)
