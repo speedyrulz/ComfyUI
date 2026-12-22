@@ -14,6 +14,7 @@ if not torch.cuda.is_available():
 
 from comfy_api_nodes import nodes_bytedance  # noqa: E402
 from comfy_api_nodes import nodes_recraft  # noqa: E402
+from comfy_api_nodes.apis.bytedance import ImageTaskCreationResponse  # noqa: E402
 from comfy_api_nodes.util import upload_helpers  # noqa: E402
 from comfy_api_nodes.util.conversions import image_tensor_pair_to_batch  # noqa: E402
 from comfy_api_nodes.util.conversions import tensor_to_bytesio  # noqa: E402
@@ -108,3 +109,19 @@ def test_image_tensor_pair_to_batch_mixes_rgb_and_rgba(channels):
     for result, image, c in zip(out, images, channels):
         assert torch.allclose(result[..., :c], image[0], atol=1e-6)
         assert c == 4 or (result[..., 3] == 1.0).all()
+
+
+@pytest.mark.parametrize(
+    "node, kwargs",
+    [
+        (nodes_bytedance.ByteDanceSeedreamNode, {"model": "seedream-4-0-250828", "prompt": "p"}),
+        (nodes_bytedance.ByteDanceSeedreamNodeV2, {"model": {"model": "seedream-4-0-250828"}, "prompt": "p"}),
+    ],
+)
+def test_seedream_reports_the_provider_error_when_no_image_comes_back(monkeypatch, node, kwargs):
+    response = ImageTaskCreationResponse(
+        model="seedream", created=1, data=[], error={"code": "Sensitive", "message": "blocked by policy"}
+    )
+    monkeypatch.setattr(nodes_bytedance, "sync_op", returns(response))
+    with pytest.raises(RuntimeError, match="Code: Sensitive, message: blocked by policy"):
+        asyncio.run(node.execute(**kwargs))
