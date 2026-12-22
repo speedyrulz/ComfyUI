@@ -89,6 +89,9 @@ def create_blur_map(x0, attn, sigma=3.0, threshold=1.0):
     return blurred
 
 def gaussian_blur_2d(img, kernel_size, sigma):
+    if sigma == 0:
+        return img
+
     ksize_half = (kernel_size - 1) * 0.5
 
     x = torch.linspace(-ksize_half, ksize_half, steps=kernel_size)
