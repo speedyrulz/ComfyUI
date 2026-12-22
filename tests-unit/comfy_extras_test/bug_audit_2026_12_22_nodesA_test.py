@@ -333,3 +333,23 @@ def test_25_resolution_bucket_separates_video_lengths():
     assert [tuple(x["samples"].shape) for x in out_latents] == [(2, 4, 3, 8, 8), (1, 4, 5, 8, 8)]
     assert out_latents[0]["samples"][:, 0, 0, 0, 0].tolist() == [0.0, 2.0]
     assert out_conds == [["a", "c"], ["b"]]
+
+
+class _AverageModel(torch.nn.Module):
+    def memory_used_forward(self, shape, dtype):
+        return 0
+
+    def extract_features(self, x):
+        return x
+
+    def forward(self, a, b, timestep, cache):
+        return (a + b) / 2
+
+
+def test_26_frame_interpolate_drops_alpha(monkeypatch):
+    monkeypatch.setattr(nodes_frame_interpolation.model_management, "load_models_gpu", lambda *args, **kwargs: None)
+    model = SimpleNamespace(load_device=torch.device("cpu"), model_dtype=lambda: torch.float32, model=_AverageModel())
+    images = torch.rand(2, 8, 8, 4)
+    out = nodes_frame_interpolation.FrameInterpolate.execute(model, images, 2).result[0]
+    rgb = images[..., :3]
+    torch.testing.assert_close(out.float(), torch.stack([rgb[0], rgb.mean(0), rgb[1]]))
