@@ -49,7 +49,7 @@ class SVD_img2vid_Conditioning:
         pixels = comfy.utils.common_upscale(init_image.movedim(-1,1), width, height, "bilinear", "center").movedim(1,-1)
         encode_pixels = pixels[:,:,:,:3]
         if augmentation_level > 0:
-            encode_pixels += torch.randn_like(pixels) * augmentation_level
+            encode_pixels += torch.randn_like(encode_pixels) * augmentation_level
         t = vae.encode(encode_pixels)
         positive = [[pooled, {"motion_bucket_id": motion_bucket_id, "fps": fps, "augmentation_level": augmentation_level, "concat_latent_image": t}]]
         negative = [[torch.zeros_like(pooled), {"motion_bucket_id": motion_bucket_id, "fps": fps, "augmentation_level": augmentation_level, "concat_latent_image": torch.zeros_like(t)}]]

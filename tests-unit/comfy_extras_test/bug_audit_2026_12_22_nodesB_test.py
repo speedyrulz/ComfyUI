@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 import torch
 
@@ -7,6 +9,7 @@ if not torch.cuda.is_available():
     cli_args.cpu = True
 
 from comfy_extras import (  # noqa: E402
+    nodes_video_model,
     nodes_wan,
     nodes_wanmove,
 )
@@ -83,3 +86,15 @@ def test_7_8_visualize_tracks_with_extra_frames_or_alpha(extra_frames, channels)
     out = nodes_wanmove.WanMoveVisualizeTracks.execute(rgba(images) if channels == 4 else images, 4, 4, 0.75, 2, tracks=tracks).args[0]
     assert expected.shape == (4, 32, 32, 3)
     assert torch.equal(out, expected)
+
+
+def test_9_svd_augmentation_drops_alpha():
+    clip_vision = SimpleNamespace(encode_image=lambda image: SimpleNamespace(image_embeds=torch.zeros(1, 8)))
+    image = torch.rand(1, 32, 32, 3)
+    out = []
+    for i in (image, rgba(image)):
+        torch.manual_seed(0)
+        positive = nodes_video_model.SVD_img2vid_Conditioning().encode(clip_vision, i, StubVAE(), 32, 32, 4, 127, 6, 0.1)[0]
+        out.append(positive[0][1]["concat_latent_image"])
+    assert out[0].shape == out[1].shape == (1, 16, 1, 4, 4)
+    assert torch.allclose(out[0], out[1], atol=0.1)
