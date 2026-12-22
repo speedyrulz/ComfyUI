@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import os
+import shutil
 import struct
 import sys
 
@@ -149,3 +150,16 @@ def test_asset_scan_skips_a_name_that_is_not_utf8(tmp_path, monkeypatch):
 
     assert [spec["abs_path"] for spec in specs] == [good]
     assert skipped == 1
+
+
+def test_model_list_survives_a_folder_that_disappears(tmp_path, monkeypatch):
+    kept, external = tmp_path / "kept", tmp_path / "external"
+    for folder, name in ((kept, "a.safetensors"), (external, "b.safetensors")):
+        folder.mkdir()
+        (folder / name).write_bytes(b"x")
+    monkeypatch.setitem(folder_paths.folder_names_and_paths, "audit_models", ([str(kept), str(external)], {".safetensors"}))
+    monkeypatch.setattr(folder_paths, "filename_list_cache", {})
+    assert folder_paths.get_filename_list("audit_models") == ["a.safetensors", "b.safetensors"]
+
+    shutil.rmtree(external)
+    assert folder_paths.get_filename_list("audit_models") == ["a.safetensors"]
