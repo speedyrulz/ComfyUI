@@ -148,7 +148,7 @@ class WanDancerModel(WanModel):
             music_feature = self.music_projection(audio_embed)
 
             music_seq_len = music_feature.shape[1]
-            music_ids = torch.arange(music_seq_len, device=music_feature.device, dtype=music_feature.dtype).reshape(1, -1, 1) # create 1D position IDs
+            music_ids = torch.arange(music_seq_len, device=music_feature.device, dtype=torch.float32).reshape(1, -1, 1) # create 1D position IDs
             music_freqs = self.music_rope_embedder(music_ids).movedim(1, 2)
 
             # apply encoder layers

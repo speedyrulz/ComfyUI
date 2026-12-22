@@ -18,6 +18,7 @@ from comfy.ldm.hunyuan_video.model import HunyuanVideo
 from comfy.ldm.lightricks.vae.causal_video_autoencoder import VideoVAE
 from comfy.ldm.lumina.model import NextDiT
 from comfy.ldm.wan.model_multitalk import SingleStreamMultiAttention, get_attn_map_with_target
+from comfy.ldm.wan.model_wandancer import WanDancerModel
 
 ops = comfy.ops.disable_weight_init
 
@@ -151,3 +152,22 @@ def test_radiance_x0_residual_uses_unpadded_image():
     model.register_buffer("__x0__", torch.tensor([]))
 
     torch.testing.assert_close(run(), (x - x0) / 0.5)
+
+
+class StopHere(Exception):
+    pass
+
+
+def test_wandancer_music_position_ids_are_exact_in_bf16(monkeypatch):
+    model = fill(WanDancerModel(in_dim=4, out_dim=4, dim=48, ffn_dim=32, freq_dim=32, text_dim=8, num_heads=4, num_layers=1, operations=ops, dtype=torch.bfloat16, audio_inject_layers=[0]))
+    seen = []
+
+    def record(ids):
+        seen.append(ids)
+        raise StopHere
+
+    monkeypatch.setattr(model.music_rope_embedder, "forward", record)
+    with pytest.raises(StopHere):
+        model(rand(1, 4, 3, 4, 4).bfloat16(), torch.ones(1), rand(1, 3, 8).bfloat16(), audio_embed=rand(1, 600, 35).bfloat16(), fps=30)
+
+    assert seen[0].flatten().tolist() == list(range(600))
