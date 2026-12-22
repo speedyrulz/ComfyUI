@@ -19,10 +19,10 @@ if not torch.cuda.is_available():
 
 import comfy_api.latest
 import nodes
-from comfy_api.latest import ComfyAPI
+from comfy_api.latest import ComfyAPI, Types
 from comfy_api_nodes import nodes_pixverse
 from comfy_api_nodes.util import svg_layering
-from comfy_extras import nodes_audio
+from comfy_extras import nodes_audio, nodes_mesh_postprocess
 from comfy_extras.nodes_math import MathExpressionNode
 
 
@@ -181,3 +181,23 @@ def test_gapa11_text_to_video_needs_no_input_file():
     placeholder = next(n for n in all_nodes if n["id"] == 322)
     image = nodes.NODE_CLASS_MAPPINGS[placeholder["type"]]().generate(*placeholder["widgets_values"])[0]
     assert image.shape == (1, 512, 512, 3)
+
+
+def _open_edges(faces):
+    edges = torch.cat([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]).sort(dim=1).values
+    return int((edges.unique(dim=0, return_counts=True)[1] == 1).sum())
+
+
+@pytest.mark.parametrize("sign_mode", [{"sign_mode": "udf"}, {"sign_mode": "sdf"}, {"sign_mode": "sdf", "manifold": True}])
+def test_gapb1_remesh_keeps_a_face_on_the_centre_plane(monkeypatch, sign_mode):
+    monkeypatch.setattr(nodes_mesh_postprocess.RemeshMesh, "hidden", SimpleNamespace(unique_id=None))
+    lo, hi = torch.tensor([-0.5, -0.4, -0.4]), torch.tensor([0.5, 0.4, 0.0])
+    corners = torch.tensor([[(i >> k) & 1 for k in range(3)] for i in range(8)])
+    faces = torch.tensor([[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4],
+                          [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]])
+    box = Types.MESH(torch.where(corners == 1, hi, lo)[None], faces[None])
+    out = nodes_mesh_postprocess.RemeshMesh.execute(box, 32, sign_mode, 1.0, 0.0, False, 0, 0.01, 20_000_000).args[0]
+    assert out.faces.shape[1] > 0
+    assert _open_edges(out.faces[0].long()) == 0
+    # udf offsets the surface by one cell
+    assert abs(float(out.vertices[0, :, 2].max())) < 1.2 * 35 / 32 / 32
