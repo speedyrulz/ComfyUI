@@ -12,6 +12,7 @@ import comfy.ldm.common_dit
 import comfy.ldm.modules.attention as attention_module
 import comfy.ops
 from comfy.ldm.hunyuan3dv2_1.hunyuandit import HunYuanDiTPlain
+from comfy.ldm.hunyuan_video.model import HunyuanVideo
 from comfy.ldm.lightricks.vae.causal_video_autoencoder import VideoVAE
 from comfy.ldm.lumina.model import NextDiT
 from comfy.ldm.wan.model_multitalk import SingleStreamMultiAttention, get_attn_map_with_target
@@ -104,3 +105,19 @@ def test_bool_mask_matches_pytorch_attention(monkeypatch, name, queries):
     out = getattr(attention_module, name)(q, k, v, 4, mask=mask)
 
     torch.testing.assert_close(out, attention_module.attention_pytorch(q, k, v, 4, mask=mask), rtol=1e-4, atol=1e-5)
+
+
+@pytest.mark.parametrize("batch", [2, 3])
+def test_hunyuan_video_replace_guidance_batch_matches_single(batch):
+    model = fill(HunyuanVideo(dtype=torch.float32, operations=ops, in_channels=4, out_channels=4, vec_in_dim=6, context_in_dim=8, hidden_size=32, mlp_ratio=2, num_heads=2, depth=1,
+                              depth_single_blocks=1, axes_dim=[4, 6, 6], theta=256, patch_size=[1, 2, 2], qkv_bias=True, guidance_embed=True, byt5=False, meanflow=False,
+                              use_cond_type_embedding=False, vision_in_dim=None, meanflow_sum=False))
+    # default sized weights so the guidance has a visible effect
+    for tensor in model.parameters():
+        tensor.mul_(10)
+    x, context, y, guidance = rand(batch, 4, 2, 4, 4), rand(batch, 3, 8), rand(batch, 6), torch.tensor([1.0, 6.0, 30.0])[:batch]
+
+    def run(s):
+        return model(x[s], torch.full((batch,), 500.0)[s], context[s], y=y[s], guidance=guidance[s], guiding_frame_index=torch.zeros(batch)[s])
+
+    torch.testing.assert_close(run(slice(None)), torch.cat([run(slice(i, i + 1)) for i in range(batch)]), rtol=1e-4, atol=1e-5)

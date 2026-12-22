@@ -350,7 +350,8 @@ class HunyuanVideo(nn.Module):
 
         if self.params.guidance_embed:
             if guidance is not None:
-                vec = vec + self.guidance_in(timestep_embedding(guidance, 256).to(img.dtype))
+                guidance_vec = self.guidance_in(timestep_embedding(guidance, 256).to(img.dtype))
+                vec = vec + (guidance_vec.unsqueeze(1) if vec.ndim == 3 else guidance_vec)
 
         if txt_mask is not None and not torch.is_floating_point(txt_mask):
             txt_mask = (txt_mask - 1).to(img.dtype) * torch.finfo(img.dtype).max
