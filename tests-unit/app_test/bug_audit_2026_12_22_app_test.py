@@ -10,6 +10,7 @@ from fractions import Fraction
 from types import SimpleNamespace
 
 import av
+import numpy as np
 import pytest
 import torch
 from aiohttp import web
@@ -32,7 +33,7 @@ from app.node_replace_manager import NodeReplaceManager
 from app.subgraph_manager import SubgraphManager
 from comfy_api import latest
 from comfy_api.latest import IO, UI
-from comfy_api.latest._input_impl.video_types import VideoFromComponents, VideoFromList
+from comfy_api.latest._input_impl.video_types import VideoFromComponents, VideoFromFile, VideoFromList
 from comfy_api.latest._util import VideoComponents, VideoContainer
 
 
@@ -253,3 +254,46 @@ def test_video_with_surround_audio_can_be_saved(channels, container):
             frames = list(saved.decode(audio=0))
         assert len(frames[0].layout.channels) == channels
         assert sum(frame.samples for frame in frames) == pytest.approx(24000, abs=2400)
+
+
+def write_clip(path, frame_count, first_pts=0, format=None):
+    """Write a 10 fps clip whose frame i has the grey level 4 * i."""
+    with av.open(str(path), "w", format=format) as container:
+        stream = container.add_stream("libx264", rate=10, options={"g": "10", "bf": "0", "sc_threshold": "0"})
+        stream.width = stream.height = 32
+        stream.pix_fmt = "yuv420p"
+        for i in range(frame_count):
+            frame = av.VideoFrame.from_ndarray(np.full((32, 32, 3), i * 4, np.uint8), format="rgb24")
+            frame.pts = first_pts + i
+            frame.time_base = Fraction(1, 10)
+            container.mux(stream.encode(frame))
+        container.mux(stream.encode(None))
+    return VideoFromFile(str(path))
+
+
+def frame_numbers(video):
+    return [round(float(image.mean()) * 255 / 4) for image in video.get_components().images]
+
+
+@pytest.mark.parametrize("outer, inner, expected", [
+    ((2, 3), (1, 0), range(30, 50)),
+    ((2, 3), (1, 1), range(30, 40)),
+    ((2, 3), (1, 9), range(30, 50)),
+    ((2, 3), (-1, 0), range(40, 50)),
+    ((2, 0), (1, 0), range(30, 60)),
+    ((-5, 2), (-1, 0), range(20, 30)),
+    ((-5, 2), (1, 0), range(20, 30)),
+])
+def test_trimming_a_trimmed_file_stays_inside_the_first_trim(tmp_path, outer, inner, expected):
+    trimmed = write_clip(tmp_path / "clip.mp4", 60).as_trimmed(*outer).as_trimmed(*inner, strict_duration=False)
+
+    assert frame_numbers(trimmed) == list(expected)
+    assert trimmed.get_duration() == pytest.approx(len(expected) / 10)
+
+
+def test_strict_trim_of_a_trimmed_file_checks_the_remaining_length(tmp_path):
+    video = write_clip(tmp_path / "clip.mp4", 60)
+
+    assert video.as_trimmed(2, 3).as_trimmed(1, 3) is None
+    assert video.as_trimmed(2, 3).as_trimmed(3, 0) is None
+    assert video.as_trimmed(0, 0.3).as_trimmed(0.1, 0.2).get_duration() == 0.2

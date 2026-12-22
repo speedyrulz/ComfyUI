@@ -1367,13 +1367,26 @@ class VideoFromFile(VideoInput):
     def as_trimmed(
         self, start_time: float = 0, duration: float = 0, strict_duration: bool = True
     ) -> VideoInput | None:
+        requested_duration = duration
+        if self.__start_time or self.__duration:
+            available = self.get_duration()
+            if start_time < 0:
+                start_time = max(available + start_time, 0)
+            available -= start_time
+            if available <= 0:
+                return None
+            outer_start, outer_duration = self.get_active_trim_window()
+            start_time += outer_start
+            # the tolerance keeps a rounding error in `available` from shortening an exact fit
+            if outer_duration and (not duration or duration > available + 1e-6):
+                duration = available
         trimmed = VideoFromFile(
             self.get_stream_source(),
-            start_time=start_time + self.__start_time,
+            start_time=start_time,
             duration=duration,
             crop=self.__crop,
         )
-        if strict_duration and duration and trimmed.get_duration() < duration:
+        if strict_duration and requested_duration and trimmed.get_duration() < requested_duration:
             return None
         return trimmed
 
