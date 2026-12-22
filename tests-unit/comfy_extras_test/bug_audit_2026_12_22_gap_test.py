@@ -1,8 +1,13 @@
+import asyncio
+import importlib.util
 import json
 from pathlib import Path
 
+import aiohttp
 import pytest
 import torch
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
 from comfy.cli_args import args
 
@@ -84,3 +89,42 @@ def test_gapa4_merge_videos_plays_the_second_audio_after_the_first():
 
     out = getattr(nodes_audio, join["type"]).execute(audio("audio1"), audio("audio2"), *join["widgets_values"]).args[0]
     assert torch.equal(out["waveform"], torch.cat([clips["base_video"], clips["second_video"]], dim=2))
+
+
+def test_gapa6_multigpu_benchmark_stops_when_the_server_goes_away():
+    path = Path(__file__).parents[2] / "script_examples" / "multigpu_benchmark.py"
+    spec = importlib.util.spec_from_file_location("multigpu_benchmark", path)
+    benchmark = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(benchmark)
+
+    async def run():
+        queued = asyncio.Event()
+
+        async def ws(request):
+            socket = web.WebSocketResponse()
+            await socket.prepare(request)
+            await queued.wait()
+            await socket.close()
+            return socket
+
+        async def prompt(request):
+            queued.set()
+            return web.json_response({"prompt_id": "p"})
+
+        async def system_stats(request):
+            return web.json_response({"devices": []})
+
+        app = web.Application()
+        app.add_routes([web.get("/ws", ws), web.post("/prompt", prompt), web.get("/system_stats", system_stats)])
+        async with TestServer(app) as test_server, aiohttp.ClientSession() as session:
+            server = benchmark.Server(session, f"{test_server.host}:{test_server.port}")
+            await server.connect()
+
+            # caught inside the task: a SystemExit that leaves one stops the event loop
+            async def lost():
+                with pytest.raises(SystemExit, match="server connection lost"):
+                    await server.run({"1": {"class_type": "X", "inputs": {}}})
+
+            await asyncio.wait_for(lost(), 10)
+
+    asyncio.run(run())

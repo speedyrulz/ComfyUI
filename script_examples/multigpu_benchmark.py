@@ -209,6 +209,7 @@ class Server:
         async for msg in self.ws:
             if msg.type == aiohttp.WSMsgType.TEXT:
                 self.messages.put_nowait(json.loads(msg.data))
+        self.messages.put_nowait(None)
 
     async def get(self, path):
         async with self.session.get(f"http://{self.address}{path}") as r:
@@ -265,6 +266,8 @@ class Server:
                     deadline = None
                     await self.post("/interrupt", {"prompt_id": prompt_id})
                     continue
+                if msg is None:
+                    raise SystemExit(f"{self.address}: server connection lost")
                 data = msg.get("data") or {}
                 if data.get("prompt_id") != prompt_id:
                     continue
