@@ -25,7 +25,7 @@ import nodes
 from comfy_api.latest import ComfyAPI, Types
 from comfy_api_nodes import nodes_pixverse
 from comfy_api_nodes.util import svg_layering
-from comfy_extras import nodes_audio, nodes_mesh_postprocess
+from comfy_extras import nodes_audio, nodes_mesh_postprocess, nodes_sam3d_body
 from comfy_extras.frame_interpolation_models.film_net import FILMNet
 from comfy_extras.mesh3d.postprocess import remesh
 from comfy_extras.nodes_frame_interpolation import FrameInterpolate
@@ -300,3 +300,37 @@ def test_gapb5_camera_applies_when_the_first_frame_is_empty():
     assert late[0] == []
     assert not np.allclose(expected["pred_cam_t"], person["pred_cam_t"])
     np.testing.assert_allclose(late[1][0]["pred_cam_t"], expected["pred_cam_t"])
+
+
+def test_gapb6_sam3d_body_drops_the_alpha_channel(monkeypatch):
+    monkeypatch.setattr(comfy.model_management, "load_model_gpu", lambda model: None)
+    image = torch.tensor([1.0, 0.0, 1.0, 0.0]).expand(1, 64, 48, 4)
+    seen = []
+
+    def detect_batch(images, num_faces=1):
+        seen.extend(images)
+        return [[] for _ in images]
+
+    model = SimpleNamespace(model=SimpleNamespace(face_landmarker=SimpleNamespace(detect_batch=detect_batch)))
+    pose = {"frames": [[{"bbox": np.array([0, 0, 48, 64.0]), "pred_keypoints_2d": np.zeros((70, 2), np.float32)}]], "faces": None, "image_size": (64, 48)}
+    nodes_sam3d_body.SAM3DBody_FaceExpression.execute(model, pose, image)
+    assert seen and all(crop.shape[-1] == 3 and (crop == [255, 0, 255]).all() for crop in seen)
+
+
+def test_gapb6_sam3d_body_predict_drops_the_alpha_channel(monkeypatch):
+    monkeypatch.setattr(comfy.model_management, "load_models_gpu", lambda *args, **kwargs: None)
+    monkeypatch.setattr(nodes_sam3d_body, "compute_canonical_colors", lambda model: None)
+    monkeypatch.setattr(nodes_sam3d_body, "compute_hand_vert_mask", lambda model: None)
+
+    seen = []
+
+    def run_batched_frames(model, frames, *args, **kwargs):
+        seen.extend(frames)
+        return [[] for _ in frames]
+
+    monkeypatch.setattr(nodes_sam3d_body, "run_batched_frames", run_batched_frames)
+    inner = SimpleNamespace(image_size=(512, 512), memory_used_forward=lambda *args: 0, head_pose=SimpleNamespace(faces_np=lambda: None))
+    image = torch.tensor([1.0, 0.0, 1.0, 0.0]).expand(2, 64, 48, 4)
+    nodes_sam3d_body.SAM3DBody_Predict.execute(SimpleNamespace(model=inner), image)
+    assert [tuple(frame.shape) for frame in seen] == [(64, 48, 3)] * 2
+    assert all((frame == torch.tensor([255, 0, 255])).all() for frame in seen)
