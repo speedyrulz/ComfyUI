@@ -57,7 +57,7 @@ class CausalConv3d(nn.Module):
                     out = F.conv3d(x, w2d, b,
                                    self.conv.stride, self.conv.padding,
                                    self.conv.dilation, self.conv.groups)
-                    return out, None
+                    return out, x.expand(-1, -1, kernel_t - 1, -1, -1)
                 cached = [conv_cache] if conv_cache is not None else [x[:, :, :1]] * (kernel_t - 1)
                 x = torch.cat(cached + [x], dim=2)
             conv_cache = x[:, :, -self.time_kernel_size + 1:].clone() if self.time_kernel_size > 1 else None

@@ -12,6 +12,7 @@ if not torch.cuda.is_available():
 import comfy.ops  # noqa: E402
 import comfy_extras.nodes_depth_anything_3 as nodes_da3  # noqa: E402
 from comfy.ldm.ace.ace_step15 import AceStepConditionGenerationModel  # noqa: E402
+from comfy.ldm.cogvideo.vae import CausalConv3d  # noqa: E402
 from comfy.ldm.depth_anything_3.camera import CameraDec  # noqa: E402
 from comfy.ldm.depth_anything_3.transform import pose_encoding_to_extri_intri  # noqa: E402
 
@@ -82,3 +83,13 @@ def test_da3_camera_decoder_native_half_precision(dtype):
     assert out.shape == (1, 2, 9)
     assert out.dtype == torch.float32
     torch.testing.assert_close(out, reference(feat))
+
+
+@pytest.mark.parametrize("first_chunk", [1, 2])
+def test_cogvideo_causal_conv_chunks_match_whole(first_chunk):
+    conv = init_weights(CausalConv3d(4, 4, 3, pad_mode="first"))
+    x = torch.randn(1, 4, 9, 4, 4)
+    whole, _ = conv(x)
+    first, cache = conv(x[:, :, :first_chunk])
+    rest, _ = conv(x[:, :, first_chunk:], cache)
+    torch.testing.assert_close(torch.cat([first, rest], dim=2), whole, rtol=0, atol=1e-5)
