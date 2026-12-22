@@ -185,7 +185,7 @@ def test_node_is_registered_with_a_loadable_schema():
 
     A bad io.Schema keyword only surfaces when the node is registered, and a node left
     out of the extension list simply does not exist in ComfyUI. The strength cap is
-    asserted here too.
+    part of that schema.
     """
     schema = nodes_lt.LTXVAddLatentGuide.define_schema()
     inputs = {inp.id: inp for inp in schema.inputs}

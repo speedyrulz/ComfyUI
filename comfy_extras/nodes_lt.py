@@ -570,10 +570,7 @@ class LTXVAddLatentGuide(io.ComfyNode):
                     min=0.0,
                     max=1.0,
                     step=0.01,
-                    tooltip="Capped at 1.0. A dilated guide marks its padding positions with a "
-                            "negative denoise mask so the model drops them; above 1.0 the kept "
-                            "positions would go negative too and the whole guide would be dropped. "
-                            "Amplify beyond 1.0 with attention_mask instead.",
+                    tooltip="Capped at 1.0. Amplify beyond 1.0 with attention_mask instead.",
                 ),
                 io.Mask.Input(
                     "attention_mask",
