@@ -310,3 +310,9 @@ def test_22_resize_and_pad_size(size, target, padding):
     out = nodes_images.ResizeAndPadImage.execute(torch.zeros(1, *size, 3), target[1], target[0], "white", "bilinear").result[0]
     assert out.shape == (1, *target, 3)
     assert (out == 1.0).all(-1).sum() == padding
+
+
+@pytest.mark.parametrize("node, frames", [(nodes_cosmos.CosmosImageToVideoLatent, 2), (nodes_cosmos.CosmosPredict2ImageToVideoLatent, 3)])
+def test_23_cosmos_batch_size_without_images(node, frames):
+    out = node.execute(None, 16, 16, 9, 3).result[0]
+    assert out["samples"].shape == (3, 16, frames, 2, 2)

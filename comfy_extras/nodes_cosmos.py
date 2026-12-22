@@ -64,7 +64,7 @@ class CosmosImageToVideoLatent(io.ComfyNode):
         latent = torch.zeros([1, 16, ((length - 1) // 8) + 1, height // 8, width // 8], device=comfy.model_management.intermediate_device())
         if start_image is None and end_image is None:
             out_latent = {}
-            out_latent["samples"] = latent
+            out_latent["samples"] = latent.repeat((batch_size, ) + (1,) * (latent.ndim - 1))
             return io.NodeOutput(out_latent)
 
         mask = torch.ones([latent.shape[0], 1, ((length - 1) // 8) + 1, latent.shape[-2], latent.shape[-1]], device=comfy.model_management.intermediate_device())
@@ -107,7 +107,7 @@ class CosmosPredict2ImageToVideoLatent(io.ComfyNode):
         latent = torch.zeros([1, 16, ((length - 1) // 4) + 1, height // 8, width // 8], device=comfy.model_management.intermediate_device())
         if start_image is None and end_image is None:
             out_latent = {}
-            out_latent["samples"] = latent
+            out_latent["samples"] = latent.repeat((batch_size, ) + (1,) * (latent.ndim - 1))
             return io.NodeOutput(out_latent)
 
         mask = torch.ones([latent.shape[0], 1, ((length - 1) // 4) + 1, latent.shape[-2], latent.shape[-1]], device=comfy.model_management.intermediate_device())
