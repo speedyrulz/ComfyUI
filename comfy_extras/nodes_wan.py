@@ -1173,7 +1173,7 @@ class WanAnimateToVideo(io.ComfyNode):
             continue_motion = continue_motion[-continue_motion_max_frames:]
             video_frame_offset -= continue_motion.shape[0]
             video_frame_offset = max(0, video_frame_offset)
-            continue_motion = comfy.utils.common_upscale(continue_motion[-length:].movedim(-1, 1), width, height, "area", "center").movedim(1, -1)
+            continue_motion = comfy.utils.common_upscale(continue_motion[-length:, :, :, :3].movedim(-1, 1), width, height, "area", "center").movedim(1, -1)
             image = torch.ones((length, height, width, continue_motion.shape[-1]), device=continue_motion.device, dtype=continue_motion.dtype) * 0.5
             image[:continue_motion.shape[0]] = continue_motion
             ref_motion_latent_length += ((continue_motion.shape[0] - 1) // 4) + 1
@@ -1210,7 +1210,7 @@ class WanAnimateToVideo(io.ComfyNode):
                 face_video = face_video[video_frame_offset:]
 
         if face_video is not None:
-            face_video = comfy.utils.common_upscale(face_video[:length].movedim(-1, 1), 512, 512, "area", "center") * 2.0 - 1.0
+            face_video = comfy.utils.common_upscale(face_video[:length, :, :, :3].movedim(-1, 1), 512, 512, "area", "center") * 2.0 - 1.0
             face_video = face_video.movedim(0, 1).unsqueeze(0)
             positive = node_helpers.conditioning_set_values(positive, {"face_video_pixels": face_video})
             negative = node_helpers.conditioning_set_values(negative, {"face_video_pixels": face_video * 0.0 - 1.0})
@@ -1219,7 +1219,7 @@ class WanAnimateToVideo(io.ComfyNode):
         if background_video is not None:
             if background_video.shape[0] > video_frame_offset:
                 background_video = background_video[video_frame_offset:]
-                background_video = comfy.utils.common_upscale(background_video[:length].movedim(-1, 1), width, height, "area", "center").movedim(1, -1)
+                background_video = comfy.utils.common_upscale(background_video[:length, :, :, :3].movedim(-1, 1), width, height, "area", "center").movedim(1, -1)
                 if background_video.shape[0] > ref_images_num:
                     image[ref_images_num:background_video.shape[0]] = background_video[ref_images_num:]
 

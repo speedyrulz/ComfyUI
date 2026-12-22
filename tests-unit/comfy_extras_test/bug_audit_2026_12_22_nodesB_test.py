@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from comfy.cli_args import args as cli_args
@@ -49,3 +50,13 @@ def test_3_sound_to_video_drops_ref_motion_alpha():
     motion = torch.rand(5, 32, 32, 3)
     rgb, alpha = [nodes_wan.WanSoundImageToVideo.execute(cond(), cond(), StubVAE(), 32, 32, 9, 1, ref_motion=m).args[0][0][1]["reference_motion"] for m in (motion, rgba(motion))]
     assert torch.equal(rgb, alpha)
+
+
+@pytest.mark.parametrize("with_alpha", (("background_video",), ("face_video",), ("continue_motion",)))
+def test_4_animate_drops_video_alpha(with_alpha):
+    videos = {name: torch.rand(9, 32, 32, 3) for name in ("background_video", "face_video", "continue_motion")}
+    mixed = {name: rgba(video) if name in with_alpha else video for name, video in videos.items()}
+    rgb, alpha = [nodes_wan.WanAnimateToVideo.execute(cond(), cond(), StubVAE(), 32, 32, 13, 1, 5, 5, **v).args[0][0][1] for v in (videos, mixed)]
+    assert alpha["face_video_pixels"].shape == (1, 3, 9, 512, 512)
+    assert torch.equal(rgb["face_video_pixels"], alpha["face_video_pixels"])
+    assert torch.equal(rgb["concat_latent_image"], alpha["concat_latent_image"])
