@@ -159,3 +159,28 @@ def test_9_replace_video_latent_frames_keeps_destination_mask():
     assert out["noise_mask"] is mask
     assert out["samples"][0, 0, :, 0, 0].tolist() == [0, 0, 1, 0, 0]
     assert "noise_mask" not in nodes_latent.ReplaceVideoLatentFrames.execute({"samples": destination["samples"]}, 2, source).result[0]
+
+
+class _VideoVAE:
+    """Each latent frame holds the value of the first pixel frame of its group."""
+    def __init__(self, temporal, spatial=8, channels=16):
+        self.downscale_index_formula = (temporal, spatial, spatial)
+        self.channels = channels
+
+    def encode(self, pixels):
+        temporal, spatial, _ = self.downscale_index_formula
+        self.encoded = pixels
+        return pixels[None, None, ::temporal, ::spatial, ::spatial, 0].repeat(1, self.channels, 1, 1, 1)
+
+
+@pytest.mark.parametrize("node, temporal", [(nodes_cosmos.CosmosPredict2ImageToVideoLatent, 4), (nodes_cosmos.CosmosImageToVideoLatent, 8)])
+def test_10_cosmos_holds_every_latent_frame_of_a_clip(node, temporal):
+    for held in (1, 2, 3):
+        clip = torch.arange(1, (held - 1) * temporal + 2)[:, None, None, None].expand(-1, 16, 16, 3) / 100
+        expected = clip[::temporal, 0, 0, 0]
+        start = node.execute(_VideoVAE(temporal), 16, 16, 6 * temporal + 1, 1, start_image=clip).result[0]
+        assert start["noise_mask"][0, 0, :, 0, 0].tolist() == [0.0] * held + [1.0] * (7 - held)
+        torch.testing.assert_close(start["samples"][0, 0, :held, 0, 0], expected)
+        end = node.execute(_VideoVAE(temporal), 16, 16, 6 * temporal + 1, 1, end_image=clip).result[0]
+        assert end["noise_mask"][0, 0, :, 0, 0].tolist() == [1.0] * (7 - held) + [0.0] * held
+        torch.testing.assert_close(end["samples"][0, 0, -held:, 0, 0], expected)

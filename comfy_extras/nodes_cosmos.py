@@ -30,13 +30,13 @@ class EmptyCosmosLatentVideo(io.ComfyNode):
         return io.NodeOutput({"samples": latent})
 
 
-def vae_encode_with_padding(vae, image, width, height, length, padding=0):
+def vae_encode_with_padding(vae, image, width, height, length, padding=0, temporal_compression=8):
     pixels = comfy.utils.common_upscale(image[..., :3].movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
     pixel_len = min(pixels.shape[0], length)
-    padded_length = min(length, (((pixel_len - 1) // 8) + 1 + padding) * 8 - 7)
+    padded_length = min(length, ((pixel_len - 1) // temporal_compression + padding) * temporal_compression + 1)
     padded_pixels = torch.ones((padded_length, height, width, 3)) * 0.5
     padded_pixels[:pixel_len] = pixels[:pixel_len]
-    latent_len = ((pixel_len - 1) // 8) + 1
+    latent_len = ((pixel_len - 1) // temporal_compression) + 1
     latent_temp = vae.encode(padded_pixels)
     return latent_temp[:, :, :latent_len]
 
@@ -113,12 +113,12 @@ class CosmosPredict2ImageToVideoLatent(io.ComfyNode):
         mask = torch.ones([latent.shape[0], 1, ((length - 1) // 4) + 1, latent.shape[-2], latent.shape[-1]], device=comfy.model_management.intermediate_device())
 
         if start_image is not None:
-            latent_temp = vae_encode_with_padding(vae, start_image, width, height, length, padding=1)
+            latent_temp = vae_encode_with_padding(vae, start_image, width, height, length, padding=1, temporal_compression=4)
             latent[:, :, :latent_temp.shape[-3]] = latent_temp
             mask[:, :, :latent_temp.shape[-3]] *= 0.0
 
         if end_image is not None:
-            latent_temp = vae_encode_with_padding(vae, end_image, width, height, length, padding=0)
+            latent_temp = vae_encode_with_padding(vae, end_image, width, height, length, padding=0, temporal_compression=4)
             latent[:, :, -latent_temp.shape[-3]:] = latent_temp
             mask[:, :, -latent_temp.shape[-3]:] *= 0.0
 
