@@ -157,3 +157,30 @@ def test_exec_5_v3_node_blocks_downstream_nodes(register, monkeypatch, is_async,
     assert run.success, errors(run)
     assert ran == ["free"]
     assert [data["exception_message"] for event, data in executor.server.sent if event == "execution_error"] == reported
+
+
+def test_exec_6_failed_prompt_cancels_its_async_nodes(register):
+    log = []
+
+    async def slow(self):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            log.append("cancelled")
+            raise
+
+    async def bad(self):
+        await asyncio.sleep(0.01)
+        raise RuntimeError("boom")
+
+    register("Slow", slow, output=True)
+    register("Bad", bad, output=True)
+
+    async def run():
+        result = await make_executor().execute_async(
+            {"1": {"class_type": "Slow", "inputs": {}}, "2": {"class_type": "Bad", "inputs": {}}}, "prompt", {}, ["1", "2"])
+        return result, list(log)  # before asyncio.run cancels what is left
+
+    result, log_at_end = asyncio.run(run())
+    assert [error.strip() for error in errors(result)] == ["boom"]
+    assert log_at_end == ["cancelled"]

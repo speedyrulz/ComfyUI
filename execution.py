@@ -945,6 +945,11 @@ class PromptExecutor:
                 if comfy.model_management.DISABLE_SMART_MEMORY:
                     comfy.model_management.unload_all_models()
         finally:
+            # The event loop outlives this prompt, so its unfinished async nodes would keep running
+            tasks = [r for results in run.pending_async_nodes.values() for r in results if isinstance(r, asyncio.Task)]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             self.runs.remove(run)
             for cache in self.caches.all:
                 cache.end_prompt()
