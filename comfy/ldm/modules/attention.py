@@ -386,6 +386,8 @@ def attention_sub_quad(query, key, value, heads, mask=None, attn_precision=None,
         query_chunk_size = 512
 
     if mask is not None:
+        if mask.dtype == torch.bool:
+            mask = torch.zeros_like(mask, dtype=query.dtype).masked_fill_(~mask, -torch.finfo(query.dtype).max)
         if len(mask.shape) == 2:
             bs = 1
         else:
@@ -463,6 +465,8 @@ def attention_split(q, k, v, heads, mask=None, attn_precision=None, skip_reshape
                             f'Need: {mem_required/64/gb:0.1f}GB free, Have:{mem_free_total/gb:0.1f}GB free')
 
     if mask is not None:
+        if mask.dtype == torch.bool:
+            mask = torch.zeros_like(mask, dtype=q.dtype).masked_fill_(~mask, -torch.finfo(q.dtype).max)
         if len(mask.shape) == 2:
             bs = 1
         else:
@@ -570,6 +574,8 @@ def attention_xformers(q, k, v, heads, mask=None, attn_precision=None, skip_resh
         q, k, v = _reshape_qkv_to_heads(q, k, v, b, heads, dim_head, kwargs.get("enable_gqa", False))
 
     if mask is not None:
+        if mask.dtype == torch.bool:
+            mask = torch.zeros_like(mask, dtype=q.dtype).masked_fill_(~mask, -torch.finfo(q.dtype).max)
         # add a singleton batch dimension
         if mask.ndim == 2:
             mask = mask.unsqueeze(0)

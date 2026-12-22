@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 import torch
 
@@ -7,6 +9,7 @@ if not torch.cuda.is_available():
     cli_args.cpu = True
 
 import comfy.ldm.common_dit
+import comfy.ldm.modules.attention as attention_module
 import comfy.ops
 from comfy.ldm.hunyuan3dv2_1.hunyuandit import HunYuanDiTPlain
 from comfy.ldm.lightricks.vae.causal_video_autoencoder import VideoVAE
@@ -81,3 +84,23 @@ def test_hunyuan3d_2_1_batch_matches_single(batch):
     out = model(x, t, context)
 
     torch.testing.assert_close(out, torch.cat([model(x[i:i + 1], t[i:i + 1], context[i:i + 1]) for i in range(batch)]), rtol=1e-4, atol=1e-6)
+
+
+def fake_xformers_attention(q, k, v, attn_bias=None, scale=None):
+    assert attn_bias.dtype == q.dtype
+    q, k, v = (t.transpose(1, 2) for t in (q, k, v))
+    return torch.nn.functional.scaled_dot_product_attention(q, k, v, attn_mask=attn_bias, scale=scale).transpose(1, 2)
+
+
+@pytest.mark.parametrize("queries", [1, 6])
+@pytest.mark.parametrize("name", ["attention_sub_quad", "attention_split", "attention_xformers"])
+def test_bool_mask_matches_pytorch_attention(monkeypatch, name, queries):
+    monkeypatch.setattr(attention_module, "xformers", SimpleNamespace(ops=SimpleNamespace(memory_efficient_attention=fake_xformers_attention)), raising=False)
+    monkeypatch.setattr(attention_module, "BROKEN_XFORMERS", False)
+    q, k, v = (rand(2, 6, 32, seed=seed) for seed in (1, 2, 3))
+    mask = torch.ones(2, 1, queries, 6, dtype=torch.bool)
+    mask[1, ..., 3:] = False
+
+    out = getattr(attention_module, name)(q, k, v, 4, mask=mask)
+
+    torch.testing.assert_close(out, attention_module.attention_pytorch(q, k, v, 4, mask=mask), rtol=1e-4, atol=1e-5)
