@@ -184,3 +184,13 @@ def test_10_cosmos_holds_every_latent_frame_of_a_clip(node, temporal):
         end = node.execute(_VideoVAE(temporal), 16, 16, 6 * temporal + 1, 1, end_image=clip).result[0]
         assert end["noise_mask"][0, 0, :, 0, 0].tolist() == [1.0] * (7 - held) + [0.0] * held
         torch.testing.assert_close(end["samples"][0, 0, -held:, 0, 0], expected)
+
+
+def test_11_normalize_video_latent_start_without_reference_frames():
+    samples = torch.rand(1, 4, 5, 4, 4)
+    for frames in (1, 2, 4):
+        out = nodes_kandinsky5.NormalizeVideoLatentStart.execute({"samples": samples[:, :, :frames]}, 4, 5).result[0]["samples"]
+        assert torch.equal(out, samples[:, :, :frames])
+    samples[:, :, 4] *= 3
+    out = nodes_kandinsky5.NormalizeVideoLatentStart.execute({"samples": samples}, 4, 5).result[0]["samples"]
+    assert out.isfinite().all() and not torch.equal(out, samples)
