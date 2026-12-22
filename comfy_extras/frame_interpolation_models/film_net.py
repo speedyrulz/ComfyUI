@@ -226,8 +226,9 @@ class FILMNet(nn.Module):
 
     def forward(self, img0, img1, timestep=0.5, cache=None):
         # FILM uses a scalar timestep per batch element (spatially-varying timesteps not supported)
-        t = timestep.mean(dim=(1, 2, 3)).item() if isinstance(timestep, torch.Tensor) else timestep
-        return self.forward_multi_timestep(img0, img1, [t], cache=cache)
+        if isinstance(timestep, torch.Tensor):  # a batch is one image pair expanded over its timesteps
+            return self.forward_multi_timestep(img0[:1], img1[:1], timestep.mean(dim=(1, 2, 3)).tolist(), cache=cache)
+        return self.forward_multi_timestep(img0, img1, [timestep], cache=cache)
 
     def forward_multi_timestep(self, img0, img1, timesteps, cache=None):
         """Compute flow once, synthesize at multiple timesteps. Expects batch=1 inputs."""

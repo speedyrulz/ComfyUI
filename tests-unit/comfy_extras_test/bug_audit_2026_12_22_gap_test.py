@@ -17,12 +17,15 @@ from comfy.cli_args import args
 if not torch.cuda.is_available():
     args.cpu = True
 
+import comfy.model_management
 import comfy_api.latest
 import nodes
 from comfy_api.latest import ComfyAPI, Types
 from comfy_api_nodes import nodes_pixverse
 from comfy_api_nodes.util import svg_layering
 from comfy_extras import nodes_audio, nodes_mesh_postprocess
+from comfy_extras.frame_interpolation_models.film_net import FILMNet
+from comfy_extras.nodes_frame_interpolation import FrameInterpolate
 from comfy_extras.nodes_math import MathExpressionNode
 
 
@@ -201,3 +204,28 @@ def test_gapb1_remesh_keeps_a_face_on_the_centre_plane(monkeypatch, sign_mode):
     assert _open_edges(out.faces[0].long()) == 0
     # udf offsets the surface by one cell
     assert abs(float(out.vertices[0, :, 2].max())) < 1.2 * 35 / 32 / 32
+
+
+@pytest.mark.parametrize("ooms", [1, 2])
+def test_gapb2_film_recovers_from_out_of_memory(monkeypatch, ooms):
+    generator = torch.Generator().manual_seed(0)
+    net = FILMNet(filters=4, flow_filters=(8, 8, 8, 8)).eval()
+    for p in net.parameters():
+        p.data.normal_(std=0.02, generator=generator)
+    model = SimpleNamespace(load_device=torch.device("cpu"), model=net, model_dtype=lambda: torch.float32)
+    monkeypatch.setattr(comfy.model_management, "load_models_gpu", lambda *args, **kwargs: None)
+    images = torch.rand(2, 64, 64, 3, generator=generator)
+    with torch.no_grad():
+        expected = FrameInterpolate.execute(model, images, 4).args[0]
+        real, batches = net.forward_multi_timestep, []
+
+        def forward(img0, img1, timesteps, cache=None):
+            batches.append(len(timesteps))
+            if len(batches) <= ooms:
+                raise comfy.model_management.OOM_EXCEPTION("simulated")
+            return real(img0, img1, timesteps, cache=cache)
+
+        monkeypatch.setattr(net, "forward_multi_timestep", forward)
+        out = FrameInterpolate.execute(model, images, 4).args[0]
+    assert batches == {1: [3, 3], 2: [3, 3, 1, 1, 1]}[ooms]
+    torch.testing.assert_close(out, expected)
