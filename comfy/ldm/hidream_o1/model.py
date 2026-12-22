@@ -14,6 +14,7 @@ import einops
 import torch
 import torch.nn as nn
 
+import comfy.ldm.common_dit
 import comfy.patcher_extension
 from comfy.ldm.modules.attention import ComfyAttention
 from comfy.ldm.modules.diffusionmodules.mmdit import TimestepEmbedder
@@ -151,7 +152,8 @@ class HiDreamO1Transformer(nn.Module):
             raise ValueError("HiDreamO1Transformer requires input_ids and position_ids in conditioning")
 
         B, _, H, W = x.shape
-        h_p, w_p = H // self.patch_size, W // self.patch_size
+        x = comfy.ldm.common_dit.pad_to_patch_size(x, (self.patch_size, self.patch_size))
+        h_p, w_p = x.shape[-2] // self.patch_size, x.shape[-1] // self.patch_size
         tgt_image_len = h_p * w_p
 
         z = einops.rearrange(
@@ -307,4 +309,4 @@ class HiDreamO1Transformer(nn.Module):
             x_pred_tgt, 'B (H W) (C p1 p2) -> B C (H p1) (W p2)',
             H=h_p, W=w_p, p1=self.patch_size, p2=self.patch_size,
         )
-        return (x.float() - x_pred_img.float()) / sigma.view(B, 1, 1, 1).clamp_min(1e-3)
+        return ((x.float() - x_pred_img.float()) / sigma.view(B, 1, 1, 1).clamp_min(1e-3))[:, :, :H, :W]

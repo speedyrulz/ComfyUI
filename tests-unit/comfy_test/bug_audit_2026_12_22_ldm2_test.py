@@ -190,3 +190,12 @@ def test_pixart_odd_latent_size(height, width):
     padded = F.pad(x, (0, width % 2, 0, height % 2), mode="circular")
     expected = model(padded, timestep, context)[:, :, :height, :width]
     torch.testing.assert_close(model(x, timestep, context), expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("height,width", [(72, 64), (64, 40)])
+def test_hidream_o1_size_not_multiple_of_32(o1, height, width):
+    x = torch.randn(1, 3, height, width)
+    padded = F.pad(x, (0, -width % 32, 0, -height % 32), mode="circular")
+    out = run_o1(o1, x)
+    o1.clear_kv_cache()
+    torch.testing.assert_close(out, run_o1(o1, padded)[:, :, :height, :width], rtol=0, atol=0)

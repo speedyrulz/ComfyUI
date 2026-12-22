@@ -132,7 +132,7 @@ def build_extra_conds(
         text_input_ids = text_input_ids.expand(B, -1)
 
     H, W = noise.shape[-2], noise.shape[-1]
-    h_p, w_p = H // target_patch_size, W // target_patch_size
+    h_p, w_p = -(-H // target_patch_size), -(-W // target_patch_size)
     image_len = h_p * w_p
     image_grid_thw_tgt = torch.tensor(
         [[1, h_p, w_p]], dtype=torch.long, device=text_input_ids.device,
