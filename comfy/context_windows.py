@@ -552,7 +552,7 @@ class IndexListContextHandler(ContextHandlerABC):
                                     new_cond_item[cond_key] = cond_value._copy_with(window.get_tensor(cond_value.cond, device, retain_index_list=self.cond_retain_index_list))
                             elif cond_key == "num_video_frames": # for SVD
                                 new_cond_item[cond_key] = cond_value._copy_with(cond_value.cond)
-                                new_cond_item[cond_key].cond = window.context_length
+                                new_cond_item[cond_key].cond = window.context_length + (1 if getattr(window, 'causal_anchor_index', None) is not None else 0)
                         resized_actual_cond[key] = new_cond_item
                     else:
                         resized_actual_cond[key] = cond_item

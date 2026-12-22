@@ -168,3 +168,11 @@ def test_core10_strided_window_that_fits_is_kept():
 def test_core11_overlap_not_below_length(schedule, overlap):
     x, out, _ = run_windows(schedule, 8, overlap, 1, 20)
     assert torch.allclose(out, x)
+
+
+@pytest.mark.parametrize("causal_window_fix, expected", [(True, [14, 15, 15]), (False, [14, 14, 14])])
+def test_core12_svd_frame_count_includes_causal_anchor(causal_window_fix, expected):
+    conds = {"num_video_frames": comfy.conds.CONDConstant(25)}
+    _, _, calls = run_windows(cw.ContextSchedules.STATIC_STANDARD, 14, 4, 1, 25, dim=0, conds=conds, causal_window_fix=causal_window_fix)
+    assert [x.shape[0] for x, _ in calls] == expected
+    assert [c["num_video_frames"].cond for _, c in calls] == expected
