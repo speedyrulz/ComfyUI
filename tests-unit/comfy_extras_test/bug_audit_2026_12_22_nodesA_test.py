@@ -299,3 +299,14 @@ def test_21_image_stitch_keeps_same_size_image(direction, height, width):
     image1, image2 = torch.randint(0, 256, (2, 1, height, width, 3)) / 255.0
     out = nodes_images.ImageStitch.execute(image1, direction, True, 0, "white", image2).result[0]
     torch.testing.assert_close(out, torch.cat([image1, image2], dim=2 if direction == "right" else 1), atol=1 / 255, rtol=0)
+
+
+@pytest.mark.parametrize("size, target, padding", [
+    ((11, 11), (15, 15), 0),  # exact fit
+    ((100, 1), (50, 50), 50 * 49),  # thin, one column stays
+    ((10, 20), (15, 15), 15 * 8),  # 15 x 7.5 is still cut down to 7 rows
+])
+def test_22_resize_and_pad_size(size, target, padding):
+    out = nodes_images.ResizeAndPadImage.execute(torch.zeros(1, *size, 3), target[1], target[0], "white", "bilinear").result[0]
+    assert out.shape == (1, *target, 3)
+    assert (out == 1.0).all(-1).sum() == padding

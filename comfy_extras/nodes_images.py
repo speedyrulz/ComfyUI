@@ -620,12 +620,8 @@ class ResizeAndPadImage(IO.ComfyNode):
     def execute(cls, image, target_width, target_height, padding_color, interpolation) -> IO.NodeOutput:
         batch_size, orig_height, orig_width, channels = image.shape
 
-        scale_w = target_width / orig_width
-        scale_h = target_height / orig_height
-        scale = min(scale_w, scale_h)
-
-        new_width = int(orig_width * scale)
-        new_height = int(orig_height * scale)
+        new_width = max(1, min(target_width, orig_width * target_height // orig_height))
+        new_height = max(1, min(target_height, orig_height * target_width // orig_width))
 
         image_permuted = image.permute(0, 3, 1, 2)
 
