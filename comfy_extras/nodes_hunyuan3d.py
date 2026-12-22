@@ -237,9 +237,9 @@ def voxel_to_mesh_surfnet(voxels, threshold=0.5, device=None):
 
     padded = torch.nn.functional.pad(voxels, (1, 1, 1, 1, 1, 1), 'constant', 0)
     z, y, x = torch.meshgrid(
-        torch.arange(D, device=device),
-        torch.arange(H, device=device),
-        torch.arange(W, device=device),
+        torch.arange(D + 1, device=device),
+        torch.arange(H + 1, device=device),
+        torch.arange(W + 1, device=device),
         indexing='ij'
     )
     cell_positions = torch.stack([z.flatten(), y.flatten(), x.flatten()], dim=1)

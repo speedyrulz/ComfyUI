@@ -282,3 +282,13 @@ def _surface_net(size, start, stop):
 def test_19_surface_net_single_voxel():
     vertices, faces, closed = _surface_net(5, 2, 3)
     assert vertices.shape == (8, 3) and faces.shape == (12, 3) and closed
+
+
+def test_20_surface_net_is_closed_at_both_grid_edges():
+    near, near_faces, near_closed = _surface_net(6, 0, 3)
+    far, far_faces, far_closed = _surface_net(6, 3, 6)
+    assert near_closed and far_closed
+    assert near.shape == far.shape and near_faces.shape == far_faces.shape
+    # Three voxels further along each axis is one unit in the -1..1 output range.
+    torch.testing.assert_close(far.min(0).values, near.min(0).values + 1.0)
+    torch.testing.assert_close(far.max(0).values, near.max(0).values + 1.0)
