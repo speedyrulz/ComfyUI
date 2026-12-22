@@ -1,4 +1,5 @@
 import os
+import re
 import time
 import mimetypes
 import logging
@@ -527,11 +528,14 @@ def get_filename_list(folder_name: str) -> list[str]:
     return list(out[0])
 
 def get_save_image_path(filename_prefix: str, output_dir: str, image_width=0, image_height=0) -> tuple[str, str, int, str, str]:
-    def map_filename(filename: str) -> tuple[int, str]:
-        prefix_len = len(os.path.basename(filename_prefix))
-        prefix = filename[:prefix_len + 1]
+    def map_filename(existing: str) -> tuple[int, str]:
+        if "%batch_num%" in filename:  # savers fill this in after the counter is chosen
+            batch_pattern = re.escape(filename).replace("%batch_num%", r"\d+") + "(?=_)"
+            existing = re.sub("^" + batch_pattern, lambda m: filename, existing, flags=re.IGNORECASE)
+        prefix_len = len(filename)
+        prefix = existing[:prefix_len + 1]
         try:
-            remainder = filename[prefix_len + 1:]
+            remainder = existing[prefix_len + 1:]
             base_remainder = remainder.split('.')[0]
             digits = int(base_remainder.split('_')[0])
         except:

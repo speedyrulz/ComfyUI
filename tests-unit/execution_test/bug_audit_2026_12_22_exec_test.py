@@ -1,0 +1,89 @@
+import asyncio
+import io
+import json
+import os
+from unittest.mock import MagicMock
+
+import pytest
+import torch
+from aiohttp import FormData
+from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
+
+from comfy.cli_args import args
+
+if not torch.cuda.is_available():
+    args.cpu = True
+
+import comfy_extras.nodes_loop as nodes_loop  # noqa: E402
+import execution  # noqa: E402
+import folder_paths  # noqa: E402
+import nodes  # noqa: E402
+import server  # noqa: E402
+from comfy_api.latest import io as v3  # noqa: E402
+from comfy_execution.caching import CacheKeySetInputSignature  # noqa: E402
+from comfy_execution.graph import DynamicPrompt  # noqa: E402
+from comfy_execution.graph_utils import ExecutionBlocker, GraphBuilder  # noqa: E402
+
+
+class FakeServer:
+    client_id = None
+    last_node_id = None
+    last_prompt_id = None
+    sockets_metadata = {}
+
+    def __init__(self):
+        self.sent = []
+
+    def send_sync(self, event, data, sid=None):
+        self.sent.append((event, data))
+
+
+@pytest.fixture
+def register(monkeypatch):
+    """Register a V1 node class built from its run function."""
+    def add(name, run, inputs=(), returns=(), output=False):
+        monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, name, type(name, (), {
+            "INPUT_TYPES": classmethod(lambda cls: {"required": {x: ("INT",) for x in inputs}}),
+            "RETURN_TYPES": returns, "FUNCTION": "run", "OUTPUT_NODE": output, "CATEGORY": "test", "run": run,
+        }))
+    return add
+
+
+def make_executor():
+    return execution.PromptExecutor(FakeServer(), cache_type=False, cache_args={"ram": 0, "ram_inactive": 0})
+
+
+def run_prompt(prompt, outputs, executor=None):
+    async def run():
+        return await asyncio.wait_for((executor or make_executor()).execute_async(prompt, "prompt", {}, outputs), 20)
+    return asyncio.run(run())
+
+
+def errors(run):
+    return [data["exception_message"] for event, data in run.status_messages if event == "execution_error"]
+
+
+@pytest.mark.parametrize("prefix, name", [("foo/", "foo"), ("sub/bar/", "bar"), ("", "."), ("ok", "ok")])
+def test_exec_1_save_counter_with_trailing_slash(tmp_path, prefix, name):
+    for expected in (1, 2, 3):
+        folder, filename, counter, _, _ = folder_paths.get_save_image_path(prefix, str(tmp_path))
+        assert (filename, counter) == (name, expected)
+        with open(os.path.join(folder, f"{filename}_{counter:05}_.png"), "w"):
+            pass
+
+
+def test_exec_2_batch_num_does_not_overwrite_the_previous_run(tmp_path):
+    save = nodes.SaveImage()
+    save.output_dir = str(tmp_path)
+    names = [image["filename"] for _ in range(2) for image in save.save_images(torch.zeros(2, 4, 4, 3), "img_%batch_num%")["ui"]["images"]]
+    assert names == ["img_0_00001_.png", "img_1_00002_.png", "img_0_00003_.png", "img_1_00004_.png"]
+    assert sorted(os.listdir(tmp_path)) == sorted(names)
+
+
+def test_exec_2_literal_batch_num_and_other_prefixes_still_count(tmp_path):
+    # The video, latent and model savers leave the token in the file name.
+    for name in ("vid_%batch_num%_00004_.mp4", "vid_00009_.mp4", "vid_x_00008_.mp4", "vid_7_other_00006_.mp4"):
+        (tmp_path / name).touch()
+    assert folder_paths.get_save_image_path("vid_%batch_num%", str(tmp_path))[2] == 5
+    assert folder_paths.get_save_image_path("vid", str(tmp_path))[2] == 10
