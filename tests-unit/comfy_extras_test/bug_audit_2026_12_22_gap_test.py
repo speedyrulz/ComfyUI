@@ -18,6 +18,7 @@ if not torch.cuda.is_available():
     args.cpu = True
 
 import comfy_api.latest
+import nodes
 from comfy_api.latest import ComfyAPI
 from comfy_api_nodes import nodes_pixverse
 from comfy_api_nodes.util import svg_layering
@@ -171,3 +172,12 @@ def test_gapa7_progress_preview_keeps_alpha_in_a_png(monkeypatch):
 ])
 def test_gapa8_svg_color_channels(color, expected):
     assert svg_layering.parse_color(color) == expected
+
+
+def test_gapa11_text_to_video_needs_no_input_file():
+    definitions = json.loads((BLUEPRINTS / "Text to Video (LTX-2.3).json").read_text(encoding="utf-8"))["definitions"]["subgraphs"]
+    all_nodes = [n for graph in definitions for n in graph["nodes"]]
+    assert "LoadImage" not in [n["type"] for n in all_nodes]
+    placeholder = next(n for n in all_nodes if n["id"] == 322)
+    image = nodes.NODE_CLASS_MAPPINGS[placeholder["type"]]().generate(*placeholder["widgets_values"])[0]
+    assert image.shape == (1, 512, 512, 3)

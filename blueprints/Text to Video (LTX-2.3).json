@@ -3365,34 +3365,52 @@
           },
           {
             "id": 322,
-            "type": "LoadImage",
+            "type": "EmptyImage",
             "pos": [
               1150,
               4940
             ],
             "size": [
-              400,
-              480
+              270,
+              130
             ],
             "flags": {},
             "order": 7,
             "mode": 0,
             "inputs": [
               {
-                "localized_name": "image",
-                "name": "image",
-                "type": "COMBO",
+                "localized_name": "width",
+                "name": "width",
+                "type": "INT",
                 "widget": {
-                  "name": "image"
+                  "name": "width"
                 },
                 "link": null
               },
               {
-                "localized_name": "choose file to upload",
-                "name": "upload",
-                "type": "IMAGEUPLOAD",
+                "localized_name": "height",
+                "name": "height",
+                "type": "INT",
                 "widget": {
-                  "name": "upload"
+                  "name": "height"
+                },
+                "link": null
+              },
+              {
+                "localized_name": "batch_size",
+                "name": "batch_size",
+                "type": "INT",
+                "widget": {
+                  "name": "batch_size"
+                },
+                "link": null
+              },
+              {
+                "localized_name": "color",
+                "name": "color",
+                "type": "INT",
+                "widget": {
+                  "name": "color"
                 },
                 "link": null
               }
@@ -3405,12 +3423,6 @@
                 "links": [
                   626
                 ]
-              },
-              {
-                "localized_name": "MASK",
-                "name": "MASK",
-                "type": "MASK",
-                "links": null
               }
             ],
             "properties": {
@@ -3421,7 +3433,7 @@
               },
               "cnr_id": "comfy-core",
               "ver": "0.16.3",
-              "Node name for S&R": "LoadImage",
+              "Node name for S&R": "EmptyImage",
               "enableTabs": false,
               "tabWidth": 65,
               "tabXOffset": 10,
@@ -3431,8 +3443,10 @@
               "secondTabWidth": 65
             },
             "widgets_values": [
-              "example.png",
-              "image"
+              512,
+              512,
+              1,
+              0
             ]
           },
           {
