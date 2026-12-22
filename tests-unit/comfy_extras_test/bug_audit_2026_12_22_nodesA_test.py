@@ -50,3 +50,18 @@ def test_1_latent_transforms_treat_video_frames_like_images(op):
     out = op({"samples": a}, {"samples": b})[0]["samples"]
     expected = [op({"samples": a[:, :, t]}, {"samples": b[:, :, t]})[0]["samples"] for t in range(3)]
     torch.testing.assert_close(out, torch.stack(expected, dim=2))
+
+
+def test_2_renorm_cfg_renormalizes_each_sample():
+    patches = []
+    model = SimpleNamespace(model=SimpleNamespace(diffusion_model=SimpleNamespace(in_channels=2)))
+    model.clone = lambda: SimpleNamespace(set_model_sampler_cfg_function=patches.append)
+    nodes_lumina2.RenormCFG.execute(model, 100, 1.0)
+
+    def cfg(cond, uncond):
+        return -patches[0]({"cond_denoised": cond, "uncond_denoised": uncond, "cond_scale": 2.0, "timestep": torch.ones(cond.shape[0]), "input": torch.zeros_like(cond)})
+
+    cond = torch.ones(2, 2, 2, 2)
+    uncond = torch.stack([torch.zeros(2, 2, 2), torch.full((2, 2, 2), 1.5)])
+    # The first sample grows to 2.0 and is scaled back to the norm of cond, the second shrinks to 0.5 and is kept.
+    torch.testing.assert_close(cfg(cond, uncond), torch.stack([torch.ones(2, 2, 2), torch.full((2, 2, 2), 0.5)]))
