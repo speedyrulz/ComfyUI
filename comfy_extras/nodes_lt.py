@@ -232,6 +232,8 @@ def get_noise_mask(latent):
             dtype=torch.float32,
             device=latent_image.device,
         )
+    elif noise_mask.ndim < 5:  # Set Latent Noise Mask stores [N, 1, H, W]
+        noise_mask = comfy.utils.reshape_mask(noise_mask, (latent_image.shape[0], 1) + tuple(latent_image.shape[2:]))
     else:
         noise_mask = noise_mask.clone()
     return noise_mask

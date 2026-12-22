@@ -220,3 +220,21 @@ def test_13_load_vae_finds_every_listed_video_tae(tmp_path, monkeypatch):
     for name in ("taehv", "taehv1_5", "taehv-mine"):
         nodes.VAELoader().load_vae(name + ".safetensors")
     assert loaded == [str(tmp_path / "vae_approx" / "taehv.safetensors"), str(tmp_path / "vae_approx" / "taehv1_5.safetensors"), str(tmp_path / "vae" / "taehv-mine.safetensors")]
+
+
+def test_14_ltxv_nodes_accept_mask_from_set_latent_noise_mask():
+    mask = torch.ones(1, 128, 128)
+    mask[:, :, 64:] = 0.0
+    latent = nodes.SetLatentNoiseMask().set_mask({"samples": torch.zeros(1, 128, 3, 4, 4)}, mask)[0]
+    expected = torch.ones(1, 1, 3, 4, 4)
+    expected[..., 2:] = 0.0
+
+    vae, image = _VideoVAE(8, 32, 128), torch.rand(1, 128, 128, 3)
+    cond = [[torch.zeros(1, 4, 8), {}]]
+    out = nodes_lt.LTXVAddGuide.execute(cond, cond, vae, latent, image, 0, 1.0).result[2]
+    torch.testing.assert_close(out["noise_mask"], torch.cat([expected, torch.zeros(1, 1, 1, 4, 4)], dim=2))
+
+    out = nodes_lt.LTXVImgToVideoInplace.execute(vae, image, latent, 1.0).result[0]
+    expected[:, :, 0] = 0.0
+    torch.testing.assert_close(out["noise_mask"], expected)
+    assert latent["noise_mask"].shape == (1, 1, 128, 128) and latent["noise_mask"].mean() == 0.5
