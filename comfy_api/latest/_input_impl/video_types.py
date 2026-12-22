@@ -593,6 +593,19 @@ class VideoFromFile(VideoInput):
             return min(self.__duration, duration_from_start)
         return duration_from_start
 
+    def _get_trim_origin(self, container: InputContainer) -> float:
+        """Timestamp that trim windows count from: MPEG files usually do not start at 0."""
+        if self.__start_time or self.__duration:
+            return max(container.start_time or 0, 0) / av.time_base
+        return 0.0
+
+    def _seek_to_trim_start(self, container: InputContainer, video_stream, start_time: float, trim_origin: float):
+        if container.format.name in ("mpeg", "mpegts"):
+            # without an index, seeking lands past the keyframe that start_time needs
+            start_time -= 5
+        if start_time > trim_origin:
+            container.seek(int(start_time / video_stream.time_base), stream=video_stream)
+
     def _get_raw_duration(self) -> float:
         if isinstance(self.__file, io.BytesIO):
             self.__file.seek(0)
@@ -662,9 +675,11 @@ class VideoFromFile(VideoInput):
 
             # 3. Last resort: decode frames and count them (streaming)
             start_time, duration = self.get_active_trim_window()
+            trim_origin = self._get_trim_origin(container)
+            start_time += trim_origin
             start_pts = int(start_time / video_stream.time_base)
             end_pts = int((start_time + duration) / video_stream.time_base) if duration else None
-            container.seek(start_pts, stream=video_stream)
+            self._seek_to_trim_start(container, video_stream, start_time, trim_origin)
             frame_iterator = (
                 container.decode(video_stream)
                 if video_stream.codec.capabilities & 0x100
@@ -716,12 +731,13 @@ class VideoFromFile(VideoInput):
 
     def _decode_frames(self, container, video_stream, audio_stream, audio_frames, alphas):
         start_time, duration = self.get_active_trim_window()
+        trim_origin = self._get_trim_origin(container)
+        start_time += trim_origin
 
         start_pts = int(start_time / video_stream.time_base)
         end_pts = int((start_time + duration) / video_stream.time_base)
 
-        if start_pts != 0:
-            container.seek(start_pts, stream=video_stream)
+        self._seek_to_trim_start(container, video_stream, start_time, trim_origin)
 
         image_format = 'gbrpf32le'
         process_image_format = lambda a: a
@@ -1014,6 +1030,8 @@ class VideoFromFile(VideoInput):
         if chroma_subsampling is None:
             chroma_subsampling = video_stream_chroma_subsampling(video_stream)
         start_time, duration = self.get_active_trim_window()
+        trim_origin = self._get_trim_origin(container)
+        start_time += trim_origin
         start_pts = int(start_time / video_stream.time_base)
         end_pts = int((start_time + duration) / video_stream.time_base) if duration else None
         stream_end_pts = None
@@ -1022,8 +1040,7 @@ class VideoFromFile(VideoInput):
         output_end_pts = end_pts
         if stream_end_pts is not None and (output_end_pts is None or stream_end_pts < output_end_pts):
             output_end_pts = stream_end_pts
-        if start_pts != 0:
-            container.seek(start_pts, stream=video_stream)
+        self._seek_to_trim_start(container, video_stream, start_time, trim_origin)
 
         audio_stream = last_decodable_audio_stream(container)
         source_color_space = video_stream_color_space(video_stream)
@@ -1057,7 +1074,7 @@ class VideoFromFile(VideoInput):
             window_seconds = duration
         else:
             try:
-                window_seconds = max(self._get_raw_duration() - start_time, 0.0)
+                window_seconds = max(self._get_raw_duration() + trim_origin - start_time, 0.0)
             except ValueError:
                 window_seconds = 0.0
         progress_total = max(1, int(round(window_seconds * float(rate))))

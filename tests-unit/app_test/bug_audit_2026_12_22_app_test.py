@@ -307,3 +307,35 @@ def test_frame_count_of_mkv_files(tmp_path, b_frames):
     for trim in ((0, 0.5), (0.5, 0.7), (1, 5)):
         trimmed = video.as_trimmed(*trim, strict_duration=False)
         assert trimmed.get_frame_count() == len(frame_numbers(trimmed)) == min(round(trim[1] * 10), 10)
+
+
+@pytest.mark.parametrize("name, format, trim, expected", [
+    ("clip.mpg", "mpegts", (0, 1), range(0, 10)),
+    ("clip.mpg", "mpegts", (1.5, 1), range(15, 25)),
+    ("clip.mpg", "mpegts", (-0.5, 0), range(55, 60)),
+    ("clip.mkv", None, (0, 1), range(0, 10)),
+    ("clip.mkv", None, (1.5, 1), range(15, 25)),
+])
+def test_trim_counts_from_the_first_timestamp_of_the_file(tmp_path, name, format, trim, expected):
+    video = write_clip(tmp_path / name, 60, first_pts=14, format=format).as_trimmed(*trim)
+
+    assert frame_numbers(video) == list(expected)
+    assert video.get_frame_count() == len(expected)
+    video.save_to(str(tmp_path / "saved.mp4"), format=VideoContainer.MP4)
+    assert frame_numbers(VideoFromFile(str(tmp_path / "saved.mp4"))) == list(expected)
+
+
+def test_trim_of_an_mpeg_program_stream_keeps_every_frame(tmp_path):
+    path = str(tmp_path / "clip.mpg")
+    with av.open(path, "w", format="vob") as container:
+        stream = container.add_stream("mpeg2video", rate=25, options={"g": "12", "bf": "2"})
+        stream.width = stream.height = 32
+        stream.pix_fmt = "yuv420p"
+        for i in range(200):
+            container.mux(stream.encode(av.VideoFrame.from_ndarray(np.full((32, 32, 3), i, np.uint8), format="rgb24")))
+        container.mux(stream.encode(None))
+    video = VideoFromFile(path)
+
+    assert len(video.as_trimmed(0, 1).get_components().images) == 25
+    images = video.as_trimmed(6.2, 1, strict_duration=False).get_components().images
+    assert [round(float(image.mean()) * 255) for image in images] == pytest.approx(list(range(155, 180)), abs=2)
