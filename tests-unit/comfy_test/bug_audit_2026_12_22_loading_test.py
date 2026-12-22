@@ -1,3 +1,4 @@
+import copy
 import json
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ import nodes  # noqa: E402
 from comfy.ldm.models.autoencoder import AutoencoderKL  # noqa: E402
 from comfy.text_encoders.longcat_image import split_quotation  # noqa: E402
 from comfy.weight_adapter import GLoRAAdapter  # noqa: E402
+from comfy.weight_adapter import LoHaAdapter  # noqa: E402
 from comfy.weight_adapter import LoKrAdapter  # noqa: E402
 from comfy.weight_adapter.bypass import BypassInjectionManager  # noqa: E402
 
@@ -169,3 +171,25 @@ def test_glora_linear_bypass_matches_merge(shapes):
     merged = adapter.calculate_weight(layer.weight.detach().clone(), "m.weight", 0.5, 1.0, None, lambda a: a)
     out = _run_bypass(layer, adapter, x, strength=0.5)
     torch.testing.assert_close(out, torch.nn.functional.linear(x, merged, layer.bias), atol=1e-4, rtol=1e-4)
+
+
+@pytest.mark.parametrize("layer,x_shape", [
+    (torch.nn.Linear(6, 8), (3, 6)),
+    (torch.nn.Conv1d(4, 8, 3, padding=1), (2, 4, 5)),
+    (torch.nn.Conv2d(4, 8, 3, stride=2, groups=2), (2, 4, 7, 7)),
+    (torch.nn.Conv3d(4, 8, (1, 2, 2)), (2, 4, 2, 4, 4)),
+], ids=["linear", "conv1d", "grouped_conv2d", "conv3d"])
+def test_loha_bypass_training_matches_weight_training(layer, x_shape):
+    torch.manual_seed(0)
+    x = torch.randn(x_shape)
+    adapter = LoHaAdapter.create_train(layer.weight, rank=2, alpha=1.0)
+    adapter.hada_w1_b.data.normal_()
+    out = _run_bypass(layer, adapter, x)
+
+    merged = copy.deepcopy(layer)
+    merged.weight.data = adapter(layer.weight).detach()
+    torch.testing.assert_close(out, merged(x), atol=1e-4, rtol=1e-4)
+
+    out.square().mean().backward()
+    for name in ("hada_w1_a", "hada_w1_b", "hada_w2_a", "hada_w2_b"):
+        assert getattr(adapter, name).grad.abs().sum() > 0

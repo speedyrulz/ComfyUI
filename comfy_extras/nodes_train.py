@@ -814,7 +814,7 @@ def _setup_lora_adapters_bypass(mp, existing_weights, algorithm, lora_dtype, ran
     """Setup LoRA adapters in bypass mode.
 
     In bypass mode:
-        - Weight adapters (lora/lokr/oft) use bypass injection (forward hook)
+        - Weight adapters (lora/loha/lokr/oft) use bypass injection (forward hook)
         - Bias/norm adapters (BiasDiff) still use weight wrapper (direct modification)
 
     This is useful when the base model weights are quantized and cannot be
@@ -845,7 +845,7 @@ def _setup_lora_adapters_bypass(mp, existing_weights, algorithm, lora_dtype, ran
 
                 key = f"{n}.weight"
                 # BiasDiff (for 1D weights like norm) uses weight wrapper, not bypass
-                # Only use bypass for adapters that have h() method (lora/lokr/oft)
+                # Only use bypass for adapters that have h() method (lora/loha/lokr/oft)
                 if isinstance(adapter, BiasDiff):
                     mp.add_weight_wrapper(key, adapter)
                     logging.debug(f"[BypassMode] Added 1D weight adapter (weight wrapper) for {key}")
