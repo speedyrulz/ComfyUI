@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import av
 from PIL import Image
 import pytest
 import torch
@@ -10,6 +11,7 @@ if not torch.cuda.is_available():
     cli_args.cpu = True
 
 import folder_paths  # noqa: E402
+from comfy.ldm.sam3.tracker import pack_masks  # noqa: E402
 from comfy_extras import (  # noqa: E402
     nodes_model_advanced,
     nodes_model_patch,
@@ -19,6 +21,7 @@ from comfy_extras import (  # noqa: E402
     nodes_rebatch,
     nodes_rtdetr,
     nodes_sag,
+    nodes_sam3,
     nodes_video_model,
     nodes_wan,
     nodes_wanmove,
@@ -222,3 +225,20 @@ def test_20_rebatch_latents_joins_masks_of_different_sizes():
     # a mask that is not joined with another one keeps its size
     out = nodes_rebatch.LatentRebatch.execute([first, second], [1]).args[0]
     assert out[0]["noise_mask"].shape == (1, 1, 64, 64)
+
+
+def test_21_sam3_track_preview_drops_alpha(monkeypatch, tmp_path):
+    monkeypatch.setattr(folder_paths, "temp_directory", str(tmp_path))
+    masks = torch.zeros(1, 1, 32, 32, dtype=torch.bool)
+    masks[..., 8:20, 8:20] = True
+    image = torch.rand(1, 32, 32, 3)
+    for packed in (pack_masks(masks), None):
+        track_data = {"packed_masks": packed, "orig_size": (32, 32), "n_frames": 1, "scores": [0.9]}
+        frames = []
+        for i in (image, rgba(image)):
+            nodes_sam3.SAM3_TrackPreview.execute(track_data, i)
+            path, = tmp_path.glob("*.mp4")
+            with av.open(str(path)) as video:
+                frames.append(next(video.decode(video=0)).to_ndarray(format="rgb24"))
+            path.unlink()
+        assert (frames[0] == frames[1]).all()

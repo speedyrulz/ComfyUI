@@ -430,7 +430,7 @@ class SAM3_TrackPreview(io.ComfyNode):
                 grid_x = torch.arange(W, device=gpu).view(1, 1, W)
             for t in range(N):
                 if images is not None and t < images.shape[0]:
-                    frame = images[t].clone()
+                    frame = images[t, :, :, :3].clone()
                 else:
                     frame = torch.zeros(H, W, 3)
 
