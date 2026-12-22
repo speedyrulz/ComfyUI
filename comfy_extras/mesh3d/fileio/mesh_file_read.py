@@ -131,7 +131,7 @@ def load_stl(data: bytes) -> dict:
     n_faces = struct.unpack_from("<I", data, 80)[0] if len(data) >= 84 else 0
     if n_faces > 0 and 84 + n_faces * _STL_RECORD.itemsize == len(data):
         return _load_stl_binary(data, n_faces)
-    if b"solid" in data[:9].lower():
+    if b"solid" in data[:9].lower() and b"\0" not in data[:84]:  # a binary header can start with it too
         facets = _STL_ASCII_FACET.findall(data)
         if not facets:
             raise ValueError("ASCII STL contains no facets")

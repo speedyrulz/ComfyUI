@@ -370,6 +370,12 @@ def test_gapb10_ascii_stl_with_uppercase_keywords():
     np.testing.assert_array_equal(mesh["normals"], [[0, 0, 1]] * 3)
 
 
+def test_gapb10_binary_stl_with_a_solid_header_and_trailing_bytes():
+    facet = np.array([0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0], "<f4").tobytes() + bytes(2)
+    mesh = load_stl(b"SolidWorks part".ljust(80) + (1).to_bytes(4, "little") + facet + b"\r\n")
+    np.testing.assert_array_equal(mesh["positions"], [[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+
+
 def test_gapc3_noise_mask_on_a_1d_latent():
     latent = {"samples": torch.zeros(2, 4, 8)}
     ramp = torch.arange(8.0)
