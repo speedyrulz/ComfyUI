@@ -2,6 +2,7 @@ import asyncio
 import importlib.util
 import io
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,6 +26,7 @@ from comfy_api_nodes import nodes_pixverse
 from comfy_api_nodes.util import svg_layering
 from comfy_extras import nodes_audio, nodes_mesh_postprocess
 from comfy_extras.frame_interpolation_models.film_net import FILMNet
+from comfy_extras.mesh3d.postprocess import remesh
 from comfy_extras.nodes_frame_interpolation import FrameInterpolate
 from comfy_extras.nodes_math import MathExpressionNode
 
@@ -229,3 +231,31 @@ def test_gapb2_film_recovers_from_out_of_memory(monkeypatch, ooms):
         out = FrameInterpolate.execute(model, images, 4).args[0]
     assert batches == {1: [3, 3], 2: [3, 3, 1, 1, 1]}[ooms]
     torch.testing.assert_close(out, expected)
+
+
+@pytest.mark.parametrize("resolution", [33, 75, 64])
+def test_gapb3_remesh_band_starts_from_a_small_grid(monkeypatch, resolution):
+    triangle = torch.tensor([[[-0.4, -0.3, -0.35], [0.45, -0.2, 0.1], [0.05, 0.42, 0.44]]])
+    eps, sizes = 1.0 / resolution, []
+    query = remesh._DistanceTree.__call__
+
+    def counted(self, points, k=8):
+        sizes.append(points.shape[0])
+        return query(self, points, k)
+
+    monkeypatch.setattr(remesh._DistanceTree, "__call__", counted)
+    coords, tree = remesh._build_narrow_band_voxels(triangle, torch.zeros(3), 1.0, resolution, eps)
+    assert max(sizes[0], 32 ** 3) == 32 ** 3
+    assert len(sizes) == remesh._coarse_levels(resolution) + 1
+
+    # the voxels the distance bound selects on the full grid
+    axis = torch.arange(resolution)
+    grid = torch.cartesian_prod(axis, axis, axis)
+    grid = torch.cat([part[query(tree, (part + 0.5) / resolution - 0.5)[0] < 0.87 / resolution + eps] for part in grid.split(1 << 16)])
+    assert sorted(coords.tolist()) == sorted(grid.tolist())
+
+
+@pytest.mark.parametrize("resolution", [32, 33, 512, 513, 1001, 2046, 2048])
+def test_gapb3_remesh_coarsest_level_has_at_most_32_cells(resolution):
+    level = remesh._coarse_levels(resolution)
+    assert 16 <= math.ceil(resolution / 2 ** level) <= 32

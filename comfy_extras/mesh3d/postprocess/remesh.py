@@ -162,6 +162,14 @@ class _DistanceTree:
             self._tree = None
 
 
+def _coarse_levels(resolution: int) -> int:
+    """Halvings of the grid until its coarsest level is at most 32 cells wide."""
+    level = 0
+    while -(-resolution >> level) > 32:
+        level += 1
+    return level
+
+
 def _build_narrow_band_voxels(tri_verts: torch.Tensor,
                               center: torch.Tensor, scale: float,
                               resolution: int, eps: float,
@@ -171,11 +179,9 @@ def _build_narrow_band_voxels(tri_verts: torch.Tensor,
     device = tri_verts.device
     tree = _DistanceTree(tri_verts)
 
-    base_resolution = resolution
-    while base_resolution > 32 and base_resolution % 2 == 0:
-        base_resolution //= 2
-
-    rng = torch.arange(base_resolution, device=device, dtype=torch.long)
+    # a coarse cell is 2**level voxels wide; at the far edge it can reach past the grid
+    level = _coarse_levels(resolution)
+    rng = torch.arange(-(-resolution >> level), device=device, dtype=torch.long)
     coords = torch.stack(torch.meshgrid(rng, rng, rng, indexing="ij"), dim=-1).reshape(-1, 3)
 
     OFFSETS = torch.tensor([
@@ -183,9 +189,9 @@ def _build_narrow_band_voxels(tri_verts: torch.Tensor,
         [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1],
     ], dtype=torch.long, device=device)
 
-    current_res = base_resolution
     while True:
         throw_exception_if_processing_interrupted()
+        current_res = resolution / 2 ** level
         cell_size = scale / current_res
         pts = ((coords.float() + 0.5) / current_res - 0.5) * scale + center
         dists, _, _ = tree(pts)
@@ -193,13 +199,13 @@ def _build_narrow_band_voxels(tri_verts: torch.Tensor,
         coords = coords[keep]
         if progress_callback is not None:
             progress_callback()
-        if current_res >= resolution:
+        if level == 0:
             break
-        current_res *= 2
+        level -= 1
         coords = coords * 2
         coords = (coords.unsqueeze(1) + OFFSETS.unsqueeze(0)).reshape(-1, 3)
 
-    return coords, tree
+    return coords[(coords < resolution).all(dim=1)], tree
 
 
 # _CUBE_EDGES: the 12 voxel edges as corner pairs, x-, y-, then z-aligned. _EDGE_VOXELS: per axis, the 4 voxels
@@ -1112,13 +1118,7 @@ def remesh_narrow_band_dc(
     eps = band * scale / resolution
 
     # ticks: one per narrow-band level, SDF, DC, post-process, each smoothing iter, and 2 more in solid mode
-    n_levels, _b = 1, resolution
-    while _b > 32 and _b % 2 == 0:
-        _b //= 2
-    while _b < resolution:
-        _b *= 2
-        n_levels += 1
-    _total_ticks = n_levels + 3 + int(smooth_iters) + (2 if sign_mode == "solid" else 0)
+    _total_ticks = _coarse_levels(resolution) + 4 + int(smooth_iters) + (2 if sign_mode == "solid" else 0)
     _pbar = comfy.utils.ProgressBar(_total_ticks)
     _tq = _tqdm(total=_total_ticks, desc="Remesh DC", leave=False)
 
