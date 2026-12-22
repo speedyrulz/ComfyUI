@@ -14,6 +14,7 @@ import comfy.sd  # noqa: E402
 import comfy.sd1_clip  # noqa: E402
 import comfy.supported_models  # noqa: E402
 import comfy.text_encoders.ace15  # noqa: E402
+from comfy.text_encoders.longcat_image import split_quotation  # noqa: E402
 from comfy.weight_adapter import LoKrAdapter  # noqa: E402
 
 CPU = torch.device("cpu")
@@ -119,3 +120,12 @@ def test_cogvideox_checkpoint_text_encoder_loads(monkeypatch):
     clip = comfy.sd.CLIP(target, state_dict=config.process_clip_state_dict(sd))
     assert torch.equal(clip.cond_stage_model.state_dict()[key], torch.full((16,), 3.0, dtype=torch.float16))
     assert len(clip.tokenize("a cat")["t5xxl"][0]) == 226
+
+
+@pytest.mark.parametrize("prompt", ["a man who isn't tall and doesn't smile", "he isn't, can't and won't, i'm sure"])
+def test_longcat_prompt_keeps_every_apostrophe_word(prompt):
+    assert split_quotation(prompt) == [(prompt, False)]
+
+
+def test_longcat_quoted_text_next_to_apostrophe_words():
+    assert split_quotation("it isn't a sign that doesn't say 'hello'") == [("it isn't a sign that doesn't say ", False), ("'hello'", True)]
