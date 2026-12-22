@@ -57,6 +57,8 @@ def read_chat_history(filename):
             metadata = file.metadata() or {}
     except FileNotFoundError:
         return []
+    except safetensors.SafetensorError as e:
+        raise ValueError(f"Not a model state file: {filename}") from e
     if METADATA_KEY not in metadata:
         raise ValueError(f"Not a model state file: {filename}")
     history = json.loads(metadata[METADATA_KEY]).get("chat history", [])

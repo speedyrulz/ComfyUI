@@ -13,7 +13,7 @@ import pytest
 import torch
 from PIL import Image
 from aiohttp import web
-from aiohttp.test_utils import TestServer
+from aiohttp.test_utils import TestClient, TestServer
 
 from comfy.cli_args import args
 
@@ -24,9 +24,11 @@ import comfy.model_management
 import comfy.ops
 import comfy.utils
 import comfy_api.latest
+import folder_paths
 import nodes
-from app import frontend_management
+from app import chat, frontend_management
 from app.frontend_management import FrontendManager
+from app.model_state import state_path
 from comfy.ldm.modules.diffusionmodules.mmdit import ContextProcessor
 from comfy_api.latest import ComfyAPI, Types
 from comfy_api_nodes import nodes_pixverse
@@ -419,3 +421,24 @@ def test_gapc5_sd3_context_processor_leaves_the_conditioning_alone():
         first = processor(context)
         assert torch.equal(context, before)
         assert torch.equal(processor(context), first)
+
+
+@pytest.mark.parametrize("content", [b"", b"not a safetensors file at all"], ids=["empty", "garbage"])
+def test_gapc6_chat_history_of_a_corrupt_state_file_is_a_json_400(tmp_path, monkeypatch, content):
+    monkeypatch.setattr(folder_paths, "models_dir", str(tmp_path))
+    path = Path(state_path("broken"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+
+    async def get_history():
+        routes = web.RouteTableDef()
+        chat.add_routes(routes)
+        app = web.Application()
+        app.add_routes(routes)
+        async with TestClient(TestServer(app)) as client:
+            response = await client.get("/chat/history", params={"filename": "broken"})
+            return response.status, await response.json()
+
+    status, body = asyncio.run(get_history())
+    assert status == 400
+    assert "Not a model state file: broken" in str(body)
