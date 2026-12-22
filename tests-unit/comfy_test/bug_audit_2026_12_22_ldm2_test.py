@@ -1,3 +1,6 @@
+import math
+from types import SimpleNamespace
+
 import pytest
 import torch
 
@@ -7,7 +10,9 @@ if not torch.cuda.is_available():
     cli_args.cpu = True
 
 import comfy.ops  # noqa: E402
+import comfy_extras.nodes_depth_anything_3 as nodes_da3  # noqa: E402
 from comfy.ldm.ace.ace_step15 import AceStepConditionGenerationModel  # noqa: E402
+from comfy.ldm.depth_anything_3.transform import pose_encoding_to_extri_intri  # noqa: E402
 
 ops = comfy.ops.disable_weight_init
 
@@ -40,3 +45,27 @@ def test_ace_step15_batch_rows_match_single_run():
 
     single = torch.cat([run(slice(0, 1)), run(slice(1, 2))])
     torch.testing.assert_close(run(slice(0, 2)), single, rtol=0, atol=2e-6 * single.abs().max().item())
+
+
+def test_da3_multiview_intrinsics_match_returned_depth(monkeypatch):
+    # The fake model sees a flat wall at depth 2 with a 60 degree horizontal field of view.
+    def diffusion(x, **kwargs):
+        views, height, width = x.shape[1], x.shape[-2], x.shape[-1]
+        assert (height, width) != (96, 128)
+        pose = torch.zeros(1, views, 9)
+        pose[..., 6] = 1.0
+        pose[..., 7] = 2 * math.atan(math.tan(math.radians(30)) * height / width)
+        pose[..., 8] = math.radians(60)
+        extrinsics, intrinsics = pose_encoding_to_extri_intri(pose, (height, width))
+        return {"depth": torch.full((views, height, width), 2.0), "extrinsics": extrinsics, "intrinsics": intrinsics}
+
+    diffusion.dtype = torch.float32
+    monkeypatch.setattr(nodes_da3.mm, "load_model_gpu", lambda model: None)
+    monkeypatch.setattr(nodes_da3.mm, "get_torch_device", lambda: torch.device("cpu"))
+    model = SimpleNamespace(model=SimpleNamespace(diffusion_model=diffusion))
+    geometry = nodes_da3.DA3Inference._execute_multiview(model, torch.rand(2, 96, 128, 3), 56, "upper_bound_resize", "first", "cam_dec").args[0]
+
+    assert geometry["depth"].shape == (2, 96, 128)
+    focal = 64 / math.tan(math.radians(30))
+    expected = torch.tensor([[focal, 0.0, 64.0], [0.0, focal, 48.0], [0.0, 0.0, 1.0]])
+    torch.testing.assert_close(geometry["intrinsics"], expected.expand(1, 2, 3, 3), rtol=1e-5, atol=1e-4)
