@@ -14,6 +14,7 @@ if not torch.cuda.is_available():
 import folder_paths  # noqa: E402
 from comfy.ldm.sam3.tracker import pack_masks  # noqa: E402
 from comfy_extras import (  # noqa: E402
+    nodes_mask,
     nodes_model_advanced,
     nodes_model_patch,
     nodes_painter,
@@ -295,3 +296,13 @@ def test_25_sd_4x_upscale_conditioning_drops_alpha():
     for a, b in zip(rgb, alpha):
         assert b[0][1]["concat_image"].shape == (1, 3, 16, 16)
         assert torch.equal(a[0][1]["concat_image"], b[0][1]["concat_image"])
+
+
+@pytest.mark.parametrize("operation", ("multiply", "add", "subtract", "and", "or", "xor"))
+def test_27_mask_composite_source_batch_on_single_destination(operation):
+    destination = torch.ones(1, 8, 8)
+    destination[:, 4:] = 0.0
+    source = torch.stack((torch.zeros(4, 4), torch.ones(4, 4), torch.eye(4)))
+    out = nodes_mask.MaskComposite.execute(destination, source, 2, 2, operation).args[0]
+    single = [nodes_mask.MaskComposite.execute(destination, s[None], 2, 2, operation).args[0] for s in source]
+    assert torch.equal(out, torch.cat(single))
