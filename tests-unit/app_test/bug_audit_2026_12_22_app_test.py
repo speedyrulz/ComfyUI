@@ -5,12 +5,13 @@ import os
 import shutil
 import struct
 import sys
+from types import SimpleNamespace
 
 import pytest
 import torch
-from PIL import Image
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
 
 from comfy.cli_args import args
 
@@ -26,7 +27,8 @@ from app.custom_node_manager import CustomNodeManager
 from app.model_manager import ModelFileManager
 from app.node_replace_manager import NodeReplaceManager
 from app.subgraph_manager import SubgraphManager
-from comfy_api.latest import IO
+from comfy_api import latest
+from comfy_api.latest import IO, UI
 
 
 def test_replacing_two_linked_nodes_remaps_the_link(monkeypatch):
@@ -163,3 +165,16 @@ def test_model_list_survives_a_folder_that_disappears(tmp_path, monkeypatch):
 
     shutil.rmtree(external)
     assert folder_paths.get_filename_list("audit_models") == ["a.safetensors"]
+
+
+def test_preview_images_clip_values_outside_the_range(tmp_path, monkeypatch):
+    image = torch.tensor([1.02, -0.02, 0.5]).expand(1, 8, 8, 3)
+    monkeypatch.setattr(folder_paths, "temp_directory", str(tmp_path))
+    UI.PreviewUI3D("model.glb", None, bg_image=image)
+    with Image.open(next(tmp_path.glob("bg_*.png"))) as background:
+        assert background.getpixel((0, 0)) == (255, 0, 127)
+
+    updates = []
+    monkeypatch.setattr(latest, "get_progress_state", lambda: SimpleNamespace(update_progress=lambda **kwargs: updates.append(kwargs)))
+    asyncio.run(latest.ComfyAPI_latest().execution.set_progress(1, 2, node_id="1", preview_image=image))
+    assert updates[0]["image"][1].getpixel((0, 0)) == (255, 0, 127)
