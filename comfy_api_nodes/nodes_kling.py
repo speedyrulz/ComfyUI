@@ -1459,7 +1459,9 @@ class OmniProImageNode(IO.ComfyNode):
             for i in reference_images:
                 validate_image_dimensions(i, min_width=300, min_height=300)
                 validate_image_aspect_ratio(i, (1, 2.5), (2.5, 1))
-            for i in await upload_images_to_comfyapi(cls, reference_images, wait_label="Uploading reference image"):
+            for i in await upload_images_to_comfyapi(
+                cls, reference_images, max_images=10, wait_label="Uploading reference image"
+            ):
                 image_list.append(OmniImageParamImage(image=i))
         use_series = series_amount != "disabled"
         if use_series and model_name == "kling-image-o1":

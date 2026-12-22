@@ -13,6 +13,7 @@ if not torch.cuda.is_available():
     args.cpu = True
 
 from comfy_api_nodes import nodes_bytedance  # noqa: E402
+from comfy_api_nodes import nodes_kling  # noqa: E402
 from comfy_api_nodes import nodes_recraft  # noqa: E402
 from comfy_api_nodes.apis.bytedance import ImageTaskCreationResponse  # noqa: E402
 from comfy_api_nodes.util import upload_helpers  # noqa: E402
@@ -125,3 +126,20 @@ def test_seedream_reports_the_provider_error_when_no_image_comes_back(monkeypatc
     monkeypatch.setattr(nodes_bytedance, "sync_op", returns(response))
     with pytest.raises(RuntimeError, match="Code: Sensitive, message: blocked by policy"):
         asyncio.run(node.execute(**kwargs))
+
+
+def test_kling_omni_image_sends_all_ten_references(monkeypatch, uploads):
+    requests = []
+
+    async def fake_sync_op(cls, endpoint, response_model, data):
+        requests.append(data)
+        return response_model(code=1200, message="stop here")
+
+    monkeypatch.setattr(nodes_kling, "sync_op", fake_sync_op)
+    with pytest.raises(RuntimeError, match="stop here"):
+        asyncio.run(
+            nodes_kling.OmniProImageNode.execute(
+                "kling-v3-omni", "mix @image1 with @image10", "1K", "1:1", reference_images=torch.zeros(10, 300, 300, 3)
+            )
+        )
+    assert len(requests[0].image_list) == len(uploads) == 10
