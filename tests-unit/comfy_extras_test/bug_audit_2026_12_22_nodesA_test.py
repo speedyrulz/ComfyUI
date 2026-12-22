@@ -99,3 +99,10 @@ def test_5_vae_decode_audio_tiled_overlap_not_smaller_than_tile(tile_size):
     latent = torch.rand(1, 2, 200) * 0.1
     out = nodes_audio.VAEDecodeAudioTiled.execute(SimpleNamespace(decode_tiled=decode_tiled), {"samples": latent}, tile_size, 64).result[0]["waveform"]
     torch.testing.assert_close(out, latent.repeat_interleave(4, -1))
+
+
+@pytest.mark.parametrize("max_shift", [0.5, 1.3, 2.05])
+def test_6_ltxv_scheduler_single_step_starts_at_one(max_shift):
+    assert nodes_lt.LTXVScheduler.execute(1, max_shift, 0.95, True, 0.1).result[0].tolist() == pytest.approx([1.0, 0.0])
+    two_steps = nodes_lt.LTXVScheduler.execute(2, max_shift, 0.95, True, 0.1).result[0]
+    assert two_steps.tolist() == pytest.approx([1.0, 0.1, 0.0])

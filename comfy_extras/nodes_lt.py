@@ -820,7 +820,7 @@ class LTXVScheduler(io.ComfyNode):
         )
 
         # Stretch sigmas so that its final value matches the given terminal value.
-        if stretch:
+        if stretch and steps > 1:
             non_zero_mask = sigmas != 0
             non_zero_sigmas = sigmas[non_zero_mask]
             one_minus_z = 1.0 - non_zero_sigmas
