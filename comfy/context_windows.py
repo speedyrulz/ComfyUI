@@ -347,7 +347,7 @@ class IndexListContextHandler(ContextHandlerABC):
         self.context_schedule = context_schedule
         self.fuse_method = fuse_method
         self.context_length = context_length
-        self.context_overlap = context_overlap
+        self.context_overlap = min(context_overlap, context_length - 1)
         self.context_stride = context_stride
         self.closed_loop = closed_loop
         self.dim = dim

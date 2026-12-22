@@ -161,3 +161,10 @@ def test_core10_strided_window_that_fits_is_kept():
     handler = SimpleNamespace(context_length=8, context_overlap=2, context_stride=2, _step=0)
     windows = cw.create_windows_uniform_standard(32, handler, {})
     assert list(range(0, 16, 2)) in windows
+
+
+@pytest.mark.parametrize("schedule", [cw.ContextSchedules.STATIC_STANDARD, cw.ContextSchedules.UNIFORM_STANDARD, cw.ContextSchedules.UNIFORM_LOOPED])
+@pytest.mark.parametrize("overlap", [8, 10])
+def test_core11_overlap_not_below_length(schedule, overlap):
+    x, out, _ = run_windows(schedule, 8, overlap, 1, 20)
+    assert torch.allclose(out, x)
