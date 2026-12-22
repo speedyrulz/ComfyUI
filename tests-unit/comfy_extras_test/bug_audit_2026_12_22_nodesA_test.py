@@ -267,3 +267,18 @@ def test_18_latent_sharpen_filters_each_video_frame():
     latent = torch.rand(2, 4, 3, 8, 10)
     expected = torch.stack([sharpen(latent=latent[:, :, t]) for t in range(3)], dim=2)
     torch.testing.assert_close(sharpen(latent=latent), expected)
+
+
+def _surface_net(size, start, stop):
+    voxels = torch.zeros(1, size, size, size)
+    voxels[0, start:stop, start:stop, start:stop] = 1.0
+    mesh = nodes_hunyuan3d.VoxelToMesh.execute(SimpleNamespace(data=voxels), "surface net", 0.6).result[0]
+    faces = mesh.faces[0]
+    edges = torch.cat([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]).sort(1).values
+    closed = bool((torch.unique(edges, dim=0, return_counts=True)[1] == 2).all())
+    return mesh.vertices[0], faces, closed
+
+
+def test_19_surface_net_single_voxel():
+    vertices, faces, closed = _surface_net(5, 2, 3)
+    assert vertices.shape == (8, 3) and faces.shape == (12, 3) and closed

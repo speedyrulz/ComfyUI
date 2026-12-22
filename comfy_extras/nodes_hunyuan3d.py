@@ -305,7 +305,7 @@ def voxel_to_mesh_surfnet(voxels, threshold=0.5, device=None):
     vertices = []
     vertex_lookup = {}
 
-    vert_progress_mod = round(len(cell_vertices)/50)
+    vert_progress_mod = max(1, round(len(cell_vertices)/50))
 
     for i, points in cell_vertices.items():
         if not i % vert_progress_mod:
@@ -355,7 +355,7 @@ def voxel_to_mesh_surfnet(voxels, threshold=0.5, device=None):
     faces = []
     all_keys = set(vertex_lookup.keys())
 
-    face_progress_mod = round(len(active_cells)/38*3)
+    face_progress_mod = max(1, round(len(active_cells)/38*3))
 
     for pair_idx, (i, j) in enumerate([(0,1), (0,2), (1,2)]):
         dir_i = pos_dirs[i]
