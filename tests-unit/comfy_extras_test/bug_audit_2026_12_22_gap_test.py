@@ -31,6 +31,7 @@ from comfy_extras.mesh3d.postprocess import remesh
 from comfy_extras.nodes_frame_interpolation import FrameInterpolate
 from comfy_extras.nodes_math import MathExpressionNode
 from comfy_extras.sam3d_body.export.bvh import build_bvh
+from comfy_extras.sam3d_body.face_expression import fill_detection_gaps
 from comfy_extras.sam3d_body.utils import apply_camera_override
 
 
@@ -334,3 +335,10 @@ def test_gapb6_sam3d_body_predict_drops_the_alpha_channel(monkeypatch):
     nodes_sam3d_body.SAM3DBody_Predict.execute(SimpleNamespace(model=inner), image)
     assert [tuple(frame.shape) for frame in seen] == [(64, 48, 3)] * 2
     assert all((frame == torch.tensor([255, 0, 255])).all() for frame in seen)
+
+
+@pytest.mark.parametrize("method", ["interpolate", "hold"])
+def test_gapb7_face_gaps_at_the_clip_ends_are_filled(method):
+    a, b = {"jawOpen": 0.8}, {"jawOpen": 0.2}
+    assert fill_detection_gaps([None, None, a, b, None], method, 2) == [a, a, a, b, b]
+    assert fill_detection_gaps([None, None, None, a, b, None, None, None], method, 2) == [None, a, a, a, b, b, b, None]

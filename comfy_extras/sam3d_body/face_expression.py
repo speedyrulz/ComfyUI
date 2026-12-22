@@ -249,8 +249,8 @@ def fill_detection_gaps(
         if prev_i is None and next_i is None:
             continue
         max_dist = max(
-            (fi - prev_i) if prev_i is not None else 10**9,
-            (next_i - fi) if next_i is not None else 10**9,
+            (fi - prev_i) if prev_i is not None else 0,
+            (next_i - fi) if next_i is not None else 0,
         )
         if max_dist > max_gap:
             continue
