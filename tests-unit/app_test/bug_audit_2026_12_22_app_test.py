@@ -1,6 +1,9 @@
+import asyncio
 import json
 
 import torch
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
 
 from comfy.cli_args import args
 
@@ -9,8 +12,10 @@ if not torch.cuda.is_available():
 
 import folder_paths
 import nodes
+from app import subgraph_manager
 from app.custom_node_manager import CustomNodeManager
 from app.node_replace_manager import NodeReplaceManager
+from app.subgraph_manager import SubgraphManager
 from comfy_api.latest import IO
 
 
@@ -52,3 +57,28 @@ def test_badly_encoded_locale_file_only_skips_itself(tmp_path, monkeypatch):
     (tmp_path / "bad_pack" / "locales" / "en" / "main.json").write_bytes('{"bad": "é"}'.encode("cp1252"))
 
     assert CustomNodeManager().build_translations() == {"en": {"good": 1, "settings": {"kept": 2}}}
+
+
+async def get_workflow_templates():
+    app = web.Application()
+    routes = web.RouteTableDef()
+    CustomNodeManager().add_routes(routes, app, [])
+    app.add_routes(routes)
+    async with TestClient(TestServer(app)) as client:
+        return await (await client.get("/workflow_templates")).json()
+
+
+def test_custom_node_files_are_found_below_a_folder_with_brackets(tmp_path, monkeypatch):
+    root = tmp_path / "ComfyUI [test]"
+    use_custom_nodes_folder(monkeypatch, root / "custom_nodes")
+    monkeypatch.setattr(subgraph_manager, "__file__", str(root / "app" / "subgraph_manager.py"))
+    pack = root / "custom_nodes" / "pack"
+    write_json(pack / "locales" / "en" / "main.json", {"key": 1})
+    write_json(pack / "example_workflows" / "flow.json", {})
+    write_json(pack / "subgraphs" / "graph.json", {})
+    write_json(root / "blueprints" / "blueprint.json", {})
+
+    assert CustomNodeManager().build_translations() == {"en": {"key": 1}}
+    assert asyncio.run(get_workflow_templates()) == {"pack": ["flow"]}
+    assert [entry["name"] for entry in asyncio.run(SubgraphManager().get_custom_node_subgraphs([])).values()] == ["graph"]
+    assert [entry["name"] for entry in asyncio.run(SubgraphManager().get_blueprint_subgraphs()).values()] == ["blueprint"]
