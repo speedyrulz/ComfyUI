@@ -246,3 +246,17 @@ def test_15_ltxv_img_to_video_cuts_long_start_clip():
     latent = nodes_lt.LTXVImgToVideo.execute([], [], clip, vae, 64, 64, 9, 1, 1.0).result[2]
     assert vae.encoded.shape[0] == 9
     torch.testing.assert_close(latent["samples"][0, 0, :, 0, 0], torch.tensor([0.0, 8 / 33]))
+
+
+def test_17_dataset_images_16bit_gray_and_exif_rotation(tmp_path):
+    Image.fromarray(np.array([[0, 32768], [16384, 65535]], dtype=np.uint16)).save(tmp_path / "gray.png")
+    photo = Image.new("RGB", (32, 16))
+    photo.paste((255, 255, 255), (0, 0, 16, 16))
+    exif = photo.getexif()
+    exif[0x112] = 6  # rotate 90 degrees clockwise to display
+    photo.save(tmp_path / "photo.jpg", exif=exif)
+
+    gray, photo = nodes_dataset.load_and_process_images(["gray.png", "photo.jpg"], str(tmp_path))
+    torch.testing.assert_close(gray[0, :, :, 0], torch.tensor([[0.0, 0.5], [0.25, 1.0]]), atol=0.005, rtol=0)
+    assert photo.shape == (1, 32, 16, 3)
+    assert photo[0, :14].min() > 0.9 and photo[0, 18:].max() < 0.1

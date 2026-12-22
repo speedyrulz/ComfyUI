@@ -5,7 +5,7 @@ import json
 import av
 import numpy as np
 import torch
-from PIL import Image
+from PIL import Image, ImageOps
 from typing_extensions import override
 
 import folder_paths
@@ -33,8 +33,9 @@ def load_and_process_images(image_files, input_dir):
     for file in image_files:
         image_path = os.path.join(input_dir, file)
         img = node_helpers.pillow(Image.open, image_path)
+        img = node_helpers.pillow(ImageOps.exif_transpose, img)
 
-        if img.mode == "I":
+        if img.mode in ("I", "I;16"):
             img = img.point(lambda i: i * (1 / 255))
         img = img.convert("RGB")
         img_array = np.array(img).astype(np.float32) / 255.0
