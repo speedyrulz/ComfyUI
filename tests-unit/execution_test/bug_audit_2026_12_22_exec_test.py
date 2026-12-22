@@ -218,3 +218,69 @@ def test_exec_8_ancestry_order_is_depth_first_by_input_name():
     ancestors, order = ordered_ancestry({"root": {"z": "d", "a": "b", "m": "c"}, "b": {"y": "e", "x": "d"}, "c": {"x": "e", "y": "gone"}, "d": {"x": "f"}, "e": {}, "f": {}}, "root")
     assert ancestors == ["b", "d", "f", "e", "c", "gone"]
     assert order == {node_id: i for i, node_id in enumerate(ancestors)}
+
+
+@pytest.fixture
+def input_dir(tmp_path):
+    previous = folder_paths.get_input_directory()
+    folder_paths.set_input_directory(str(tmp_path))
+    yield tmp_path
+    folder_paths.set_input_directory(previous)
+
+
+def request_image(method, path, **kwargs):
+    async def request():
+        assets = MagicMock()
+        assets.register_upload.return_value = None
+        prompt_server = server.PromptServer(None, assets)
+        prompt_server.app.add_routes(prompt_server.routes)
+        async with TestClient(TestServer(prompt_server.app)) as client:
+            response = await client.request(method, path, **kwargs)
+            assert response.status == 200
+            return await response.read()
+    return asyncio.run(request())
+
+
+def save_phone_photo(path):
+    # Stored 32x16 with red left and blue right, shown upright as 16x32 with red on top.
+    photo = Image.new("RGB", (32, 16), (255, 0, 0))
+    photo.paste((0, 0, 255), (16, 0, 32, 16))
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    photo.save(path, exif=exif, quality=95)
+
+
+def assert_upright(image):
+    assert image.size == (16, 32)
+    assert image.getexif().get(0x0112, 1) == 1
+    top, bottom = (image.convert("RGB").getpixel((8, y)) for y in (4, 28))
+    assert top[0] > 200 and top[2] < 60
+    assert bottom[2] > 200 and bottom[0] < 60
+
+
+@pytest.mark.parametrize("query", [{"channel": "rgb"}, {"preview": "webp;90"}, {"preview": "jpeg;90"}, {"preview": "webp;90", "channel": "rgb"}])
+def test_exec_9_view_applies_exif_orientation(input_dir, query):
+    save_phone_photo(input_dir / "phone.jpg")
+    data = request_image("GET", "/view", params={"filename": "phone.jpg", "type": "input", **query})
+    assert_upright(Image.open(io.BytesIO(data)))
+
+
+def test_exec_9_view_alpha_has_the_upright_size(input_dir):
+    save_phone_photo(input_dir / "phone.jpg")
+    alpha = Image.open(io.BytesIO(request_image("GET", "/view", params={"filename": "phone.jpg", "type": "input", "channel": "a"})))
+    assert alpha.size == (16, 32)
+    assert alpha.getchannel("A").getextrema() == (255, 255)
+
+
+def test_exec_9_upload_mask_applies_exif_orientation(input_dir):
+    save_phone_photo(input_dir / "phone.jpg")
+    mask = io.BytesIO()
+    Image.new("RGBA", (16, 32), (0, 0, 0, 128)).save(mask, "PNG")
+    form = FormData()
+    form.add_field("image", mask.getvalue(), filename="masked.png")
+    form.add_field("type", "input")
+    form.add_field("original_ref", json.dumps({"filename": "phone.jpg", "type": "input"}))
+    request_image("POST", "/upload/mask", data=form)
+    with Image.open(input_dir / "masked.png") as masked:
+        assert_upright(masked)
+        assert masked.getchannel("A").getextrema() == (128, 128)
