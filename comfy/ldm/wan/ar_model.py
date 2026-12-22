@@ -183,8 +183,8 @@ class CausalWanModel(WanModel):
         Returns:
             flow_pred: [B, C_out, block_frames, H, W] flow prediction
         """
-        x = comfy.ldm.common_dit.pad_to_patch_size(x, self.patch_size)
         bs, c, t, h, w = x.shape
+        x = comfy.ldm.common_dit.pad_to_patch_size(x, self.patch_size)
 
         x = self.patch_embedding(x.float()).to(x.dtype)
         grid_sizes = x.shape[2:]

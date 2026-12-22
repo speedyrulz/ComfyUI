@@ -18,6 +18,7 @@ from comfy.ldm.hunyuan3dv2_1.hunyuandit import HunYuanDiTPlain
 from comfy.ldm.hunyuan_video.model import HunyuanVideo
 from comfy.ldm.lightricks.vae.causal_video_autoencoder import VideoVAE
 from comfy.ldm.lumina.model import NextDiT
+from comfy.ldm.wan.ar_model import CausalWanModel
 from comfy.ldm.wan.model_multitalk import SingleStreamMultiAttention, get_attn_map_with_target
 from comfy.ldm.wan.model_wandancer import WanDancerModel
 
@@ -188,3 +189,16 @@ def test_cosmos1_pads_and_crops_odd_latent():
 
     assert out.shape == x.shape
     torch.testing.assert_close(out, run(comfy.ldm.common_dit.pad_to_patch_size(x, (1, 2, 2)))[..., :7, :5])
+
+
+def test_causal_wan_block_crops_odd_latent():
+    model = fill(CausalWanModel(in_dim=4, out_dim=4, dim=48, ffn_dim=32, freq_dim=32, text_dim=8, num_heads=4, num_layers=1, operations=ops, dtype=torch.float32))
+    x = rand(1, 4, 1, 5, 3)
+
+    def run(x):
+        return model.forward_block(x, torch.ones(1, 1), rand(1, 3, 8), 0, model.init_kv_caches(1, 64, "cpu", torch.float32), model.init_crossattn_caches(1, "cpu", torch.float32))
+
+    out = run(x)
+
+    assert out.shape == x.shape
+    torch.testing.assert_close(out, run(comfy.ldm.common_dit.pad_to_patch_size(x, (1, 2, 2)))[..., :5, :3])
