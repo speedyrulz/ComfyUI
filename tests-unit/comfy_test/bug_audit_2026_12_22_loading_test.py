@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from comfy.cli_args import args as cli_args
@@ -9,6 +10,7 @@ if not torch.cuda.is_available():
 
 import comfy.model_patcher  # noqa: E402
 import comfy.sd  # noqa: E402
+from comfy.weight_adapter import LoKrAdapter  # noqa: E402
 
 CPU = torch.device("cpu")
 
@@ -74,3 +76,15 @@ def test_stacked_bypass_loras_keep_clip_injections():
     second = comfy.sd.load_bypass_lora_for_models(None, first, lora, 0.0, 1.0)[1]
     assert len(first.patcher.get_injections("bypass_lora")) == 1
     assert len(second.patcher.get_injections("bypass_lora")) == 2
+
+
+@pytest.mark.parametrize("shape", [(8, 4), (8, 4, 3), (8, 4, 3, 3), (8, 4, 1, 2, 2)])
+def test_lokr_merge_matches_trained_weight(shape):
+    torch.manual_seed(0)
+    weight = torch.randn(shape)
+    train = LoKrAdapter.create_train(weight, rank=2)
+    train.lokr_w1.data.normal_()
+    sd = {"m.{}".format(k): v.detach() for k, v in train.named_parameters()}
+    adapter = LoKrAdapter.load("m", sd, 1.0, None, set())
+    merged = adapter.calculate_weight(weight.clone(), "m.weight", 1.0, 1.0, None, lambda a: a)
+    torch.testing.assert_close(merged, train(weight).detach())
