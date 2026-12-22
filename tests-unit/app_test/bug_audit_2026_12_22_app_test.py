@@ -1,5 +1,7 @@
 import asyncio
+import base64
 import json
+import struct
 
 import torch
 from aiohttp import web
@@ -100,3 +102,19 @@ def test_model_folder_shared_by_two_types_keeps_each_path_index(tmp_path, monkey
     ]
 
     assert indices == [[("model.safetensors", 0)], [("model.safetensors", 1)], [("model.safetensors", 0)]]
+
+
+def write_safetensors_with_cover(path, cover):
+    header = json.dumps({"__metadata__": {"ssmd_cover_images": json.dumps([base64.b64encode(cover).decode()])}}).encode()
+    path.write_bytes(struct.pack("<Q", len(header)) + header)
+
+
+def test_embedded_preview_comes_from_the_model_itself(tmp_path):
+    write_safetensors_with_cover(tmp_path / "lora.v2.safetensors", b"v2 cover")
+    (tmp_path / "lora.ckpt").write_bytes(b"x")
+    manager = ModelFileManager()
+
+    assert manager.get_model_previews(str(tmp_path / "lora.ckpt")) == []
+
+    write_safetensors_with_cover(tmp_path / "lora.safetensors", b"own cover")
+    assert [preview.read() for preview in manager.get_model_previews(str(tmp_path / "lora.safetensors"))] == [b"own cover"]
