@@ -17,6 +17,7 @@ import comfy.supported_models  # noqa: E402
 import comfy.text_encoders.ace15  # noqa: E402
 import nodes  # noqa: E402
 from comfy.ldm.models.autoencoder import AutoencoderKL  # noqa: E402
+from comfy.text_encoders.ace_text_cleaners import multilingual_cleaners  # noqa: E402
 from comfy.text_encoders.longcat_image import split_quotation  # noqa: E402
 from comfy.weight_adapter import GLoRAAdapter  # noqa: E402
 from comfy.weight_adapter import LoHaAdapter  # noqa: E402
@@ -219,3 +220,13 @@ def test_list_embedding_of_another_width_is_skipped(tmp_path):
     torch.save([{"a": torch.ones(2, 768)}], tmp_path / "lst.pt")
     assert torch.equal(comfy.sd1_clip.load_embed("lst", str(tmp_path), 768), torch.ones(2, 768))
     assert comfy.sd1_clip.load_embed("lst", str(tmp_path), 1024) is None
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("I got $20 now", "i got twenty now"),
+    ("pay £5,000", "pay five thousand"),
+    ("only 3€", "only three"),
+    ("just $20.50", "just twenty point five"),
+])
+def test_ace_lyrics_whole_currency_amounts(text, expected):
+    assert multilingual_cleaners(text, "en") == expected
