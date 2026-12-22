@@ -285,6 +285,12 @@ async def get_image_from_response(response: GeminiGenerateContentResponse, thoug
     image_tensors = await get_images_from_response(response, thought)
     if not image_tensors:
         return torch.zeros((1, 1024, 1024, 3))
+    height, width = image_tensors[0].shape[1:3]
+    image_tensors = [
+        image if image.shape[1:3] == (height, width)
+        else common_upscale(image.movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
+        for image in image_tensors
+    ]
     return torch.cat(pad_images_to_common_channels(image_tensors), dim=0)
 
 

@@ -13,6 +13,7 @@ if not torch.cuda.is_available():
     args.cpu = True
 
 from comfy_api_nodes import nodes_bytedance  # noqa: E402
+from comfy_api_nodes import nodes_gemini  # noqa: E402
 from comfy_api_nodes import nodes_kling  # noqa: E402
 from comfy_api_nodes import nodes_recraft  # noqa: E402
 from comfy_api_nodes.apis.bytedance import ImageTaskCreationResponse  # noqa: E402
@@ -189,3 +190,13 @@ def test_kling_video_polls_the_created_task(monkeypatch, uploads, start_frame, p
 def test_kling_task_creation_check_reports_a_rejected_request():
     with pytest.raises(Exception, match="Kling initial request failed. Code: 1301, Message: prompt violates"):
         nodes_kling.validate_task_creation_response(KLING_REJECTION)
+
+
+def test_gemini_images_of_different_sizes_are_resized_to_the_first(monkeypatch):
+    images = [torch.rand(1, 4, 8, 3), torch.full((1, 8, 4, 3), 0.25), torch.full((1, 4, 8, 4), 0.5)]
+    monkeypatch.setattr(nodes_gemini, "get_images_from_response", returns(images))
+    out = asyncio.run(nodes_gemini.get_image_from_response(None))
+    assert out.shape == (3, 4, 8, 4)
+    assert torch.equal(out[0, ..., :3], images[0][0])
+    assert torch.allclose(out[1, ..., :3], torch.tensor(0.25))
+    assert torch.equal(out[2], images[2][0])
