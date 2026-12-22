@@ -10,6 +10,7 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.model_management  # noqa: E402
 import comfy.model_patcher  # noqa: E402
 import comfy.sd  # noqa: E402
 import comfy.sd1_clip  # noqa: E402
@@ -19,13 +20,15 @@ import nodes  # noqa: E402
 from comfy.ldm.models.autoencoder import AutoencoderKL  # noqa: E402
 from comfy.text_encoders.ace_text_cleaners import multilingual_cleaners  # noqa: E402
 from comfy.text_encoders.longcat_image import split_quotation  # noqa: E402
-from comfy.weight_adapter import GLoRAAdapter  # noqa: E402
-from comfy.weight_adapter import LoHaAdapter  # noqa: E402
-from comfy.weight_adapter import LoKrAdapter  # noqa: E402
-from comfy.weight_adapter import LoRAAdapter  # noqa: E402
+from comfy.weight_adapter import GLoRAAdapter, LoHaAdapter, LoKrAdapter, LoRAAdapter  # noqa: E402
 from comfy.weight_adapter.bypass import BypassInjectionManager  # noqa: E402
 
 CPU = torch.device("cpu")
+
+
+@pytest.fixture(autouse=True)
+def _cpu_only(monkeypatch):
+    monkeypatch.setattr(comfy.model_management, "get_torch_device", lambda: CPU)
 
 
 def _bypass_model():
