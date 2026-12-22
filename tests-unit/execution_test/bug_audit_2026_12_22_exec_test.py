@@ -184,3 +184,17 @@ def test_exec_6_failed_prompt_cancels_its_async_nodes(register):
     result, log_at_end = asyncio.run(run())
     assert [error.strip() for error in errors(result)] == ["boom"]
     assert log_at_end == ["cancelled"]
+
+
+def test_exec_7_model_list_survives_a_removed_folder(tmp_path, monkeypatch):
+    kept, drive = tmp_path / "kept", tmp_path / "drive"
+    for folder in (kept, drive):
+        folder.mkdir()
+        (folder / f"{folder.name}.safetensors").touch()
+    monkeypatch.setitem(folder_paths.folder_names_and_paths, "exec7", ([str(kept), str(drive)], {".safetensors"}))
+    monkeypatch.setattr(folder_paths, "filename_list_cache", {})
+    assert folder_paths.get_filename_list("exec7") == ["drive.safetensors", "kept.safetensors"]
+    drive.rename(tmp_path / "unplugged")
+    assert folder_paths.get_filename_list("exec7") == ["kept.safetensors"]
+    (tmp_path / "unplugged").rename(drive)
+    assert folder_paths.get_filename_list("exec7") == ["drive.safetensors", "kept.safetensors"]
