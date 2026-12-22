@@ -20,6 +20,7 @@ if not torch.cuda.is_available():
 import comfy_api.latest
 from comfy_api.latest import ComfyAPI
 from comfy_api_nodes import nodes_pixverse
+from comfy_api_nodes.util import svg_layering
 from comfy_extras import nodes_audio
 from comfy_extras.nodes_math import MathExpressionNode
 
@@ -160,3 +161,13 @@ def test_gapa7_progress_preview_keeps_alpha_in_a_png(monkeypatch):
     Image.new("RGBA", (8, 8), (255, 0, 0, 128)).save(buffer, format="PNG")
     asyncio.run(ComfyAPI().execution.set_progress(1, 2, node_id="1", preview_image=Image.open(buffer)))
     assert (sent[0][0], sent[0][1].mode) == ("PNG", "RGBA")
+
+
+@pytest.mark.parametrize("color, expected", [
+    ("rgb(10 20 30)", (10, 20, 30)),
+    ("rgb(10 20 30 / 50%)", (10, 20, 30)),
+    ("rgba(10, 20, 30, 0.5)", (10, 20, 30)),
+    ("rgb(0%, 20%, 40%)", (0, 51, 102)),
+])
+def test_gapa8_svg_color_channels(color, expected):
+    assert svg_layering.parse_color(color) == expected
