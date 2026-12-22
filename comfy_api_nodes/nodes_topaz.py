@@ -736,7 +736,7 @@ class TopazVideoEnhance(IO.ComfyNode):
         if upscaler_enabled is False and interpolation_enabled is False:
             raise ValueError("There is nothing to do: both upscaling and interpolation are disabled.")
         validate_container_format_is_mp4(video)
-        src_frame_rate = int(video.get_frame_rate())
+        src_frame_rate = round(video.get_frame_rate())
         duration_sec = video.get_duration()
         if video.get_active_trim_window() != (0.0, 0.0) or video.get_active_crop_rect() is not None:
             video_bytes = BytesIO()
@@ -1052,7 +1052,7 @@ class TopazVideoEnhanceV2(IO.ComfyNode):
         if upscaler_choice == "Disabled" and interpolation_choice == "Disabled":
             raise ValueError("There is nothing to do: both upscaling and interpolation are disabled.")
         validate_container_format_is_mp4(video)
-        src_frame_rate = int(video.get_frame_rate())
+        src_frame_rate = round(video.get_frame_rate())
         duration_sec = video.get_duration()
         if video.get_active_trim_window() != (0.0, 0.0) or video.get_active_crop_rect() is not None:
             video_bytes = BytesIO()

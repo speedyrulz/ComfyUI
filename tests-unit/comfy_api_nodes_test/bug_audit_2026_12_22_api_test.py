@@ -349,6 +349,14 @@ def test_topaz_uploads_an_unedited_file_as_is(monkeypatch, tmp_path, node):
     assert sent == path.read_bytes()
 
 
+@pytest.mark.parametrize("node", TOPAZ_NODES)
+@pytest.mark.parametrize("rate, declared", [(Fraction(30000, 1001), 30), (Fraction(24000, 1001), 24), (25, 25)])
+def test_topaz_declares_the_nearest_frame_rate(monkeypatch, tmp_path, node, rate, declared):
+    video = InputImpl.VideoFromFile(write_video(tmp_path / "a.mp4", 10, rate))
+    request, _ = run_topaz(monkeypatch, node, video)
+    assert (request.source.frameRate, request.output.frameRate) == (declared, declared)
+
+
 @pytest.mark.parametrize(
     "node, kwargs",
     [
