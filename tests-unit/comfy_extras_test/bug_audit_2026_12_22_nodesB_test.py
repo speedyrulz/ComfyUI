@@ -194,3 +194,19 @@ def test_18_draw_bboxes_clamps_overshoot():
     image[:, :4] = -0.02
     out = nodes_rtdetr.DrawBBoxes.execute([[]], image).args[0]
     assert torch.equal(out.cpu().float(), image.clamp(0, 1))
+
+
+def test_19_rtdetr_drops_alpha(monkeypatch):
+    monkeypatch.setattr(nodes_rtdetr.comfy.model_management, "load_model_gpu", lambda model: None)
+    seen = []
+
+    def diffusion_model(image, size):
+        seen.append(image)
+        return [{"scores": torch.tensor([0.9]), "boxes": torch.tensor([[1., 2., 4., 8.]]), "labels": torch.tensor([0])}]
+
+    model = SimpleNamespace(model=SimpleNamespace(diffusion_model=diffusion_model))
+    image = torch.rand(1, 16, 16, 3)
+    rgb, alpha = [nodes_rtdetr.RTDETR_detect.execute(model, i, 0.5, "all", 5).args[0] for i in (image, rgba(image))]
+    assert seen[1].shape == (1, 3, 640, 640)
+    assert torch.equal(seen[0], seen[1])
+    assert rgb == alpha and len(alpha[0]) == 1
