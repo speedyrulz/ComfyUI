@@ -192,6 +192,8 @@ class VAEDecodeAudioTiled(IO.ComfyNode):
 
     @classmethod
     def execute(cls, vae, samples, tile_size, overlap) -> IO.NodeOutput:
+        if overlap >= tile_size:
+            overlap = tile_size // 4
         return IO.NodeOutput(vae_decode_audio(vae, samples, tile_size, overlap))
 
 

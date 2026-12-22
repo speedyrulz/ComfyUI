@@ -89,3 +89,13 @@ def test_4_vae_encode_tiled_overlap_not_smaller_than_tile(overlap):
     pixels = torch.rand(1, 128, 128, 3)
     out = nodes.VAEEncodeTiled().encode(SimpleNamespace(encode_tiled=encode_tiled), pixels, 64, overlap)[0]["samples"]
     torch.testing.assert_close(out, torch.nn.functional.avg_pool2d(pixels.movedim(-1, 1), 8))
+
+
+@pytest.mark.parametrize("tile_size", [32, 64, 128])
+def test_5_vae_decode_audio_tiled_overlap_not_smaller_than_tile(tile_size):
+    def decode_tiled(samples, tile_x, tile_y, overlap):
+        return comfy.utils.tiled_scale_multidim(samples, lambda a: a.repeat_interleave(4, -1), tile=(tile_x,), overlap=overlap, upscale_amount=4, out_channels=2).movedim(1, -1).clone()
+
+    latent = torch.rand(1, 2, 200) * 0.1
+    out = nodes_audio.VAEDecodeAudioTiled.execute(SimpleNamespace(decode_tiled=decode_tiled), {"samples": latent}, tile_size, 64).result[0]["waveform"]
+    torch.testing.assert_close(out, latent.repeat_interleave(4, -1))
