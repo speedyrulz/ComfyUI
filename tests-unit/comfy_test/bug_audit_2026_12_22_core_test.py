@@ -176,3 +176,42 @@ def test_core12_svd_frame_count_includes_causal_anchor(causal_window_fix, expect
     _, _, calls = run_windows(cw.ContextSchedules.STATIC_STANDARD, 14, 4, 1, 25, dim=0, conds=conds, causal_window_fix=causal_window_fix)
     assert [x.shape[0] for x, _ in calls] == expected
     assert [c["num_video_frames"].cond for _, c in calls] == expected
+
+
+def make_t2i_adapter(hint):
+    model = comfy.t2i_adapter.adapter.Adapter_light(cin=192, channels=[8, 16, 32, 32], nums_rb=1)
+    for p in model.parameters():
+        torch.nn.init.constant_(p, 0.01)
+    runs = []
+    model.register_forward_hook(lambda *args: runs.append(1))
+    adapter = comfy.controlnet.T2IAdapter(model, 3, 8, "nearest-exact", device=torch.device("cpu"))
+    adapter.set_cond_hint(hint, 1.0, (0.0, 1.0))
+    adapter.timestep_range = (1000.0, 0.0)
+    return adapter, runs
+
+
+def t2i_control(adapter, batch, batched_number):
+    return adapter.get_control(torch.zeros(batch, 4, 8, 8), torch.ones(batch), {}, batched_number, {})
+
+
+def test_core13_t2i_adapter_follows_batch_size():
+    hint = torch.rand(2, 3, 64, 64, generator=torch.manual_seed(0))
+    adapter, _ = make_t2i_adapter(hint)
+    t2i_control(adapter, 4, 2)
+    control = t2i_control(adapter, 2, 1)
+    expected = t2i_control(make_t2i_adapter(hint)[0], 2, 1)
+
+    features = [x for x in control["input"] if x is not None]
+    assert len(features) > 0
+    for x, y in zip(features, [x for x in expected["input"] if x is not None], strict=True):
+        assert x.shape[0] == 2
+        assert torch.allclose(x, y)
+    h = torch.zeros_like(features[-1])
+    assert torch.equal(apply_control(h.clone(), {"input": [features[-1]]}, "input"), features[-1])
+
+
+def test_core13_single_hint_keeps_cached_features():
+    adapter, runs = make_t2i_adapter(torch.rand(1, 3, 64, 64))
+    for batch, batched_number in ((4, 2), (2, 1), (4, 2)):
+        t2i_control(adapter, batch, batched_number)
+    assert len(runs) == 1
