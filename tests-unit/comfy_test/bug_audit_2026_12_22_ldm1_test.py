@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from comfy.cli_args import args as cli_args
@@ -9,6 +10,7 @@ import comfy.ldm.common_dit
 import comfy.ops
 from comfy.ldm.lightricks.vae.causal_video_autoencoder import VideoVAE
 from comfy.ldm.lumina.model import NextDiT
+from comfy.ldm.wan.model_multitalk import SingleStreamMultiAttention, get_attn_map_with_target
 
 ops = comfy.ops.disable_weight_init
 
@@ -50,3 +52,21 @@ def test_z_image_omni_pads_odd_reference_latent():
 
     assert out.shape == (1, 4, 6, 6)
     torch.testing.assert_close(out, run(comfy.ldm.common_dit.pad_to_patch_size(ref, (2, 2))))
+
+
+@pytest.mark.parametrize("speakers", [1, 2])
+def test_multitalk_audio_attention_batch_matches_single(speakers):
+    shape = (3, 2, 2)
+    attention = fill(SingleStreamMultiAttention(32, 16, num_heads=2, qkv_bias=True, operations=ops))
+    audio = rand(1, 3, 4, 16)
+    masks = torch.tensor([[True, True, False, False], [False, False, True, True]])
+
+    def run(x, q):
+        attn_map = get_attn_map_with_target(q, q, shape, ref_target_masks=masks) if speakers == 2 else None
+        return attention(x, audio, shape=shape, x_ref_attn_map=attn_map)
+
+    x, q = rand(3, 12, 32, seed=2), rand(3, 12, 2, 16, seed=3)
+    out = run(x, q)
+
+    assert out.shape == x.shape
+    torch.testing.assert_close(out, torch.cat([run(x[i:i + 1], q[i:i + 1]) for i in range(3)]))
