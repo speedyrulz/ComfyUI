@@ -1,5 +1,7 @@
 import asyncio
 import io
+import struct
+from fractions import Fraction
 from types import SimpleNamespace
 
 import av
@@ -16,6 +18,7 @@ if not torch.cuda.is_available():
 from comfy_api.latest import InputImpl  # noqa: E402
 from comfy_api_nodes import nodes_bytedance  # noqa: E402
 from comfy_api_nodes import nodes_gemini  # noqa: E402
+from comfy_api_nodes import nodes_grok  # noqa: E402
 from comfy_api_nodes import nodes_ideogram  # noqa: E402
 from comfy_api_nodes import nodes_kling  # noqa: E402
 from comfy_api_nodes import nodes_openai  # noqa: E402
@@ -330,3 +333,39 @@ def test_topaz_uploads_an_unedited_file_as_is(monkeypatch, tmp_path, node):
     path = tmp_path / "a.mp4"
     _, sent = run_topaz(monkeypatch, node, InputImpl.VideoFromFile(write_video(path, 5)))
     assert sent == path.read_bytes()
+
+
+@pytest.mark.parametrize(
+    "node, kwargs",
+    [
+        (nodes_grok.GrokVideoEditNode, {"model": "grok-imagine-video"}),
+        (nodes_grok.GrokVideoExtendNode, {"model": {"model": "grok-imagine-video", "duration": 2}}),
+    ],
+)
+def test_grok_size_limit_applies_to_the_trimmed_clip(monkeypatch, tmp_path, uploads, node, kwargs):
+    path = write_video(tmp_path / "a.mp4", 90)
+    padding = 51 * 1024 * 1024
+    with open(path, "ab") as file:
+        file.write(struct.pack(">I4s", padding, b"free"))
+        file.truncate(file.tell() + padding - 8)
+    monkeypatch.setattr(nodes_grok, "sync_op", returns(SimpleNamespace(request_id="r")))
+    monkeypatch.setattr(nodes_grok, "poll_op", returns(SimpleNamespace(video=SimpleNamespace(url="u"))))
+    monkeypatch.setattr(nodes_grok, "download_url_to_video_output", returns("video"))
+    video = InputImpl.VideoFromFile(path).as_trimmed(0.5, 2.0)
+    assert asyncio.run(node.execute(prompt="p", video=video, seed=0, **kwargs)).args == ("video",)
+    assert InputImpl.VideoFromFile(io.BytesIO(uploads[0])).get_frame_count() == 60
+
+
+@pytest.mark.parametrize(
+    "node, model",
+    [
+        (nodes_grok.GrokVideoEditNode, "grok-imagine-video"),
+        (nodes_grok.GrokVideoExtendNode, {"model": "grok-imagine-video", "duration": 2}),
+    ],
+)
+def test_grok_still_rejects_an_upload_over_the_limit(monkeypatch, tmp_path, uploads, node, model):
+    monkeypatch.setattr(nodes_grok, "get_fs_object_size", lambda file: 51 * 1024 * 1024)
+    video = InputImpl.VideoFromFile(write_video(tmp_path / "a.mp4", 60))
+    with pytest.raises(ValueError, match=r"Video size \(51\.0MB\) exceeds 50MB limit"):
+        asyncio.run(node.execute(prompt="p", video=video, seed=0, model=model))
+    assert uploads == []

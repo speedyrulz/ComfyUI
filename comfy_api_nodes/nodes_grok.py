@@ -1,9 +1,11 @@
 import re
+import uuid
+from io import BytesIO
 
 import torch
 from typing_extensions import override
 
-from comfy_api.latest import IO, ComfyExtension, Input
+from comfy_api.latest import IO, ComfyExtension, Input, Types
 from comfy_api_nodes.apis.grok import (
     ImageEditRequest,
     ImageGenerationRequest,
@@ -25,8 +27,8 @@ from comfy_api_nodes.util import (
     poll_op,
     sync_op,
     tensor_to_base64_string,
+    upload_file_to_comfyapi,
     upload_images_to_comfyapi,
-    upload_video_to_comfyapi,
     validate_string,
     validate_video_duration,
 )
@@ -800,16 +802,18 @@ class GrokVideoEditNode(IO.ComfyNode):
     ) -> IO.NodeOutput:
         validate_string(prompt, strip_whitespace=True, min_length=1)
         validate_video_duration(video, min_duration=1, max_duration=8.7)
-        video_stream = video.get_stream_source()
-        video_size = get_fs_object_size(video_stream)
+        video_bytes = BytesIO()
+        video.save_to(video_bytes, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
+        video_size = get_fs_object_size(video_bytes)
         if video_size > 50 * 1024 * 1024:
             raise ValueError(f"Video size ({video_size / 1024 / 1024:.1f}MB) exceeds 50MB limit.")
+        video_url = await upload_file_to_comfyapi(cls, video_bytes, f"{uuid.uuid4()}.mp4", "video/mp4")
         initial_response = await sync_op(
             cls,
             ApiEndpoint(path="/proxy/xai/v1/videos/edits", method="POST"),
             data=VideoEditRequest(
                 model=model,
-                video=InputUrlObject(url=await upload_video_to_comfyapi(cls, video)),
+                video=InputUrlObject(url=video_url),
                 prompt=prompt,
                 seed=seed,
             ),
@@ -1102,15 +1106,18 @@ class GrokVideoExtendNode(IO.ComfyNode):
     ) -> IO.NodeOutput:
         validate_string(prompt, strip_whitespace=True, min_length=1)
         validate_video_duration(video, min_duration=2, max_duration=15)
-        video_size = get_fs_object_size(video.get_stream_source())
+        video_bytes = BytesIO()
+        video.save_to(video_bytes, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
+        video_size = get_fs_object_size(video_bytes)
         if video_size > 50 * 1024 * 1024:
             raise ValueError(f"Video size ({video_size / 1024 / 1024:.1f}MB) exceeds 50MB limit.")
+        video_url = await upload_file_to_comfyapi(cls, video_bytes, f"{uuid.uuid4()}.mp4", "video/mp4")
         initial_response = await sync_op(
             cls,
             ApiEndpoint(path="/proxy/xai/v1/videos/extensions", method="POST"),
             data=VideoExtensionRequest(
                 prompt=prompt,
-                video=InputUrlObject(url=await upload_video_to_comfyapi(cls, video)),
+                video=InputUrlObject(url=video_url),
                 duration=model["duration"],
             ),
             response_model=VideoGenerationResponse,
