@@ -93,6 +93,7 @@ class PixverseTransitionVideoRequest(BaseModel):
     model: str | None = Field("v3.5")
     motion_mode: PixverseMotionMode | None = Field(PixverseMotionMode.normal)
     prompt: str = Field(...)
+    negative_prompt: str | None = Field(None)
     seed: int | None = Field(None)
 
 
