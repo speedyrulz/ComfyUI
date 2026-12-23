@@ -29,6 +29,7 @@ CPU = torch.device("cpu")
 @pytest.fixture(autouse=True)
 def _cpu_only(monkeypatch):
     monkeypatch.setattr(comfy.model_management, "get_torch_device", lambda: CPU)
+    monkeypatch.setattr(comfy.model_management, "lora_compute_dtype", lambda device: torch.float32)
 
 
 def _bypass_model():
