@@ -79,7 +79,9 @@ def test_cat_gathered_concatenates_rows_in_place(layout, kwargs):
     combined = comfy.memory_management.cat_gathered(views, gathered)
     assert tuple(combined.shape) == (sum(rows), 512)
     assert combined._qdata.data_ptr() == gathered.data_ptr()
-    assert torch.equal(combined.dequantize(), torch.cat([w.dequantize() for w in weights]))
+    assert torch.equal(combined._qdata, torch.cat([w._qdata for w in weights]))
+    # Un-rotating is a float matmul, which some CPUs round differently for another number of rows.
+    torch.testing.assert_close(combined.dequantize(), torch.cat([w.dequantize() for w in weights]), rtol=0, atol=1e-4)
     # Laid out like one gathered weight of the summed rows, so optimize_for_gemv's storage contract holds.
     inner_tensors, _ = combined.__tensor_flatten__()
     like = comfy.memory_management.interpret_gathered_like([combined], gathered)[0]
