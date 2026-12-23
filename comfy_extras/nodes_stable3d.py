@@ -100,7 +100,7 @@ class StableZero123_Conditioning_Batched(io.ComfyNode):
             azimuth += azimuth_batch_increment
 
         cam_embeds = torch.cat(cam_embeds, dim=0)
-        cond = torch.cat([comfy.utils.repeat_to_batch_size(pooled, batch_size), cam_embeds], dim=-1)
+        cond = torch.cat([comfy.utils.repeat_to_batch_size(pooled, batch_size), cam_embeds.to(pooled.device)], dim=-1)
 
         positive = [[cond, {"concat_latent_image": t}]]
         negative = [[torch.zeros_like(pooled), {"concat_latent_image": torch.zeros_like(t)}]]

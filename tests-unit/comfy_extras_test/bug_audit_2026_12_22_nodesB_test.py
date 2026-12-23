@@ -28,6 +28,7 @@ from comfy_extras import (  # noqa: E402
     nodes_sam3,
     nodes_sam3d_body,
     nodes_sdupscale,
+    nodes_stable3d,
     nodes_triposplat,
     nodes_video_model,
     nodes_wan,
@@ -298,6 +299,14 @@ def test_25_sd_4x_upscale_conditioning_drops_alpha():
     for a, b in zip(rgb, alpha):
         assert b[0][1]["concat_image"].shape == (1, 3, 16, 16)
         assert torch.equal(a[0][1]["concat_image"], b[0][1]["concat_image"])
+
+
+def test_26_zero123_batched_moves_camera_embeddings():
+    # the meta device stands in for a GPU that holds the CLIP vision output
+    clip_vision = SimpleNamespace(encode_image=lambda image: SimpleNamespace(image_embeds=torch.zeros(1, 768, device="meta")))
+    positive = nodes_stable3d.StableZero123_Conditioning_Batched.execute(clip_vision, torch.rand(1, 32, 32, 3), StubVAE(), 32, 32, 2, 0.0, 0.0, 0.0, 0.0).args[0]
+    assert positive[0][0].device.type == "meta"
+    assert positive[0][0].shape == (2, 1, 772)
 
 
 @pytest.mark.parametrize("operation", ("multiply", "add", "subtract", "and", "or", "xor"))
