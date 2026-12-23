@@ -54,7 +54,8 @@ def test_blur_sharpen_radius_larger_than_image(node):
     assert out.shape == image.shape
 
 
-def test_blur_small_radius_matches_reflect_padding():
+def test_blur_small_radius_matches_reflect_padding(monkeypatch):
+    monkeypatch.setattr(comfy.model_management, "get_torch_device", lambda: torch.device("cpu"))
     image = torch.rand(1, 16, 16, 3, generator=torch.Generator().manual_seed(0))
     out = nodes_post_processing.Blur.execute(image, 3, 1.0).result[0]
     kernel = nodes_post_processing.gaussian_kernel(7, 1.0, device=image.device, dtype=image.dtype).repeat(3, 1, 1).unsqueeze(1)
