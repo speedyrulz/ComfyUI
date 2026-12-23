@@ -165,7 +165,7 @@ def test_ltxav_single_linear_normalisation():
     te = LTXAVTEModel.__new__(LTXAVTEModel)
     torch.nn.Module.__init__(te)
     te.text_encoder_key = "gemma3_12b"
-    te.execution_device = None
+    te.execution_device = torch.device("cpu")  # None picks bf16 when there is a GPU
     te.text_projection_type = "single_linear"
     te.compat_mode = False
     te.text_embedding_projection = torch.nn.Identity()
@@ -248,7 +248,8 @@ def test_image_pad_for_outpaint_fills_in_one_step():
 
 @pytest.mark.parametrize("shape", [(16, 128, 160, 3), (16, 128, 160)], ids=["image", "mask"])
 @pytest.mark.parametrize("node", ["blur", "sharpen"])
-def test_blur_and_sharpen_filter_one_frame_at_a_time(node, shape):
+def test_blur_and_sharpen_filter_one_frame_at_a_time(node, shape, monkeypatch):
+    monkeypatch.setattr(comfy.model_management, "get_torch_device", lambda: torch.device("cpu"))
     image = torch.rand(shape, generator=torch.Generator().manual_seed(6))
     x = image.movedim(-1, 1) if image.ndim == 4 else image.unsqueeze(1)
     kernel = nodes_post_processing.gaussian_kernel(5, 1.0)

@@ -1,5 +1,11 @@
 import pytest
 
+from comfy.cli_args import args
+
+# Importing main turns DynamicVRAM on for the whole process on a GPU machine, after other tests
+# have already imported comfy_aimdo without its library.
+args.disable_dynamic_vram = True
+
 
 @pytest.fixture
 def file_db(tmp_path, monkeypatch):

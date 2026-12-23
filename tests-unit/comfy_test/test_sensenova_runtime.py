@@ -442,6 +442,8 @@ def test_sensenova_clip_cancellation_releases_prefetch_and_can_retry(monkeypatch
     monkeypatch.setattr(comfy.model_management, "NUM_STREAMS", 1)
     monkeypatch.setattr(comfy.model_management, "is_device_cpu", lambda device: False)
     monkeypatch.setattr(comfy.model_management, "device_supports_non_blocking", lambda device: True)
+    # On a GPU machine this would query CUDA about the CPU device, now that is_device_cpu says False.
+    monkeypatch.setattr(comfy.ops, "get_disabled_quant_formats", lambda device: set())
     monkeypatch.setattr(comfy.text_encoders.sensenova, "generate_dtype", lambda device: torch.float32)
     monkeypatch.setattr(comfy_aimdo.host_buffer, "HostBuffer", lambda *args: None)
     tokens = {"text_input_ids": torch.tensor([[1]]), "stop_token_ids": (151668,)}
