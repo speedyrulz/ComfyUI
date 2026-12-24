@@ -38,6 +38,7 @@ import logging
 import mimetypes
 from comfy.cli_args import args
 import comfy.utils
+import comfy.memory_management
 import comfy.model_management
 from comfy_api import feature_flags
 from app.comfy_api_env import get_environment_overrides
@@ -801,6 +802,8 @@ class PromptServer():
                 return web.Response(status=404)
             return web.json_response(dt["__metadata__"])
 
+        idle_torch_vram = {}
+
         @routes.get("/system_stats")
         async def system_stats(request):
             primary_device = comfy.model_management.get_torch_device()
@@ -822,8 +825,15 @@ class PromptServer():
 
             device_entries = []
             for d in torch_devices:
-                vram_total, torch_vram_total = comfy.model_management.get_total_memory(d, torch_total_too=True)
-                vram_free, torch_vram_free = comfy.model_management.get_free_memory(d, torch_free_too=True)
+                if d.type == "cuda" and comfy.memory_management.aimdo_enabled and self.prompt_queue.get_tasks_remaining() > 0:
+                    # torch's allocator stats deadlock with a running prompt: this thread waits for the allocator lock
+                    # holding the GIL, while a VBAR pageout holds that lock and waits for the GIL.
+                    vram_free, vram_total = comfy.model_management.torch.cuda.mem_get_info(d)
+                    torch_vram_total, torch_vram_free = idle_torch_vram.get(d, (0, 0))
+                else:
+                    vram_total, torch_vram_total = comfy.model_management.get_total_memory(d, torch_total_too=True)
+                    vram_free, torch_vram_free = comfy.model_management.get_free_memory(d, torch_free_too=True)
+                    idle_torch_vram[d] = (torch_vram_total, torch_vram_free)
                 device_entries.append({
                     "name": comfy.model_management.get_torch_device_name(d),
                     "type": d.type,
