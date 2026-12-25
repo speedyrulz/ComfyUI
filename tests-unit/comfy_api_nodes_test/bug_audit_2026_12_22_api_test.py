@@ -255,7 +255,7 @@ def test_ideogram_v3_uses_the_first_image_and_mask_of_a_batch(monkeypatch, prefi
 def test_openai_and_rodin_references_clip_out_of_range_pixels(monkeypatch):
     sent = [
         nodes_rodin.tensor_to_filelike(OUT_OF_RANGE[0]),
-        nodes_openai._gpt_image_reference_files([OUT_OF_RANGE])[0][1][1],
+        tensor_to_bytesio(OUT_OF_RANGE),
         request_files(monkeypatch, nodes_openai, nodes_openai.OpenAIGPTImage1, image=OUT_OF_RANGE)[0][1][1],
     ]
     for file in sent:
