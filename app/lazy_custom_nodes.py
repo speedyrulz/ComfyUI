@@ -404,7 +404,7 @@ class LazyCustomNodes:
         return find_patch(before.attributes)
 
     def finish_startup(self):
-        self.records = {path: record for path, record in self.records.items() if os.path.exists(path)}
+        self.records = {path: record for path, record in self.records.items() if os.path.lexists(path)}
         if self.pending:
             logging.info("Custom node packs that load when first used: {}".format(", ".join(map(os.path.basename, self.pending))))
         self.save()

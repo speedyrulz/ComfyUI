@@ -45,3 +45,16 @@ async def test_late_import_keeps_what_other_packs_added_to_its_model_folder(comf
     assert await comfy_ui.load("CreatesNode") == {"loaded": ["a_creates"], "failed": []}
 
     assert folder_paths.folder_names_and_paths["lazy_test_kind"] == eager
+
+
+@pytest.mark.asyncio
+async def test_dangling_link_does_not_make_deferred_packs_load(comfy_ui, monkeypatch):
+    sorted_listdir(monkeypatch)
+    comfy_ui.add("a_slow", node="SlowNode")
+    try:
+        (comfy_ui.custom_nodes / "b_link").symlink_to(comfy_ui.root / "moved_away", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks need extra rights here")
+    await comfy_ui.record_and_restart()
+    assert comfy_ui.imports() == []
+    assert comfy_ui.record("b_link")["startup_reason"] == "failed to import"
