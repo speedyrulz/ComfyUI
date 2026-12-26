@@ -7,6 +7,7 @@ from aiohttp import web
 from yarl import URL
 
 import folder_paths
+from app.model_manager import ModelFileManager
 from app.user_manager import UserManager
 
 
@@ -96,3 +97,21 @@ async def test_rename_does_not_replace_another_file(user_client, tmp_path):
         content = (folder / dest).read_text()
         assert (await client.post(userdata_url(source, dest, query="?overwrite=false"))).status == 409
         assert (folder / dest).read_text() == content
+
+
+def test_model_list_includes_the_extensions_a_type_registered(tmp_path, monkeypatch):
+    for name in ("flux.gguf", "flux.safetensors", "notes.txt"):
+        (tmp_path / name).write_bytes(b"x")
+    # As ComfyUI-GGUF does: a second type on the folder of an existing one.
+    monkeypatch.setitem(folder_paths.folder_names_and_paths, "audit_unet", ([str(tmp_path)], folder_paths.supported_pt_extensions))
+    monkeypatch.setitem(folder_paths.folder_names_and_paths, "audit_unet_gguf", ([str(tmp_path)], {".gguf"}))
+    monkeypatch.setitem(folder_paths.folder_names_and_paths, "audit_any", ([str(tmp_path)], set()))
+    manager = ModelFileManager()
+
+    def names(folder_name):
+        return [model["name"] for model in manager.get_model_file_list(folder_name)]
+
+    for _ in range(2):  # built, then cached
+        assert names("audit_unet") == ["flux.safetensors"]
+        assert names("audit_unet_gguf") == ["flux.gguf", "flux.safetensors"]
+        assert names("audit_any") == ["flux.safetensors"]

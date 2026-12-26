@@ -22,12 +22,12 @@ def encode_webp(image) -> bytes:
 
 class ModelFileManager:
     def __init__(self) -> None:
-        self.cache: dict[str, tuple[list[dict], dict[str, float], float]] = {}
+        self.cache: dict[tuple[str, frozenset[str]], tuple[list[dict], dict[str, float], float]] = {}
 
-    def get_cache(self, key: str, default=None) -> tuple[list[dict], dict[str, float], float] | None:
+    def get_cache(self, key: tuple[str, frozenset[str]], default=None) -> tuple[list[dict], dict[str, float], float] | None:
         return self.cache.get(key, default)
 
-    def set_cache(self, key: str, value: tuple[list[dict], dict[str, float], float]):
+    def set_cache(self, key: tuple[str, frozenset[str]], value: tuple[list[dict], dict[str, float], float]):
         self.cache[key] = value
 
     def clear_cache(self):
@@ -111,21 +111,23 @@ class ModelFileManager:
     def get_model_file_list(self, folder_name: str):
         folder_name = map_legacy(folder_name)
         folders = folder_paths.folder_names_and_paths[folder_name]
+        # A type can register extensions of its own, like .gguf.
+        extensions = frozenset(folder_paths.supported_pt_extensions | set(folders[1]))
         output_list: list[dict] = []
 
         for index, folder in enumerate(folders[0]):
             if not os.path.isdir(folder):
                 continue
-            out = self.cache_model_file_list_(folder)
+            out = self.cache_model_file_list_(folder, extensions)
             if out is None:
-                out = self.recursive_search_models_(folder, index)
-                self.set_cache(folder, out)
+                out = self.recursive_search_models_(folder, index, extensions)
+                self.set_cache((folder, extensions), out)
             output_list.extend({**f, "pathIndex": index} for f in out[0])
 
         return output_list
 
-    def cache_model_file_list_(self, folder: str):
-        model_file_list_cache = self.get_cache(folder)
+    def cache_model_file_list_(self, folder: str, extensions=frozenset(folder_paths.supported_pt_extensions)):
+        model_file_list_cache = self.get_cache((folder, extensions))
 
         if model_file_list_cache is None:
             return None
@@ -138,7 +140,7 @@ class ModelFileManager:
 
         return model_file_list_cache
 
-    def recursive_search_models_(self, directory: str, pathIndex: int) -> tuple[list[str], dict[str, float], float]:
+    def recursive_search_models_(self, directory: str, pathIndex: int, extensions=folder_paths.supported_pt_extensions) -> tuple[list[str], dict[str, float], float]:
         if not os.path.isdir(directory):
             return [], {}, time.perf_counter()
 
@@ -155,7 +157,7 @@ class ModelFileManager:
                 subdirs[:] = [d for d in subdirs if not d.startswith(".")]
                 filenames = [f for f in filenames if not f.startswith(".")]
 
-            filenames = filter_files_extensions(filenames, folder_paths.supported_pt_extensions)
+            filenames = filter_files_extensions(filenames, extensions)
 
             for file_name in filenames:
                 try:
