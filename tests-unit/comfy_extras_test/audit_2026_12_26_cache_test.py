@@ -9,6 +9,7 @@ if not torch.cuda.is_available():
     cli_args.cpu = True
 
 import comfy.model_patcher  # noqa: E402
+import comfy.nested_tensor  # noqa: E402
 import comfy.sample  # noqa: E402
 import comfy.supported_models  # noqa: E402
 from comfy_extras import nodes_easycache as ne  # noqa: E402
@@ -20,6 +21,7 @@ from nodes import ConditioningCombine, ConditioningSetArea, ConditioningSetTimes
 CPU = torch.device("cpu")
 WAN = dict(image_model="wan2.1", model_type="t2v", dim=48, ffn_dim=96, num_heads=2, num_layers=2, patch_size=(1, 2, 2), freq_dim=32,
            window_size=(-1, -1), qk_norm=True, cross_attn_norm=True, eps=1e-6, text_dim=32, in_dim=16, out_dim=16)
+TRIPOSPLAT = dict(image_model="triposplat", q_token_length=64, model_channels=128, cond_channels=32, num_blocks=1, num_refiner_blocks=1)
 
 
 def build(config, unet_config, scale):
@@ -179,3 +181,17 @@ def test_forecast_cache_follows_another_cond_when_the_first_one_ends(wan):
     _, runs = count_model_runs(wan, lambda: sample(forecast(wan), latent(), steps=16))
     _, ranged_runs = count_model_runs(wan, lambda: sample(forecast(wan), latent(), negative=negative, steps=16))
     assert ranged_runs == runs < 12
+
+
+@pytest.mark.parametrize("node", [easy, forecast])
+def test_cache_nodes_run_triposplat(node):
+    patcher = build(comfy.supported_models.TripoSplat, TRIPOSPLAT, 0.05)
+    samples = comfy.nested_tensor.NestedTensor([torch.zeros(1, 64, 16), torch.zeros(1, 1, 5)])
+    runs = []
+    patcher.model.diffusion_model.input_layer.register_forward_pre_hook(lambda *_: runs.append(1))
+    ref = sample(patcher, samples)
+    assert len(runs) == 12
+    out = sample(node(patcher, 1.0), samples)
+    assert len(runs) - 12 <= 9
+    for a, b in zip(out.unbind(), ref.unbind()):
+        assert a.shape == b.shape and relative_error(a, b) < 0.2
