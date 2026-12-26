@@ -1,3 +1,4 @@
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
 from typing_extensions import override
@@ -139,6 +140,8 @@ class TextGenerateV2(io.ComfyNode):
             mtp=mtp,
             state=state,
         )
+        if model_state is not None and not state.metadata:
+            logging.warning("model_state is ignored: this text encoder cannot continue a conversation, use one that can such as Qwen3.5")
 
         # </think> ends reasoning; without one, reasoning opened by the output or prompt was cut off by max_length
         reasoning, sep, text = generated_text.partition("</think>")
