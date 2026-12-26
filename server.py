@@ -1276,6 +1276,17 @@ class PromptServer():
                     if usage_source:
                         extra_data["comfy_usage_source"] = usage_source
                 if valid[0]:
+                    # Everything in flight is looked up by prompt id. One prompt at a time can use an id again.
+                    if args.max_concurrent_workflows > 1:
+                        running, queued = self.prompt_queue.get_current_queue_volatile()
+                        if any(item[1] == prompt_id for item in running + queued):
+                            error = {
+                                "type": "duplicate_prompt_id",
+                                "message": "A prompt with this prompt_id is already queued or running",
+                                "details": prompt_id,
+                                "extra_info": {}
+                            }
+                            return web.json_response({"error": error, "node_errors": {}}, status=400)
                     outputs_to_execute = valid[2]
                     sensitive = {}
                     for sensitive_val in execution.SENSITIVE_EXTRA_DATA_KEYS:

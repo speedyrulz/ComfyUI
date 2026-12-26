@@ -281,3 +281,31 @@ def test_upload_only_hashes_files_of_the_same_size(input_dir, monkeypatch):
     assert (input_dir / "image (3).png").read_bytes() == b"dddd"
     assert len(list(input_dir.iterdir())) == 4
     assert [data for data in hashed if data] == [b"dddd", b"cccc", b"dddd", b"cccc", b"dddd"]
+
+
+@pytest.mark.parametrize("max_concurrent, status", [(1, 200), (2, 400)])
+def test_prompt_id_already_in_flight_is_refused_when_prompts_overlap(register, monkeypatch, max_concurrent, status):
+    register("Out", lambda self: (), output=True)
+    monkeypatch.setattr(args, "max_concurrent_workflows", max_concurrent)
+
+    async def use(client, prompt_server):
+        queue = prompt_server.prompt_queue
+
+        async def post(prompt_id):
+            response = await client.post("/prompt", json={"prompt": {"1": node("Out")}, "prompt_id": prompt_id})
+            return response.status, (await response.json()).get("error", {}).get("type")
+
+        first, second = str(uuid.uuid4()), str(uuid.uuid4())
+        refused = (status, None if status == 200 else "duplicate_prompt_id")
+        assert await post(first) == (200, None)
+        assert await post(first) == refused  # still queued
+        queue.wipe_queue()
+        assert await post(first) == (200, None)
+        _, item_id = queue.get()
+        assert await post(first) == refused  # running
+        assert await post(second) == (200, None)
+        queue.wipe_queue()
+        queue.task_done(item_id, {}, None)
+        assert await post(first) == (200, None)  # finished
+
+    with_server(use)
