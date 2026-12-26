@@ -17,7 +17,7 @@ import comfy.model_management as mm  # noqa: E402
 import execution  # noqa: E402
 import nodes  # noqa: E402
 from comfy_api.latest import InputImpl, Types, io  # noqa: E402
-from comfy_api_nodes import nodes_topaz  # noqa: E402
+from comfy_api_nodes import nodes_bytedance, nodes_pruna, nodes_topaz  # noqa: E402
 from comfy_api_nodes.apis.topaz import Resolution  # noqa: E402
 from comfy_api_nodes.util import client  # noqa: E402
 from comfy_api_nodes.util._helpers import sleep_with_interrupt  # noqa: E402
@@ -34,6 +34,12 @@ def clean_state(monkeypatch):
     monkeypatch.setattr(PromptServer, "instance", SimpleNamespace(send_progress_text=lambda *a, **k: None), raising=False)
     yield
     mm.interrupt_current_processing(False)
+
+
+def returns(value=None):
+    async def stub(*args, **kwargs):
+        return value
+    return stub
 
 
 def with_server(monkeypatch, handler, call, timeout=8):
@@ -125,3 +131,60 @@ def test_cancel_stops_a_topaz_upload(monkeypatch, start):
     video = short_video()
     with pytest.raises(ProcessingInterrupted):
         with_server(monkeypatch, handler, lambda: start(video))
+
+
+@pytest.fixture
+def seedance(monkeypatch):
+    """Run the Seedance reference node and return the uploaded images and the prompt that would be sent."""
+    def run(batches, model="Seedance 2.0"):
+        uploads, requests = [], []
+
+        async def upload(cls, image, **kwargs):
+            uploads.append(image)
+            return f"asset://{len(uploads)}"
+
+        async def submit(cls, endpoint, data=None, **kwargs):
+            requests.append(data)
+            return SimpleNamespace(id="task")
+
+        monkeypatch.setattr(nodes_bytedance, "_seedance_virtual_library_upload_image_asset", upload)
+        monkeypatch.setattr(nodes_bytedance, "_resolve_reference_assets", returns(({"a": "asset://a"}, {}, {})))
+        monkeypatch.setattr(nodes_bytedance, "sync_op", submit)
+        monkeypatch.setattr(nodes_bytedance, "poll_op", returns(SimpleNamespace(content=SimpleNamespace(video_url="u"))))
+        monkeypatch.setattr(nodes_bytedance, "download_url_to_video_output", returns())
+        hidden = SimpleNamespace(dynprompt=None, unique_id="1")
+        monkeypatch.setattr(nodes_bytedance.ByteDance2ReferenceNodeV2, "hidden", hidden)
+        asyncio.run(nodes_bytedance.ByteDance2ReferenceNodeV2.execute({
+            "model": model, "prompt": "asset1 waves", "resolution": "720p", "ratio": "16:9", "duration": 5,
+            "generate_audio": False, "reference_assets": {"asset_1": "a"},
+            "reference_images": {f"image_{i}": batch for i, batch in enumerate(batches, 1)},
+        }, 0, False))
+        return uploads, requests[0].content
+    return run
+
+
+def test_seedance_sends_every_image_of_a_reference_batch(seedance):
+    batch, single = torch.rand(3, 300, 300, 3), torch.rand(1, 300, 300, 3)
+    uploads, content = seedance([batch, single])
+    assert torch.equal(torch.cat(uploads), torch.cat([batch, single]))
+    assert [item.image_url.url for item in content[1:]] == ["asset://1", "asset://2", "asset://3", "asset://4", "asset://a"]
+    assert content[0].text == "Image 5 waves"
+
+
+def test_seedance_counts_batched_images_against_the_limit(seedance):
+    with pytest.raises(ValueError, match="Too many reference images: 10 "):
+        seedance([torch.zeros(9, 300, 300, 3)])
+
+
+def test_pruna_rejects_a_batch_in_a_single_photo_input(monkeypatch):
+    for name in ("upload_file_to_comfyapi", "upload_image_to_comfyapi", "_generate_video"):
+        monkeypatch.setattr(nodes_pruna, name, returns("url"))
+    images = {"image_1": torch.zeros(1, 64, 64, 3), "image_2": torch.zeros(2, 64, 64, 3)}
+    model = {
+        "model": "p-video-2-pro-reference", "prompt": "a fox", "images": images, "videos": {}, "audios": {}, "keep_audio": False,
+        "duration": "5", "resolution": "480p", "mode": "speed", "aspect_ratio": "16:9", "enhance_prompt": True, "seed": 0,
+    }
+    with pytest.raises(ValueError, match="'image_2' takes one image, got a batch of 2"):
+        asyncio.run(nodes_pruna.PrunaReferenceToVideoNode.execute(model))
+    with pytest.raises(ValueError, match="'image_2' takes one image, got a batch of 2"):
+        asyncio.run(nodes_pruna.PrunaReplaceNode.execute(short_video(), images, "", "480p", 0))

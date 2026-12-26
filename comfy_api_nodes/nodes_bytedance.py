@@ -3152,7 +3152,8 @@ class ByteDance2ReferenceNodeV2(IO.ComfyNode):
         validate_string(model["prompt"], strip_whitespace=True, min_length=1)
         _seedance2_validate_draft_output(cls, model)
 
-        reference_images = model.get("reference_images", {})
+        # A batched input counts once per image
+        reference_images = [frame for image in model.get("reference_images", {}).values() for frame in image.split(1)]
         reference_videos = model.get("reference_videos", {})
         reference_audios = model.get("reference_audios", {})
         reference_assets = model.get("reference_assets", {})
@@ -3197,8 +3198,7 @@ class ByteDance2ReferenceNodeV2(IO.ComfyNode):
                 f"Maximum is {limits['max_audios']}."
             )
 
-        for key in reference_images:
-            reference_images[key] = _prepare_seedance_image(reference_images[key])
+        reference_images = [_prepare_seedance_image(image) for image in reference_images]
 
         if model.get("auto_downscale") and reference_videos:
             max_px = SEEDANCE2_REF_VIDEO_PIXEL_LIMITS.get(model_id, {}).get(model["resolution"], {}).get("max")
@@ -3258,13 +3258,13 @@ class ByteDance2ReferenceNodeV2(IO.ComfyNode):
         content: list[TaskTextContent | TaskImageContent | TaskVideoContent | TaskAudioContent] = [
             TaskTextContent(text=prompt_text),
         ]
-        for i, key in enumerate(reference_images, 1):
+        for i, image in enumerate(reference_images, 1):
             content.append(
                 TaskImageContent(
                     image_url=TaskImageContentUrl(
                         url=await _seedance_virtual_library_upload_image_asset(
                             cls,
-                            reference_images[key],
+                            image,
                             wait_label=f"Uploading image {i}",
                         ),
                     ),
