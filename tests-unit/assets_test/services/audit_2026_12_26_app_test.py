@@ -8,6 +8,7 @@ from app.assets.database.models import Asset, AssetContent, AssetTag, Tag
 from app.assets.database.queries.records import RecordPageSpec, create_content, create_record, list_records_page
 from app.assets.database.queries.tags import list_tag_counts_for_filtered_assets, list_tags_with_usage
 from app.assets.lifecycle import wipe_temp_db_rows
+from app.assets.scanner_admission import _two_stat_admit
 
 
 @pytest.fixture
@@ -90,3 +91,21 @@ def test_temp_wipe_deletes_in_bulk(session, statements, roots, monkeypatch):
     wipe(1)
     assert session.get(Asset, preview) is None
     assert not preview_file.exists()
+
+
+@pytest.mark.parametrize("error", [NotADirectoryError, PermissionError])
+def test_file_unreadable_at_the_second_stat_only_skips_itself(tmp_path, monkeypatch, error):
+    good, bad = tmp_path / "good.txt", tmp_path / "bad.txt"
+    for path in (good, bad):
+        path.write_text("x")
+    candidates = [(str(path), os.stat(path)) for path in (bad, good)]
+    real_stat = os.stat
+
+    def stat(path, *args, **kwargs):
+        if path == str(bad):
+            raise error(path)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+
+    assert _two_stat_admit(candidates) == ([str(good)], [])
