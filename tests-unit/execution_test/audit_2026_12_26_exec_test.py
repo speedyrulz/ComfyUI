@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import signal
 import sys
 import uuid
@@ -6,6 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
+from aiohttp import FormData
 from aiohttp.test_utils import TestClient, TestServer
 
 from comfy.cli_args import args
@@ -15,7 +17,9 @@ if not torch.cuda.is_available():
 
 import comfy.model_management  # noqa: E402
 import execution  # noqa: E402
+import folder_paths  # noqa: E402
 import main  # noqa: E402
+import node_helpers  # noqa: E402
 import nodes  # noqa: E402
 import server  # noqa: E402
 from comfy_execution import caching, progress  # noqa: E402
@@ -69,6 +73,14 @@ def with_server(use):
         async with TestClient(TestServer(prompt_server.app)) as client:
             return await use(client, prompt_server)
     return asyncio.run(run())
+
+
+@pytest.fixture
+def input_dir(tmp_path):
+    previous = folder_paths.get_input_directory()
+    folder_paths.set_input_directory(str(tmp_path))
+    yield tmp_path
+    folder_paths.set_input_directory(previous)
 
 
 @pytest.fixture(autouse=True)
@@ -235,3 +247,37 @@ def test_cancelling_jobs_does_not_copy_the_queued_workflows():
 
     with_server(use)
     assert copies == []
+
+
+def test_upload_only_hashes_files_of_the_same_size(input_dir, monkeypatch):
+    hashed = []
+
+    class Hasher:
+        def __init__(self, data=b""):
+            self.hash = hashlib.sha256()
+            self.update(data)
+
+        def update(self, data):
+            hashed.append(data)
+            self.hash.update(data)
+
+        def hexdigest(self):
+            return self.hash.hexdigest()
+
+    monkeypatch.setattr(node_helpers, "hasher", lambda: Hasher)
+    for name, data in (("image.png", b"longer"), ("image (1).png", b"cccc"), ("image (2).png", b"")):
+        (input_dir / name).write_bytes(data)
+
+    async def upload_twice(client, prompt_server):
+        names = []
+        for _ in range(2):
+            form = FormData()
+            form.add_field("image", b"dddd", filename="image.png")
+            names.append((await (await client.post("/upload/image", data=form)).json())["name"])
+        return names
+
+    # The second upload is found to be a duplicate of the first.
+    assert with_server(upload_twice) == ["image (3).png", "image (3).png"]
+    assert (input_dir / "image (3).png").read_bytes() == b"dddd"
+    assert len(list(input_dir.iterdir())) == 4
+    assert [data for data in hashed if data] == [b"dddd", b"cccc", b"dddd", b"cccc", b"dddd"]

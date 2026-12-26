@@ -466,11 +466,11 @@ class PromptServer():
 
             return type_dir, dir_type
 
-        def compare_image_hash(filepath, image_hash):
+        def compare_image_hash(filepath, image_hash, image_size):
             hasher = node_helpers.hasher()
 
             # function to compare hashes of two images to see if it already exists, fix to #3465
-            if os.path.exists(filepath):
+            if os.path.exists(filepath) and os.path.getsize(filepath) == image_size:
                 a = hasher()
                 with open(filepath, "rb") as f:
                     a.update(f.read())
@@ -515,8 +515,9 @@ class PromptServer():
                     while os.path.exists(filepath):
                         if image_hash is None:
                             image_hash = node_helpers.hasher()(image.file.read()).hexdigest()
+                            image_size = image.file.tell()
                             image.file.seek(0)
-                        if compare_image_hash(filepath, image_hash): #compare hash to prevent saving of duplicates with same name, fix for #3465
+                        if compare_image_hash(filepath, image_hash, image_size): #compare hash to prevent saving of duplicates with same name, fix for #3465
                             image_is_duplicate = True
                             break
                         filename = f"{split[0]} ({i}){split[1]}"
