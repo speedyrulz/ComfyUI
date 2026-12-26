@@ -191,6 +191,7 @@ def execute_prestartup_script():
         try:
             spec = governance.pack_module_spec(module_name, script_path)
             module = importlib.util.module_from_spec(spec)
+            sys.modules[module_name] = module
             spec.loader.exec_module(module)
             return True
         except SystemExit as e:
@@ -198,7 +199,7 @@ def execute_prestartup_script():
             logging.warning(f"The startup-script {script_path} ends ComfyUI (exit code: {e.code})")
             raise
         except Exception as e:
-            logging.error(f"Failed to execute startup-script: {script_path} / {e}")
+            logging.error(f"Failed to execute startup-script: {script_path} / {e}", exc_info=True)
         return False
 
     node_paths = folder_paths.get_folder_paths("custom_nodes")

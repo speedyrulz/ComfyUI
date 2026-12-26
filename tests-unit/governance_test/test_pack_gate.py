@@ -50,6 +50,7 @@ def _load_execute_prestartup_script() -> Callable[[], None]:
         "importlib": importlib,
         "logging": logging,
         "os": os,
+        "sys": sys,
         "time": time,
     }
     exec(compiled, namespace)  # noqa: S102 - trusted AST extracted from main.py itself

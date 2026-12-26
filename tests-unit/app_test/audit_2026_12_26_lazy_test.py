@@ -144,3 +144,12 @@ async def test_prestartup_script_that_exits_is_named(comfy_ui, caplog):
     with pytest.raises(SystemExit):
         main.execute_prestartup_script()
     assert str(pack / "prestartup_script.py") in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_prestartup_script_can_define_a_dataclass_with_postponed_annotations(comfy_ui, caplog):
+    comfy_ui.add("settings", prestartup_script__py="from __future__ import annotations\nfrom dataclasses import dataclass\n"
+                 "@dataclass\nclass Settings:\n    threads: int = 4\nraise ValueError(f'threads: {Settings().threads}')\n")
+    main.execute_prestartup_script()
+    assert "prestartup_script.py / threads: 4" in caplog.text
+    assert "Traceback" in caplog.text
