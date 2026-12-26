@@ -260,7 +260,8 @@ class ModelState:
             if dynamic:
                 tensors, _ = comfy.utils.create_safetensors(model.state_dict())
                 for name, value in self.tensors.items():
-                    comfy.memory_management.write_tensor_file_slice(tensors[name], value)
+                    if name in tensors:
+                        comfy.memory_management.write_tensor_file_slice(tensors[name], value)
                 model.load_state_dict(tensors, assign=True)
             else:
                 model.to_empty(device="cpu")
