@@ -23,6 +23,7 @@ import comfy.text_encoders.llama as llama  # noqa: E402
 import comfy.text_encoders.lt as lt  # noqa: E402
 import comfy.text_encoders.qwen35 as qwen35  # noqa: E402
 import comfy.text_encoders.qwen3vl as qwen3vl  # noqa: E402
+from comfy.text_encoders.sam3_clip import SAM3TokenizerWrapper  # noqa: E402
 from comfy.text_encoders.z_image import ZImageTokenizer  # noqa: E402
 from comfy_extras.nodes_textgen import TextGenerateV2  # noqa: E402
 
@@ -173,3 +174,15 @@ def test_generate_text_warns_when_the_model_state_is_ignored(monkeypatch, caplog
     caplog.clear()
     TextGenerateV2.execute(clip, "hi", 8, {"sampling_mode": "off"})
     assert not caplog.records
+
+
+def test_sam3_single_prompt_drops_the_detection_suffix():
+    tokenizer = SAM3TokenizerWrapper()
+    expected = tokenizer.tokenize_with_weights("person")
+    assert _ids(expected)[:3] == [49406, 2533, 49407]
+    for prompt in ("person:1", "(person:1.2)", "person: 1, "):
+        assert tokenizer.tokenize_with_weights(prompt) == expected
+    assert _ids(tokenizer.tokenize_with_weights("person:2")) == _ids(expected)
+    # without a suffix the conditioning stays as it was
+    for prompt, ids in (("(person)", [263, 2533, 264]), ("person,", [2533, 267])):
+        assert _ids(tokenizer.tokenize_with_weights(prompt))[:len(ids) + 2] == [49406, *ids, 49407]
