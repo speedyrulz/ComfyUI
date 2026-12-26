@@ -9,11 +9,15 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.cldm.cldm  # noqa: E402
+import comfy.controlnet  # noqa: E402
 import comfy.lora  # noqa: E402
+import comfy.model_base  # noqa: E402
 import comfy.model_management  # noqa: E402
 import comfy.model_patcher  # noqa: E402
 import comfy.ops  # noqa: E402
 import comfy.sd  # noqa: E402
+import comfy.supported_models  # noqa: E402
 import comfy.utils  # noqa: E402
 from comfy.quant_ops import QUANT_ALGOS, QuantizedTensor  # noqa: E402
 from comfy_extras import nodes_lora_extract, nodes_model_merging  # noqa: E402
@@ -176,3 +180,55 @@ def test_extract_lora_handles_conv_layers_of_any_rank(monkeypatch, kernel):
     patches = comfy.lora.load_lora(sd, {"diffusion_model.conv": "diffusion_model.conv.weight"})
     out = comfy.lora.calculate_weight([(1.0, patches["diffusion_model.conv.weight"], 1.0, None, None)], torch.zeros_like(weight), "conv")
     assert (out - weight).abs().max() < 0.2 * weight.abs().max()
+
+
+SDXL_CONFIG = {
+    "use_checkpoint": False, "image_size": 32, "out_channels": 4, "use_spatial_transformer": True, "legacy": False,
+    "num_classes": "sequential", "adm_in_channels": 32, "in_channels": 4, "model_channels": 32, "num_res_blocks": [1, 1],
+    "transformer_depth": [0, 1], "channel_mult": [1, 2], "transformer_depth_middle": 1, "use_linear_in_transformer": True,
+    "context_dim": 32, "num_head_channels": 32, "transformer_depth_output": [0, 0, 1, 1], "use_temporal_attention": False,
+    "use_temporal_resblock": False,
+}
+
+
+def random_state_dict(module, seed):
+    g = torch.Generator().manual_seed(seed)
+    return {k: torch.randn(v.shape, generator=g) * 0.05 for k, v in module.state_dict().items()}
+
+
+def sdxl_model(fmt=None):
+    sd = random_state_dict(comfy.model_base.SDXL(comfy.supported_models.SDXL(dict(SDXL_CONFIG)), device="cpu").diffusion_model, 1)
+    model_config = comfy.supported_models.SDXL(dict(SDXL_CONFIG))
+    if fmt is not None:
+        layers = [k[:-len(".weight")] for k in sd if ".attn1." in k and k.endswith(".weight")]
+        sd.update(quantize_sd({k: sd.pop(k + ".weight") for k in layers}, fmt))
+        model_config.quant_config = {"mixed_ops": True}
+        model_config.set_inference_dtype(torch.float32, torch.float32)
+    model = comfy.model_base.SDXL(model_config, device="cpu")
+    missing, unexpected = model.diffusion_model.load_state_dict(sd, strict=False)
+    assert not missing and not unexpected
+    return model
+
+
+def control_lora():
+    control_config = {k: v for k, v in SDXL_CONFIG.items() if k != "out_channels"}
+    control_model = comfy.cldm.cldm.ControlNet(**control_config, hint_channels=3, operations=comfy.ops.disable_weight_init, dtype=torch.float32)
+    weights = {k: v for k, v in random_state_dict(control_model, 2).items() if k.startswith(("input_hint_block", "zero_convs", "middle_block_out"))}
+    g = torch.Generator().manual_seed(3)
+    k = "middle_block.1.transformer_blocks.0.attn1.to_q"
+    weights[k + ".up"], weights[k + ".down"] = torch.randn(64, 2, generator=g) * 0.05, torch.randn(2, 64, generator=g) * 0.05
+    return comfy.controlnet.ControlLora(weights).set_cond_hint(torch.rand(1, 3, 64, 64, generator=g))
+
+
+@pytest.mark.parametrize("fmt", ["float8_e4m3fn", "int8_tensorwise"])
+def test_control_lora_uses_real_weights_of_quantized_model(fmt):
+    g = torch.Generator().manual_seed(4)
+    x = torch.randn(1, 4, 8, 8, generator=g)
+    cond = {"c_crossattn": torch.randn(1, 4, 32, generator=g), "y": torch.randn(1, 32, generator=g)}
+    out = []
+    for model in (sdxl_model(), sdxl_model(fmt)):
+        control = control_lora()
+        control.pre_run(model, lambda percent: 999999999.9 if percent == 0.0 else 0.0)
+        out.append(control.get_control(x, torch.tensor([5.0]), cond, 1, {})["middle"][0])
+        control.cleanup()
+    assert (out[1] - out[0]).norm() < 0.05 * out[0].norm()

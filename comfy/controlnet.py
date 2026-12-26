@@ -456,12 +456,11 @@ class ControlLora(ControlNet):
         self.control_model = comfy.cldm.cldm.ControlNet(**controlnet_config)
         self.control_model.to(comfy.model_management.get_torch_device())
         diffusion_model = model.diffusion_model
-        sd = diffusion_model.state_dict()
 
-        for k in sd:
-            weight = sd[k]
+        for k in diffusion_model.state_dict():
             try:
-                comfy.utils.set_attr_param(self.control_model, k, weight)
+                # Not the state dict value: for a quantized layer that is the raw data without its scale.
+                comfy.utils.set_attr_param(self.control_model, k, comfy.utils.get_attr(diffusion_model, k))
             except:
                 pass
 
