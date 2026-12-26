@@ -273,6 +273,7 @@ import server
 from app.assets.manager import AssetManager, default_asset_manager  # imports torch, so not before the check above
 from protocol import BinaryEventTypes
 import nodes
+from app import lazy_custom_nodes
 import comfy.model_management
 import torch
 import comfyui_version
@@ -650,6 +651,8 @@ def start_comfyui(asyncio_loop=None):
         comfyui_manager.start()
 
     hook_breaker_ac10a0.save_functions()
+    if args.lazy_custom_nodes:
+        lazy_custom_nodes.enable(prompt_server)
     asyncio_loop.run_until_complete(nodes.init_extra_nodes(
         init_custom_nodes=(not args.disable_all_custom_nodes) or len(args.whitelist_custom_nodes) > 0,
         init_api_nodes=not args.disable_partner_nodes

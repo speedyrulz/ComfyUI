@@ -68,6 +68,7 @@ from app.custom_node_manager import CustomNodeManager
 from app.subgraph_manager import SubgraphManager
 from app import deploy_to_cloud
 from app.node_replace_manager import NodeReplaceManager
+from app import lazy_custom_nodes
 from typing import TYPE_CHECKING, Optional, Union
 from api_server.routes.internal.internal_routes import InternalRoutes
 from protocol import BinaryEventTypes
@@ -944,17 +945,19 @@ class PromptServer():
             self.asset_manager.ensure_scan_started()
             with folder_paths.cache_helper:
                 out = {}
-                for x in nodes.NODE_CLASS_MAPPINGS:
+                for x in list(nodes.NODE_CLASS_MAPPINGS):
                     try:
                         out[x] = node_info(x)
                     except Exception:
                         logging.error(f"[ERROR] An error occurred while retrieving information for the '{x}' node.")
                         logging.error(traceback.format_exc())
+                lazy_custom_nodes.update_object_info(out)
                 return web.json_response(out)
 
         @routes.get("/object_info/{node_class}")
         async def get_object_info_node(request):
             node_class = request.match_info.get("node_class", None)
+            await lazy_custom_nodes.ensure_loaded([node_class])
             out = {}
             if (node_class is not None) and (node_class in nodes.NODE_CLASS_MAPPINGS):
                 out[node_class] = node_info(node_class)
@@ -1249,6 +1252,7 @@ class PromptServer():
                 if "partial_execution_targets" in json_data:
                     partial_execution_targets = json_data["partial_execution_targets"]
 
+                await lazy_custom_nodes.ensure_prompt_loaded(prompt, self.node_replace_manager)
                 self.node_replace_manager.apply_replacements(prompt)
 
                 valid = await execution.validate_prompt(prompt_id, prompt, partial_execution_targets)

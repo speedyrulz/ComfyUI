@@ -20,6 +20,7 @@ This fork follows upstream `master` and is merged with it regularly, so it has e
 | **PAN 2 loading** | PAN 2 is now supported upstream; this fork also loads text encoders in the transformers Qwen3_5TextModel layout and Wan VAEs in the diffusers AutoencoderKLWan layout | |
 | **Qwen-Image 2.1** | Reference images are encoded once and shared by the positive and negative prompts, instead of twice | [Prompt Encoding](https://github.com/speedyrulz/ComfyUI/wiki/Qwen-Image-Prompt-Encoding) |
 | **WSL2 and multi-GPU** | The Windows pinned-memory budget under WSL2, and locking so two GPUs can stream weights at the same time | [Pinned Memory and Multi-GPU](https://github.com/speedyrulz/ComfyUI/wiki/Pinned-Memory-and-Multi-GPU) |
+| **Lazy custom nodes** | `python main.py --lazy-custom-nodes` imports slow custom node packs when their nodes are first used instead of at startup, after one normal run with the UI open. `--always-load-custom-nodes NAME` keeps a pack loading at startup | |
 | **Loading** | Qwen3.5 text encoders in the transformers layout, and Wan 2.2 VAEs in the diffusers layout | [Fork Changes](https://github.com/speedyrulz/ComfyUI/wiki/Fork-Changes#loading) |
 | **Fixes** | OFT and BOFT LoRAs on bf16/fp16 models, saving int8-quantized models, the Llama causal mask with a cached prefix | [Fork Changes](https://github.com/speedyrulz/ComfyUI/wiki/Fork-Changes#other-fixes) |
 
