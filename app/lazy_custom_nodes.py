@@ -32,7 +32,7 @@ from app import governance
 from comfy.cli_args import args
 
 SLOW_SECONDS = 0.5
-CACHE_FORMAT = 1
+CACHE_FORMAT = 2
 IMPORT_FAILED = "failed to import"
 FINGERPRINT_EXTENSIONS = (".py", ".pyd", ".so", ".toml", ".json", ".yaml", ".yml", ".ini", ".cfg")
 FINGERPRINT_SKIPPED_DIRS = {".git", "__pycache__", "node_modules"}
@@ -318,6 +318,11 @@ class LazyCustomNodes:
             # it may need a deferred pack: try again with all of them loaded, without what the first try registered
             del routes._items[route_count:]
             del handlers[handler_count:]
+            # its submodules have to run again too, as they can hold its routes. Compiled ones can refuse a second import.
+            prefix = module_path.replace(".", "_x_") + "."
+            for name, module in list(sys.modules.items()):
+                if name.startswith(prefix) and (getattr(module, "__file__", None) or "").endswith(".py"):
+                    del sys.modules[name]
             deferred = list(self.pending)
             await self.load_packs(deferred)
             success = await nodes.load_custom_node(module_path, ignore, module_parent="custom_nodes")
