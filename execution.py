@@ -1,5 +1,5 @@
+import bisect
 import copy
-import heapq
 import inspect
 import logging
 import sys
@@ -1464,7 +1464,7 @@ class PromptQueue:
 
     def put(self, item):
         with self.mutex:
-            heapq.heappush(self.queue, item)
+            bisect.insort(self.queue, item, key=lambda x: x[0]) # after items with the same number
             self.server.queue_updated()
             self.not_empty.notify()
             self.on_change()
@@ -1478,7 +1478,7 @@ class PromptQueue:
                 self.not_empty.wait(timeout=timeout)
                 if timeout is not None and len(self.queue) == 0:
                     return None
-            item = heapq.heappop(self.queue)
+            item = self.queue.pop(0)
             i = self.task_counter
             self.currently_running[i] = copy.deepcopy(item)
             self.task_counter += 1
@@ -1560,7 +1560,6 @@ class PromptQueue:
                         self.wipe_queue()
                     else:
                         self.queue.pop(x)
-                        heapq.heapify(self.queue)
                     self.server.queue_updated()
                     return True
         return False

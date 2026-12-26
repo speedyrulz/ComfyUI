@@ -162,3 +162,12 @@ def test_ctrl_c_still_stops_an_executor_on_the_main_thread(register):
     register("Out", lambda self, v: (), ["v"], output=True)
     with pytest.raises(KeyboardInterrupt):
         make_executor().execute({"1": node("Interrupts"), "2": node("Out", v=["1", 0])}, "prompt", {}, ["2"])
+
+
+def test_queue_runs_equal_numbers_in_the_order_sent():
+    queue = execution.PromptQueue(FakeServer())
+    # The last two are the same request sent twice, so nothing but the number may be compared.
+    for number, prompt_id in ((1, "d"), (1, "a"), (2, "b"), (-1, "z"), (1, "c"), (2, "a"), (2, "a")):
+        queue.put((number, prompt_id, {}, {}, [], {}))
+    assert queue.delete_queue_item(lambda item: item[1] == "c")
+    assert [queue.get()[0][:2] for _ in range(6)] == [(-1, "z"), (1, "d"), (1, "a"), (2, "b"), (2, "a"), (2, "a")]
