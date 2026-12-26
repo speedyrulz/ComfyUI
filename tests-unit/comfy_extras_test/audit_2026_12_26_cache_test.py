@@ -59,3 +59,8 @@ def test_first_run_uses_the_patched_model_sampling(wan, node):
     # the shift patch is only applied to the model when the first run loads it
     patcher = node(ModelSamplingSD3().patch(wan, 1.0)[0])
     assert torch.equal(sample(patcher, latent()), sample(patcher, latent()))
+
+
+@pytest.mark.parametrize("first, last", [(easy, lazy), (lazy, easy), (easy, easy)])
+def test_last_cache_node_replaces_an_earlier_one(wan, first, last):
+    assert torch.equal(sample(last(first(wan)), latent()), sample(last(wan), latent()))
