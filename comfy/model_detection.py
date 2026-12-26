@@ -1426,6 +1426,9 @@ def model_config_from_unet(state_dict, unet_key_prefix, use_base_if_no_match=Fal
     if model_config is None and use_base_if_no_match:
         model_config = comfy.supported_models_base.BASE(unet_config)
 
+    if metadata is not None and model_config is not None:
+        model_config.detection_metadata = {k: metadata[k] for k in ("config", "is_512") if k in metadata}
+
     # Detect per-layer quantization (mixed precision)
     quant_config = comfy.utils.detect_layer_quantization(state_dict, unet_key_prefix)
     if quant_config and model_config is not None:

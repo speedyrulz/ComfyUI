@@ -51,6 +51,7 @@ class BASE:
     manual_cast_dtype = None
     custom_operations = None
     quant_config = None  # quantization configuration for mixed precision
+    detection_metadata = {}  # file metadata the detection used, saved with the model
     optimizations = {"fp8": False}
 
     @classmethod

@@ -11,6 +11,7 @@ if not torch.cuda.is_available():
 
 import comfy.cldm.cldm  # noqa: E402
 import comfy.controlnet  # noqa: E402
+import comfy.ldm.lightricks.model  # noqa: E402
 import comfy.lora  # noqa: E402
 import comfy.model_base  # noqa: E402
 import comfy.model_management  # noqa: E402
@@ -232,3 +233,39 @@ def test_control_lora_uses_real_weights_of_quantized_model(fmt):
         out.append(control.get_control(x, torch.tensor([5.0]), cond, 1, {})["middle"][0])
         control.cleanup()
     assert (out[1] - out[0]).norm() < 0.05 * out[0].norm()
+
+
+LTXV_CONFIG = json.dumps({"transformer": {"causal_temporal_positioning": True}})
+
+
+@pytest.fixture
+def ltxv_file(tmp_path):
+    def write(metadata):
+        model = comfy.ldm.lightricks.model.LTXVModel(
+            in_channels=128, cross_attention_dim=128, attention_head_dim=4, num_attention_heads=32, caption_channels=4096, num_layers=1,
+            operations=comfy.ops.disable_weight_init, dtype=torch.float32)
+        path = str(tmp_path / "ltxv.safetensors")
+        comfy.utils.save_torch_file(random_state_dict(model, 1), path, metadata=metadata)
+        return path
+    return write
+
+
+def test_save_checkpoint_keeps_the_metadata_the_model_was_detected_with(monkeypatch, tmp_path, ltxv_file):
+    monkeypatch.setattr(comfy.model_management, "load_models_gpu", lambda *args, **kwargs: None)
+    saved = str(tmp_path / "saved.safetensors")
+
+    def save(file_metadata, metadata):
+        comfy.sd.save_checkpoint(saved, comfy.sd.load_diffusion_model(ltxv_file(file_metadata)), metadata=metadata)
+        return comfy.utils.load_torch_file(saved, return_metadata=True)[1], comfy.sd.load_diffusion_model(saved).model.diffusion_model
+
+    metadata, model = save({"config": LTXV_CONFIG, "is_512": "1", "prompt": "old"}, {"prompt": "new"})
+    assert metadata == {"config": LTXV_CONFIG, "is_512": "1", "prompt": "new"}
+    assert model.causal_temporal_positioning
+
+    metadata, model = save({"config": LTXV_CONFIG}, {"config": "{}"})
+    assert metadata == {"config": "{}"}
+    assert not model.causal_temporal_positioning
+
+    metadata, model = save(None, {"prompt": "new"})
+    assert metadata == {"prompt": "new"}
+    assert not model.causal_temporal_positioning
