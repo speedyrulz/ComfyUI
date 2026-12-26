@@ -8,6 +8,7 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.conds  # noqa: E402
 import comfy.context_windows as cw  # noqa: E402
 import comfy.controlnet  # noqa: E402
 import comfy.model_sampling as ms  # noqa: E402
@@ -146,3 +147,16 @@ def test_simple_scheduler_unchanged_up_to_stored_sigmas(steps):
     stored = ms.ModelSamplingDiscrete().sigmas
     expected = [float(stored[-(1 + int(x * (1000 / steps)))]) for x in range(steps)] + [0.0]
     assert torch.equal(comfy.samplers.simple_scheduler(ms.ModelSamplingDiscrete(), steps), torch.FloatTensor(expected))
+
+
+@pytest.mark.parametrize("region", [{}, {"area": (4, 4, 4, 0)}, {"mask": torch.nn.functional.pad(torch.ones(1, 8, 4), (0, 4)), "area": (8, 4, 0, 0)}])
+def test_default_cond_with_area(region):
+    patcher = SimpleNamespace(prepare_state=lambda *args: None, get_free_memory=lambda device: 1e9, apply_hooks=lambda hooks: {})
+    model = SimpleNamespace(current_patcher=patcher, memory_required=lambda *args, **kwargs: 1.0,
+                            apply_model=lambda x, t, value, transformer_options: torch.full_like(x, value))
+    top = {"model_conds": {"value": comfy.conds.CONDConstant(1.0)}, "uuid": 0, "area": (4, 8, 0, 0)}
+    default = {"model_conds": {"value": comfy.conds.CONDConstant(2.0)}, "uuid": 1, "default": True, **region}
+    out = comfy.samplers._calc_cond_batch(model, [[top, default]], torch.zeros(1, 4, 8, 8), torch.ones(1), {})[0]
+    assert (out[:, :, :3] == 1.0).all()
+    assert (out[:, :, 4:, :4] == 2.0).all()
+    assert (out[:, :, 4:, 4:] == (0.0 if region else 2.0)).all()

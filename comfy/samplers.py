@@ -202,8 +202,13 @@ def finalize_default_conds(model: 'BaseModel', hooked_to_run: dict[comfy.hooks.H
             p = get_area_and_mult(x, x_in, timestep)
             if p is None:
                 continue
-            # replace p's mult with calculated mult
-            p = p._replace(mult=mult)
+            # replace p's mult with calculated mult, cut to p's area
+            cond_mult = mult
+            if p.area is not None:
+                dims = len(p.area) // 2
+                for d in range(dims):
+                    cond_mult = cond_mult.narrow(d + 2, p.area[d + dims], p.area[d])
+            p = p._replace(mult=cond_mult)
             if p.hooks is not None:
                 model.current_patcher.prepare_hook_patches_current_keyframe(timestep, p.hooks, model_options)
             hooked_to_run.setdefault(p.hooks, list())
