@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from torch.utils._python_dispatch import TorchDispatchMode
 
 from comfy.cli_args import args as cli_args
 
@@ -11,6 +12,7 @@ if not torch.cuda.is_available():
 
 import comfy.ldm.trellis2.vae  # noqa: E402
 import comfy.model_patcher  # noqa: E402
+import comfy.model_prefetch  # noqa: E402
 import comfy.nested_tensor  # noqa: E402
 import comfy.sample  # noqa: E402
 import comfy.supported_models  # noqa: E402
@@ -163,6 +165,49 @@ def run_holder(holder, xs):
 def test_latent_size_may_change_on_consecutive_steps(holder):
     xs = [torch.full((1, 4, 16, width), 1.0 - step / 50) for step, width in enumerate([16, 16, 24, 32, 32, 32, 32, 32])]
     assert run_holder(holder(0.5, 0.0, 1.0, 8, False, output_channels=4), xs) == [0, 1, 2, 3, 4]
+
+
+def test_easycache_allocates_what_it_keeps_outside_the_memory_compiler_scope(monkeypatch):
+    # the compiler needs an NVIDIA card, here everything not under pause_malloc_graph counts as allocated in its scope
+    paused, scope, keep_alive = [], set(), []
+
+    class Pause:
+        def __enter__(self):
+            paused.append(1)
+
+        def __exit__(self, *args):
+            paused.pop()
+
+    class Allocations(TorchDispatchMode):
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            out = func(*args, **(kwargs or {}))
+            if isinstance(out, torch.Tensor) and storage(out) not in [storage(a) for a in args if isinstance(a, torch.Tensor)]:
+                keep_alive.append(out)
+                if not paused:
+                    scope.add(storage(out))
+            return out
+
+    def storage(tensor):
+        return tensor.untyped_storage().data_ptr()
+
+    def model(x, *args):
+        with comfy.model_prefetch.pause_malloc_graph():
+            return [x[0] * 0.5, x[1] * 0.25]
+
+    monkeypatch.setattr(comfy.model_prefetch, "pause_malloc_graph", Pause)
+    holder = ne.EasyCacheHolder(0.5, 0.0, 1.0, 8, False, output_channels=4)
+    holder.start_t = 1e9
+    outputs = []
+    for step in range(5):
+        x = [torch.full((1, 4, 16, 16), 1.0 - step / 50), torch.full((1, 4, 16), 1.0 - step / 50)]
+        sigma = torch.tensor([1.0 - step / 20])
+        holder.begin_step()
+        with Allocations():
+            outputs += ne.easycache_forward_wrapper(model, x, sigma, None, None, {"easycache": holder, "sigmas": sigma, "uuids": ["cond"]})
+    assert holder.total_steps_skipped > 0 and scope
+    kept = [holder.x_prev_subsampled, holder.output_prev_subsampled, holder.output_prev_norm, holder.relative_transformation_rate,
+            holder.cumulative_change_rate, *holder.uuid_cache_diffs.values(), *holder.uuid_cache_diffs_audio.values(), *outputs]
+    assert not [t.shape for t in kept if storage(t) in scope]
 
 
 @pytest.mark.parametrize("node", [easy, lazy])
