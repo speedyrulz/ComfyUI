@@ -21,6 +21,8 @@ import comfy.model_base  # noqa: E402
 import comfy.model_management  # noqa: E402
 import comfy.model_patcher  # noqa: E402
 import comfy.ops  # noqa: E402
+import comfy.sampler_helpers  # noqa: E402
+import comfy.samplers  # noqa: E402
 import comfy.sd  # noqa: E402
 import comfy.supported_models  # noqa: E402
 import comfy.utils  # noqa: E402
@@ -237,6 +239,30 @@ def test_control_lora_uses_real_weights_of_quantized_model(fmt):
         out.append(control.get_control(x, torch.tensor([5.0]), cond, 1, {})["middle"][0])
         control.cleanup()
     assert (out[1] - out[0]).norm() < 0.05 * out[0].norm()
+
+
+def test_control_lora_follows_each_model_of_a_multigpu_setup(monkeypatch):
+    monkeypatch.setattr(comfy.model_management, "get_torch_device", lambda: torch.device("meta"))  # none of the models is on the default device
+    devices = [CPU, torch.device("cpu:0")]  # different keys, both run on the CPU
+    patcher, extra = (comfy.model_patcher.ModelPatcher(sdxl_model(), device, CPU) for device in devices)
+    patcher.set_additional_models("multigpu", [extra])
+    patcher.pre_run()
+
+    control = control_lora().set_previous_controlnet(control_lora())
+    conds = {"positive": [{"control": control}]}
+    comfy.sampler_helpers.preprocess_multigpu_conds(conds, patcher, {})
+    comfy.samplers.pre_run_control(patcher.model, conds["positive"])
+
+    g = torch.Generator().manual_seed(4)
+    x = torch.randn(1, 4, 8, 8, generator=g)
+    cond = {"c_crossattn": torch.randn(1, 4, 32, generator=g), "y": torch.randn(1, 32, generator=g)}
+    out = []
+    for p, device in zip((patcher, extra), devices):
+        c = control.get_instance_for_device(device)
+        for used in (c, c.previous_controlnet):
+            assert used.control_model.input_blocks[0][0].weight.data_ptr() == p.model.diffusion_model.input_blocks[0][0].weight.data_ptr()
+        out.append(c.get_control(x, torch.tensor([5.0]), cond, 1, {})["middle"][0])
+    assert torch.equal(out[0], out[1])
 
 
 LTXV_CONFIG = json.dumps({"transformer": {"causal_temporal_positioning": True}})
