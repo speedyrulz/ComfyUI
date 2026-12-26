@@ -1,5 +1,6 @@
 import copy
 import logging
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -9,7 +10,9 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.hooks  # noqa: E402
 import comfy.model_management  # noqa: E402
+import comfy.model_patcher  # noqa: E402
 import comfy.ops  # noqa: E402
 import comfy.sd  # noqa: E402
 from comfy.ldm.flux.model import Flux  # noqa: E402
@@ -136,3 +139,31 @@ def test_bypass_lora_applies_dora_magnitude(flux, caplog):
     plain = _run_flux(comfy.sd.load_lora_for_models(flux, None, lora, 0.8, 0.0)[0])
     lora[name + ".dora_scale"] = torch.linspace(1.0, 4.0, 512)[:, None]
     assert (_compare_with_bypass(flux, lora, caplog) - plain).abs().max() > 1e-2
+
+
+def _wan_like_patcher():
+    layer = torch.nn.Module()
+    layer.cross_attn = torch.nn.Module()
+    layer.cross_attn.k = torch.nn.Linear(6, 8, bias=False)
+    model = torch.nn.Module()
+    model.diffusion_model = torch.nn.Module()
+    model.diffusion_model.blocks = torch.nn.ModuleList([layer])
+    model.model_config = SimpleNamespace(unet_config={})
+    return comfy.model_patcher.ModelPatcher(model, CPU, CPU), layer.cross_attn.k
+
+
+def test_hook_lora_converts_the_format_like_load_lora():
+    patcher, layer = _wan_like_patcher()
+    before = layer.weight.detach().clone()
+    up, down = torch.ones(8, 1), torch.full((1, 6), 0.5)
+    lora = {"lora_unet__blocks_0_cross_attn_k.lora_up.weight": up, "lora_unet__blocks_0_cross_attn_k.lora_down.weight": down}  # Wan Fun
+
+    group = comfy.hooks.create_hook_lora(lora, 1.0, 0.0)
+    patcher.register_all_hook_patches(group, comfy.hooks.create_target_dict(comfy.hooks.EnumWeightTarget.Model))
+    patcher.patch_hooks(group)
+    torch.testing.assert_close(layer.weight.detach(), before + up @ down)
+    patcher.patch_hooks(None)
+    assert torch.equal(layer.weight, before)
+
+    hooked, _, group = comfy.hooks.load_hook_lora_for_models(patcher, None, lora, 1.0, 0.0)
+    assert list(hooked.get_combined_hook_patches(group)) == ["diffusion_model.blocks.0.cross_attn.k.weight"]
