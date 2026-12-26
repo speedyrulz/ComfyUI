@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from aiohttp import web
 
 from comfy.cli_args import args
 
@@ -16,6 +17,7 @@ import folder_paths
 import main
 import nodes
 from app import governance
+from app.custom_node_manager import CustomNodeManager
 
 from . import lazy_custom_nodes_test
 from .lazy_custom_nodes_test import NODE, sorted_listdir
@@ -219,3 +221,40 @@ async def test_web_files_of_packs_with_names_that_need_escaping(comfy_ui):
         refused[name] = [(await raw_request(comfy_ui, f"/extensions/{urllib.parse.quote(name)}/{path.format('__init__.py')}"))[0] for path in TRAVERSALS]
     assert set(refused["plain"]) == {403, 404}
     assert all(statuses == refused["plain"] for statuses in refused.values())
+
+
+@pytest.mark.asyncio
+async def test_every_listed_workflow_template_is_served(comfy_ui):
+    (comfy_ui.root / "secret.txt").write_text("secret")
+    packs = {"plain": ["example_workflows"], "two": ["example_workflows", "examples"], "my {pack}": ["workflows"],
+             "off.disabled": ["example"], "broken": ["workflow"]}
+    for name, folders in packs.items():
+        pack = comfy_ui.add(name, "import does_not_exist\n" if name == "broken" else "")
+        for folder in folders:
+            (pack / folder / "sub").mkdir(parents=True)
+            (pack / folder / f"in {folder}.json").write_text("0123456789")
+            (pack / folder / f"in {folder}.jpg").write_text("0123456789")
+            (pack / folder / "link.txt").symlink_to(comfy_ui.root / "secret.txt")
+    comfy_ui.add("file", example="a file, not a folder")
+    await comfy_ui.start(lazy=False)
+
+    listed = await (await comfy_ui.client.get("/api/workflow_templates")).json()
+    assert listed == {"plain": ["in example_workflows"], "two": ["in example_workflows", "in examples"], "my {pack}": ["in workflows"]}
+    refused = {}
+    for name, templates in listed.items():
+        prefix = f"/api/workflow_templates/{urllib.parse.quote(name)}/"
+        for path in (prefix + urllib.parse.quote(template) for template in templates):
+            status, headers, body = await raw_request(comfy_ui, path + ".json")
+            assert (status, body, "cache-control" in headers) == (200, b"0123456789", False)
+            assert await raw_request(comfy_ui, path + ".json", method="HEAD") == (200, headers, b"")
+            assert (await raw_request(comfy_ui, path + ".json", Range="bytes=2-4"))[::2] == (206, b"234")
+            assert (await raw_request(comfy_ui, path + ".json", If_None_Match=headers["etag"]))[0] == 304
+            assert (await raw_request(comfy_ui, path + ".json", method="POST"))[0] == 405
+            assert (await raw_request(comfy_ui, path + ".jpg"))[1]["cache-control"] == "public, max-age=86400"
+        refused[name] = [(await raw_request(comfy_ui, prefix + path.format("__init__.py")))[0] for path in TRAVERSALS]
+    assert {status for statuses in refused.values() for status in statuses} == {403, 404}
+
+
+def test_undecodable_folder_name_does_not_stop_the_start(tmp_path):
+    (tmp_path / "workflows").mkdir()
+    CustomNodeManager().add_routes(web.RouteTableDef(), web.Application(), [("caf\udce9", str(tmp_path))])

@@ -4,6 +4,7 @@ import glob
 from aiohttp import web
 import json
 import logging
+import urllib.parse
 from functools import lru_cache
 
 from utils.json_util import merge_json_recursive
@@ -92,6 +93,7 @@ class CustomNodeManager:
     def add_routes(self, routes, webapp, loadedModules):
 
         example_workflow_folder_names = ["example_workflows", "example", "examples", "workflow", "workflows"]
+        loaded_names = {module_name for module_name, _ in loadedModules}
 
         @routes.get("/workflow_templates")
         async def get_workflow_templates(request):
@@ -112,6 +114,8 @@ class CustomNodeManager:
                 custom_nodes_name = os.path.basename(
                     os.path.dirname(os.path.dirname(file))
                 )
+                if custom_nodes_name not in loaded_names:
+                    continue
                 workflow_name = os.path.splitext(os.path.basename(file))[0]
                 workflow_templates_dict.setdefault(custom_nodes_name, []).append(
                     workflow_name
@@ -119,23 +123,40 @@ class CustomNodeManager:
             return web.json_response(workflow_templates_dict)
 
         # Serve workflow templates from custom nodes.
+        template_dirs = {}  # of packs with several folders, or a name that has to be percent-encoded, which web.static cannot serve
         for module_name, module_dir in loadedModules:
+            workflows_dirs = []
             for folder_name in example_workflow_folder_names:
                 workflows_dir = os.path.join(module_dir, folder_name)
 
-                if os.path.exists(workflows_dir):
+                if os.path.isdir(workflows_dir):
                     if folder_name != "example_workflows":
                         logging.debug(
                             "Found example workflow folder '%s' for custom node '%s', consider renaming it to 'example_workflows'",
                             folder_name, module_name)
 
-                    webapp.add_routes(
-                        [
-                            web.static(
-                                "/api/workflow_templates/" + module_name, workflows_dir
-                            )
-                        ]
-                    )
+                    workflows_dirs.append(workflows_dir)
+
+            if len(workflows_dirs) == 1 and module_name.isascii() and urllib.parse.quote(module_name) == module_name:
+                webapp.add_routes(
+                    [
+                        web.static(
+                            "/api/workflow_templates/" + module_name, workflows_dirs[0]
+                        )
+                    ]
+                )
+            else:
+                template_dirs[module_name] = workflows_dirs
+
+        async def get_workflow_template(request):
+            filename = request.match_info["filename"]
+            if not os.path.isabs(filename):  # on Windows, looking up a network path already sends credentials to its server
+                for workflows_dir in template_dirs.get(request.match_info["module_name"], []):
+                    path = os.path.join(workflows_dir, filename)
+                    if folder_paths.is_within_directory(workflows_dir, path) and os.path.isfile(path):
+                        return web.FileResponse(path)
+            return web.Response(status=404)
+        webapp.router.add_get("/api/workflow_templates/{module_name:[^/]+}/{filename:.*}", get_workflow_template)
 
         @routes.get("/i18n")
         async def get_i18n(request):

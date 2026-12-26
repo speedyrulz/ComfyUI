@@ -77,10 +77,10 @@ def test_badly_encoded_locale_file_only_skips_itself(tmp_path, monkeypatch):
     assert CustomNodeManager().build_translations() == {"en": {"good": 1, "settings": {"kept": 2}}}
 
 
-async def get_workflow_templates():
+async def get_workflow_templates(loaded_modules):
     app = web.Application()
     routes = web.RouteTableDef()
-    CustomNodeManager().add_routes(routes, app, [])
+    CustomNodeManager().add_routes(routes, app, loaded_modules)
     app.add_routes(routes)
     async with TestClient(TestServer(app)) as client:
         return await (await client.get("/workflow_templates")).json()
@@ -97,7 +97,7 @@ def test_custom_node_files_are_found_below_a_folder_with_brackets(tmp_path, monk
     write_json(root / "blueprints" / "blueprint.json", {})
 
     assert CustomNodeManager().build_translations() == {"en": {"key": 1}}
-    assert asyncio.run(get_workflow_templates()) == {"pack": ["flow"]}
+    assert asyncio.run(get_workflow_templates([("pack", str(pack))])) == {"pack": ["flow"]}
     assert [entry["name"] for entry in asyncio.run(SubgraphManager().get_custom_node_subgraphs([])).values()] == ["graph"]
     assert [entry["name"] for entry in asyncio.run(SubgraphManager().get_blueprint_subgraphs()).values()] == ["blueprint"]
 
