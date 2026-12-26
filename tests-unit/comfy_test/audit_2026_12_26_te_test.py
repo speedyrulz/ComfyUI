@@ -1,6 +1,9 @@
 
 import pytest
 import torch
+from tokenizers import Tokenizer
+from tokenizers.models import WordLevel
+from tokenizers.pre_tokenizers import Whitespace
 
 from comfy.cli_args import args as cli_args
 
@@ -10,6 +13,8 @@ if not torch.cuda.is_available():
 import comfy.model_management  # noqa: E402
 import comfy.model_state  # noqa: E402
 import comfy.ops  # noqa: E402
+import comfy.text_encoders.gemma4 as gemma4  # noqa: E402
+import comfy.text_encoders.lt as lt  # noqa: E402
 import comfy.text_encoders.qwen35 as qwen35  # noqa: E402
 
 
@@ -19,6 +24,10 @@ def _randomize(model, scale=0.3):
     for name, p in model.named_parameters():
         p.data = torch.randn_like(p) * (0.05 if "norm" in name else scale)
     return model
+
+
+def _ids(tokens):
+    return [t[0] for t in next(iter(tokens.values()))[0]]
 
 
 def _qwen35(monkeypatch, layers=4):
@@ -60,3 +69,35 @@ def test_saved_chat_of_a_model_with_other_layers_is_refused(monkeypatch):
         _, state = _qwen35_turn(first, torch.randn(1, 5, 64), 3, False, comfy.model_state.ModelState())
         with pytest.raises(ValueError, match="layer caches"):
             _qwen35_turn(second, None, 3, False, state)
+
+
+class _WordTokenizer:
+    """Stands in for the Gemma 3 sentencepiece model: <bos>, then one token per word."""
+    @classmethod
+    def from_pretrained(cls, model, **kwargs):
+        return cls()
+
+    def __call__(self, text):
+        return {"input_ids": [2] + [10 + len(word) for word in text.split()]}
+
+    def get_vocab(self):
+        return {}
+
+
+def _gemma4_json():
+    tokenizer = Tokenizer(WordLevel({"<pad>": 0, "<eos>": 1, "<bos>": 2, "<unk>": 3}, unk_token="<unk>"))
+    tokenizer.pre_tokenizer = Whitespace()
+    return torch.frombuffer(bytearray(tokenizer.to_str().encode()), dtype=torch.uint8)
+
+
+@pytest.mark.parametrize("encoder", ["gemma3", "gemma4"])
+def test_ltx_text_generation_does_not_pad_the_prompt(monkeypatch, encoder):
+    if encoder == "gemma3":
+        monkeypatch.setattr(lt, "SPieceTokenizer", _WordTokenizer)
+        tokenizer = lt.LTXAVGemmaTokenizer()
+    else:
+        tokenizer = lt.ltxav_gemma4_tokenizer(gemma4.Gemma4_12B.tokenizer)(tokenizer_data={"tokenizer_json": _gemma4_json()})
+    generation = _ids(tokenizer.tokenize_with_weights("a red cat", skip_template=False, min_length=1))
+    assert generation[0] == 2 and 0 not in generation
+    conditioning = _ids(tokenizer.tokenize_with_weights("a red cat"))
+    assert len(conditioning) == 1024 and conditioning[-4] == 2 and conditioning.count(0) == 1020
