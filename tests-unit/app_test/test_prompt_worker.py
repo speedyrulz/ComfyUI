@@ -105,11 +105,11 @@ class ExecuteFailureExecutor(Executor):
         raise RuntimeError("forced execute failure")
 
 
-def test_prompt_worker_resumes_background_scan_when_execute_raises(monkeypatch) -> None:
+def test_prompt_worker_goes_on_to_the_next_prompt_when_execute_raises(monkeypatch) -> None:
     monkeypatch.setattr(main.execution, "PromptExecutor", ExecuteFailureExecutor)
     asset_manager = AssetManager()
 
-    with pytest.raises(RuntimeError, match="^forced execute failure$"):
+    with pytest.raises(LoopEscape, match="^prompt worker requested a second item$"):
         main.prompt_worker(Queue(), Server(), asset_manager)
 
     assert asset_manager.paused is False
@@ -129,12 +129,16 @@ def test_prompt_worker_resumes_background_scan_when_completion_raises(monkeypatc
     assert asset_manager.paused is False
 
 
-def test_prompt_worker_preserves_execute_error_when_resume_raises(monkeypatch) -> None:
-    monkeypatch.setattr(main.execution, "PromptExecutor", ExecuteFailureExecutor)
+def test_prompt_worker_preserves_completion_error_when_resume_raises(monkeypatch) -> None:
+    monkeypatch.setattr(main.execution, "PromptExecutor", Executor)
     asset_manager = AssetManager(resume_error=RuntimeError("forced resume failure"))
 
-    with pytest.raises(RuntimeError, match="^forced execute failure$"):
-        main.prompt_worker(Queue(), Server(), asset_manager)
+    with pytest.raises(RuntimeError, match="^forced completion failure$"):
+        main.prompt_worker(
+            Queue(completion_error=RuntimeError("forced completion failure")),
+            Server(),
+            asset_manager,
+        )
 
     assert asset_manager.paused is False
 

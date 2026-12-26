@@ -1,0 +1,164 @@
+import asyncio
+import signal
+import sys
+from unittest.mock import MagicMock
+
+import pytest
+import torch
+
+from comfy.cli_args import args
+
+if not torch.cuda.is_available():
+    args.cpu = True
+
+import comfy.model_management  # noqa: E402
+import execution  # noqa: E402
+import main  # noqa: E402
+import nodes  # noqa: E402
+from comfy_execution import progress  # noqa: E402
+from comfy_execution.jobs import get_job  # noqa: E402
+
+
+class FakeServer:
+    client_id = None
+    last_node_id = None
+    last_prompt_id = None
+    sockets_metadata = {}
+
+    def __init__(self):
+        self.sent = []
+        self.workflow_metadata = {}
+
+    def send_sync(self, event, data, sid=None):
+        self.sent.append((event, data))
+
+    def queue_updated(self):
+        pass
+
+
+@pytest.fixture
+def register(monkeypatch):
+    """Register a V1 node class built from its run function."""
+    def add(name, run, inputs=(), returns=(), output=False, **attributes):
+        monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, name, type(name, (), {
+            "INPUT_TYPES": classmethod(lambda cls: {"required": {x: ("INT",) for x in inputs}}),
+            "RETURN_TYPES": returns, "FUNCTION": "run", "OUTPUT_NODE": output, "CATEGORY": "test", "run": run, **attributes,
+        }))
+    return add
+
+
+def make_executor():
+    return execution.PromptExecutor(FakeServer(), cache_type=False, cache_args={"ram": 0, "ram_inactive": 0})
+
+
+def node(class_type, **inputs):
+    return {"class_type": class_type, "inputs": inputs}
+
+
+@pytest.fixture(autouse=True)
+def no_gc(monkeypatch):
+    monkeypatch.setattr(main.gc, "collect", lambda: 0)  # the idle worker collects, which takes a second with torch loaded
+
+
+def run_worker(prompts, executor=None):
+    """Run the prompts, as {id: (prompt, outputs)}, through the worker loop of main.py and return the history."""
+    executor = executor or make_executor()
+
+    async def run():
+        queue = execution.PromptQueue(executor.server)
+        for number, (prompt_id, (prompt, outputs)) in enumerate(prompts.items()):
+            queue.put((number, prompt_id, prompt, {}, outputs, {}))
+        worker = asyncio.create_task(main.prompt_worker_loop(queue, executor.server, MagicMock(), executor))
+        while queue.get_tasks_remaining() and not worker.done():
+            await asyncio.sleep(0.005)
+        if worker.done():
+            worker.result()
+        worker.cancel()
+        return queue.get_history()
+    return asyncio.run(run())
+
+
+class BadRepr:
+    def __repr__(self):
+        raise RuntimeError("cannot format")
+
+
+async def awaits_cancelled_task(self):
+    task = asyncio.create_task(asyncio.sleep(10))
+    await asyncio.sleep(0)
+    task.cancel()
+    await task
+
+
+async def async_exit(self):
+    sys.exit(2)
+
+
+def fail(self, v):
+    raise ValueError("node error")
+
+
+FAILURES = {
+    "input linked to a removed node": ({"1": node("Num", old=["77", 0]), "2": node("Out", v=["1", 0])}, "", "Node 77 not found"),
+    "input linked to a missing output of a cached node": ({"0": node("Num"), "1": node("Num", old=["0", 9]), "2": node("Out", v=["1", 0])}, "", "list index out of range"),
+    "typo in FUNCTION": ({"1": node("Typo"), "2": node("Out", v=["1", 0])}, "1", "no attribute 'runn'"),
+    "fewer outputs than declared by a cached node": ({"5": node("Fewer"), "2": node("Out", v=["5", 1])}, "", "list index out of range"),
+    "async node awaits a cancelled task": ({"1": node("Cancelled"), "2": node("Out", v=["1", 0])}, "1", "CancelledError"),
+    "sys.exit": ({"1": node("Exit"), "2": node("Out", v=["1", 0])}, "1", "SystemExit(2)"),
+    "async sys.exit": ({"1": node("AsyncExit"), "2": node("Out", v=["1", 0])}, "1", "SystemExit(2)"),
+    "input with a raising __repr__": ({"1": node("MakeBad"), "2": node("Fail", v=["1", 0])}, "2", "node error"),
+}
+
+
+@pytest.mark.parametrize("prompt, node_id, message", FAILURES.values(), ids=FAILURES.keys())
+def test_error_outside_a_node_fails_only_its_prompt(register, prompt, node_id, message):
+    register("Num", lambda self: (1,), returns=("INT",))
+    register("Out", lambda self, v: {"ui": {"text": [str(v)]}}, ["v"], output=True)
+    register("Typo", None, returns=("INT",), FUNCTION="runn")
+    register("Fewer", lambda self: (1,), returns=("INT", "INT"))
+    register("Cancelled", awaits_cancelled_task, returns=("INT",))
+    register("Exit", lambda self: sys.exit(2), returns=("INT",))
+    register("AsyncExit", async_exit, returns=("INT",))
+    register("MakeBad", lambda self: (BadRepr(),), returns=("INT",))
+    register("Fail", fail, ["v"], output=True)
+    good = ({"0": node("Num"), "5": node("Fewer"), "8": node("Out", v=["5", 0]), "9": node("Out", v=["0", 0])}, ["8", "9"])
+
+    history = run_worker({"before": good, "bad": (prompt, ["2"]), "after": good})
+
+    assert {prompt_id: item["status"]["status_str"] for prompt_id, item in history.items()} == {"before": "success", "bad": "error", "after": "success"}
+    job = get_job("bad", [], [], history)
+    assert job["status"] == "failed"
+    error = job["execution_error"]
+    assert message in error["exception_message"]
+    # The frontend parses these as strings and drops the whole job list if one of them is null.
+    assert (error["node_id"], error["node_type"]) == (node_id, prompt[node_id]["class_type"] if node_id else "")
+    assert error["exception_type"] and all(isinstance(line, str) for line in error["traceback"])
+
+
+def test_cancel_outside_a_node_is_reported_as_cancelled(register):
+    def is_changed(**kwargs):
+        raise comfy.model_management.InterruptProcessingException()
+
+    register("Out", lambda self: (), output=True, IS_CHANGED=is_changed)
+    executor = make_executor()
+    history = run_worker({"a": ({"1": node("Out")}, ["1"])}, executor)
+    assert get_job("a", [], [], history)["status"] == "cancelled"
+    assert "execution_interrupted" in [event for event, _ in executor.server.sent]
+
+
+def test_worker_survives_an_executor_that_fails_itself(register):
+    class BrokenHandler(progress.ProgressHandler):
+        def reset(self):
+            raise RuntimeError("reset failed")
+
+    register("AddsHandler", lambda self: progress.add_progress_handler(BrokenHandler("broken")) or (), output=True)
+    register("Out", lambda self: (), output=True)
+    history = run_worker({"a": ({"1": node("AddsHandler")}, ["1"]), "b": ({"1": node("Out")}, ["1"])})
+    assert [history[prompt_id]["status"]["status_str"] for prompt_id in ("a", "b")] == ["error", "success"]
+
+
+def test_ctrl_c_still_stops_an_executor_on_the_main_thread(register):
+    register("Interrupts", lambda self: signal.raise_signal(signal.SIGINT) or (1,), returns=("INT",))
+    register("Out", lambda self, v: (), ["v"], output=True)
+    with pytest.raises(KeyboardInterrupt):
+        make_executor().execute({"1": node("Interrupts"), "2": node("Out", v=["1", 0])}, "prompt", {}, ["2"])

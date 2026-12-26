@@ -343,7 +343,7 @@ class ExecutionList(TopologicalSort):
         def is_async(node_id):
             class_type = self.dynprompt.get_node(node_id)["class_type"]
             class_def = nodes.NODE_CLASS_MAPPINGS[class_type]
-            return inspect.iscoroutinefunction(getattr(class_def, class_def.FUNCTION))
+            return inspect.iscoroutinefunction(getattr(class_def, class_def.FUNCTION, None))
 
         for node_id in node_list:
             if is_output(node_id) or is_async(node_id):

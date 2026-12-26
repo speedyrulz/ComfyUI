@@ -103,8 +103,7 @@ class IsChangedCache:
         except Exception as e:
             logging.warning("WARNING: {}".format(e))
             node["is_changed"] = float("NaN")
-        finally:
-            self.is_changed[node_id] = node["is_changed"]
+        self.is_changed[node_id] = node["is_changed"]
         return self.is_changed[node_id]
 
 
@@ -239,6 +238,14 @@ def get_input_data(inputs, class_def, unique_id, execution_list=None, dynprompt=
 
 map_node_over_list = None #Don't hook this please
 
+@contextlib.contextmanager
+def node_exit_as_error():
+    # Neither of these is an Exception, so sys.exit or a cancelled task in a node would end the prompt worker.
+    try:
+        yield
+    except (asyncio.CancelledError, SystemExit) as ex:
+        raise RuntimeError(f"The node stopped with {ex!r}").with_traceback(ex.__traceback__) from ex
+
 async def resolve_map_node_over_list_results(results):
     remaining = [x for x in results if isinstance(x, asyncio.Task) and not x.done()]
     if len(remaining) == 0:
@@ -303,7 +310,7 @@ async def _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, f
                 f = getattr(obj, func)
             if inspect.iscoroutinefunction(f):
                 async def async_wrapper(f, prompt_id, unique_id, list_index, args):
-                    with CurrentNodeContext(prompt_id, unique_id, list_index):
+                    with CurrentNodeContext(prompt_id, unique_id, list_index), node_exit_as_error():
                         return await f(**args)
                 task = asyncio.create_task(async_wrapper(f, prompt_id, unique_id, index, args=inputs))
                 # Give the task a chance to execute without yielding
@@ -314,7 +321,7 @@ async def _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, f
                 else:
                     results.append(task)
             else:
-                with CurrentNodeContext(prompt_id, unique_id, index):
+                with CurrentNodeContext(prompt_id, unique_id, index), node_exit_as_error():
                     result = f(**inputs)
                 results.append(result)
         else:
@@ -431,7 +438,10 @@ def format_value(x):
     elif isinstance(x, (int, float, bool, str)):
         return x
     else:
-        return str(x)
+        try:
+            return str(x)
+        except Exception:
+            return f"<{type(x).__name__}>"
 
 def _is_intermediate_output(dynprompt, node_id):
     class_type = dynprompt.get_node(node_id)["class_type"]
@@ -785,7 +795,7 @@ class PromptExecutor:
 
     def handle_execution_error(self, run, prompt, current_outputs, executed, error, ex):
         node_id = error["node_id"]
-        class_type = prompt[node_id]["class_type"]
+        class_type = prompt[node_id]["class_type"] if node_id else ""
 
         # First, send back the status to the frontend depending
         # on the exception type
@@ -947,6 +957,18 @@ class PromptExecutor:
                 self.server.last_node_id = None
                 if comfy.model_management.DISABLE_SMART_MEMORY:
                     comfy.model_management.unload_all_models()
+        except (Exception, SystemExit, comfy.model_management.InterruptProcessingException) as ex:
+            # The frontend shows an empty node id as an error of the whole prompt. With None it rejects the job list.
+            logging.exception("!!! Exception during processing !!!")
+            run.success = False
+            error = {
+                "node_id": "",
+                "exception_message": str(ex),
+                "exception_type": full_type_name(type(ex)),
+                "traceback": traceback.format_tb(ex.__traceback__),
+                "current_inputs": {},
+            }
+            self.handle_execution_error(run, prompt, [], [], error, ex)
         finally:
             # The event loop outlives this prompt, so its unfinished async nodes would keep running
             tasks = [r for results in run.pending_async_nodes.values() for r in results if isinstance(r, asyncio.Task)]
@@ -954,6 +976,8 @@ class PromptExecutor:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             self.runs.remove(run)
+            if self.turn_holder is run:
+                self.turn_holder = None
             for cache in self.caches.all:
                 cache.end_prompt()
             clear_progress_state(prompt_id)

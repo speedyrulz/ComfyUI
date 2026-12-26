@@ -388,7 +388,13 @@ async def prompt_worker_loop(q, server_instance, asset_manager, e):
             extra_data[k] = sensitive[k]
 
         try:
-            run = await e.execute_async(item[2], prompt_id, extra_data, item[4])
+            try:
+                run = await e.execute_async(item[2], prompt_id, extra_data, item[4])
+            except (Exception, asyncio.CancelledError):
+                # The executor reports what goes wrong in a prompt. If it fails itself, the next prompts must still run.
+                logging.exception("Prompt %s could not be finished", prompt_id)
+                run = execution.PromptRun(prompt_id, extra_data.get("client_id"))
+                run.success = False
 
             remove_sensitive = lambda prompt: prompt[:5] + prompt[6:]
             q.task_done(item_id,
