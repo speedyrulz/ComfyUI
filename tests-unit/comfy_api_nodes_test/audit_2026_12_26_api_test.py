@@ -22,6 +22,7 @@ from comfy_api.latest import InputImpl, Types, io  # noqa: E402
 from comfy_api_nodes import (  # noqa: E402
     nodes_bytedance,
     nodes_ideogram,
+    nodes_meta,
     nodes_openai,
     nodes_pruna,
     nodes_topaz,
@@ -303,3 +304,11 @@ def test_error_page_that_is_not_utf8_is_retried(monkeypatch):
         return client.sync_op_raw(NODE, client.ApiEndpoint("/x"), max_retries=1, retry_delay=0)
 
     assert with_server(monkeypatch, handler, request) == {"ok": True}
+
+
+@pytest.mark.parametrize("node", ["MetaMuseVideoApi", "MetaMuseVideoEditApi", "MetaMuseVideoExtendApi"])
+def test_muse_video_checks_the_prompt_before_uploading(monkeypatch, node):
+    for name in ("_encode_input_videos", "_upload_references"):
+        monkeypatch.setattr(nodes_meta, name, lambda *args: pytest.fail("the media was handled before the prompt was checked"))
+    with pytest.raises(Exception, match="Field 'prompt' cannot be shorter than 1 characters"):
+        asyncio.run(getattr(nodes_meta, node).execute({"prompt": "", "video": None}))

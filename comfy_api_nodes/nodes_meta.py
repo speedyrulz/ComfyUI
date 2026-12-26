@@ -465,7 +465,6 @@ async def _upload_references(cls: type[IO.ComfyNode], model: dict) -> dict:
 
 
 async def _run_video(cls: type[IO.ComfyNode], model: dict, **references) -> IO.NodeOutput:
-    validate_string(model["prompt"], min_length=1)
     initial = await sync_op(
         cls,
         ApiEndpoint(path=VIDEO_PATH, method="POST"),
@@ -527,6 +526,7 @@ class MetaMuseVideoApi(IO.ComfyNode):
 
     @classmethod
     async def execute(cls, model: dict):
+        validate_string(model["prompt"], min_length=1)
         return await _run_video(cls, model, **await _upload_references(cls, model))
 
 
@@ -543,6 +543,7 @@ class MetaMuseVideoEditApi(IO.ComfyNode):
 
     @classmethod
     async def execute(cls, model: dict):
+        validate_string(model["prompt"], min_length=1)
         return await _run_video(cls, model, **await _upload_references(cls, model))
 
 
@@ -578,6 +579,7 @@ class MetaMuseVideoExtendApi(IO.ComfyNode):
 
     @classmethod
     async def execute(cls, model: dict):
+        validate_string(model["prompt"], min_length=1)
         video_url = await _upload_input_video(cls, _encode_input_videos([model["video"]])[0])
         return await _run_video(cls, model, previous_video=MuseVideoVideoReference(video_url=video_url))
 
