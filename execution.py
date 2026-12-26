@@ -2,6 +2,7 @@ import bisect
 import copy
 import inspect
 import logging
+import math
 import sys
 import threading
 import time
@@ -435,6 +436,8 @@ def get_output_from_returns(return_values, obj):
 def format_value(x):
     if x is None:
         return None
+    elif isinstance(x, float) and not math.isfinite(x):
+        return str(x) # JSON has no inf or nan, so the browser can't read the message or the history
     elif isinstance(x, (int, float, bool, str)):
         return x
     else:

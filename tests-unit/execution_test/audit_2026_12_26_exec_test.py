@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import json
 import signal
 import sys
 import uuid
@@ -348,3 +349,11 @@ def test_account_key_and_token_stay_out_of_the_history(register, sensitive):
     assert error["current_inputs"]["v"] == [3]
     for text in (str(history), str(executor.server.sent)):
         assert "TOKEN" not in text and "KEY" not in text
+
+
+def test_error_with_inf_and_nan_inputs_is_valid_json(register):
+    register("Numbers", lambda self: ([1, 2.5, float("inf"), -float("inf"), float("nan")],), returns=("FLOAT",), OUTPUT_IS_LIST=(True,))
+    register("Fail", fail, ["v"], output=True, INPUT_IS_LIST=True)
+    history = run_worker({"a": ({"1": node("Numbers"), "2": node("Fail", v=["1", 0])}, ["2"])})
+    json.dumps(history, allow_nan=False)
+    assert get_job("a", [], [], history)["execution_error"]["current_inputs"] == {"v": [1, 2.5, "inf", "-inf", "nan"]}
