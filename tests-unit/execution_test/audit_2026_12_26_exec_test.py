@@ -88,14 +88,14 @@ def no_gc(monkeypatch):
     monkeypatch.setattr(main.gc, "collect", lambda: 0)  # the idle worker collects, which takes a second with torch loaded
 
 
-def run_worker(prompts, executor=None):
+def run_worker(prompts, executor=None, sensitive={}):
     """Run the prompts, as {id: (prompt, outputs)}, through the worker loop of main.py and return the history."""
     executor = executor or make_executor()
 
     async def run():
         queue = execution.PromptQueue(executor.server)
         for number, (prompt_id, (prompt, outputs)) in enumerate(prompts.items()):
-            queue.put((number, prompt_id, prompt, {}, outputs, {}))
+            queue.put((number, prompt_id, prompt, {}, outputs, sensitive))
         worker = asyncio.create_task(main.prompt_worker_loop(queue, executor.server, MagicMock(), executor))
         while queue.get_tasks_remaining() and not worker.done():
             await asyncio.sleep(0.005)
@@ -327,3 +327,24 @@ def test_prompt_that_is_not_in_api_format_is_refused(register):
         assert await post({"1": {"class_type": "Out"}}) == (200, None)
 
     with_server(use)
+
+
+@pytest.mark.parametrize("sensitive", [{}, {"auth_token_comfy_org": "TOKEN", "api_key_comfy_org": "KEY"}])
+def test_account_key_and_token_stay_out_of_the_history(register, sensitive):
+    used = []
+
+    def run(self, v, key=None, token=None):
+        used.append((key, token))
+        raise RuntimeError("the service is down")
+
+    register("Api", run, output=True, INPUT_TYPES=classmethod(lambda cls: {
+        "required": {"v": ("INT",)}, "hidden": {"key": "API_KEY_COMFY_ORG", "token": "AUTH_TOKEN_COMFY_ORG"},
+    }))
+    executor = make_executor()
+    history = run_worker({"a": ({"1": node("Api", v=3)}, ["1"])}, executor, sensitive)
+    assert used == [(sensitive.get("api_key_comfy_org"), sensitive.get("auth_token_comfy_org"))]
+    error = get_job("a", [], [], history)["execution_error"]
+    assert "the service is down" in error["exception_message"]
+    assert error["current_inputs"]["v"] == [3]
+    for text in (str(history), str(executor.server.sent)):
+        assert "TOKEN" not in text and "KEY" not in text

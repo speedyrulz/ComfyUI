@@ -668,8 +668,12 @@ async def execute(server: "ExecutionServer", dynprompt, caches, current_item, ex
         input_data_formatted = {}
         if input_data_all is not None:
             input_data_formatted = {}
+            # Kept out of the history like out of the queue
+            sensitive = [extra_data[k] for k in SENSITIVE_EXTRA_DATA_KEYS if extra_data.get(k)]
             for name, inputs in input_data_all.items():
-                input_data_formatted[name] = [format_value(x) for x in inputs]
+                values = [format_value(x) for x in inputs]
+                if not any(x in sensitive for x in values):
+                    input_data_formatted[name] = values
 
         logging.error(f"!!! Exception during processing !!! {ex}")
         logging.error(traceback.format_exc())
