@@ -20,6 +20,7 @@ import execution  # noqa: E402
 import nodes  # noqa: E402
 from comfy_api.latest import InputImpl, Types, io  # noqa: E402
 from comfy_api_nodes import (  # noqa: E402
+    nodes_anthropic,
     nodes_bytedance,
     nodes_ideogram,
     nodes_meta,
@@ -27,6 +28,7 @@ from comfy_api_nodes import (  # noqa: E402
     nodes_pruna,
     nodes_topaz,
 )
+from comfy_api_nodes.apis.anthropic import AnthropicMessagesResponse  # noqa: E402
 from comfy_api_nodes.apis.ideogram import IdeogramLayerizeResponse  # noqa: E402
 from comfy_api_nodes.apis.openai import OpenAIResponse  # noqa: E402
 from comfy_api_nodes.apis.topaz import Resolution  # noqa: E402
@@ -312,3 +314,16 @@ def test_muse_video_checks_the_prompt_before_uploading(monkeypatch, node):
         monkeypatch.setattr(nodes_meta, name, lambda *args: pytest.fail("the media was handled before the prompt was checked"))
     with pytest.raises(Exception, match="Field 'prompt' cannot be shorter than 1 characters"):
         asyncio.run(getattr(nodes_meta, node).execute({"prompt": "", "video": None}))
+
+
+def claude(monkeypatch, **answer):
+    monkeypatch.setattr(nodes_anthropic, "router_op", returns(AnthropicMessagesResponse.model_validate(answer)))
+    return asyncio.run(nodes_anthropic.ClaudeNode.execute("x", {"model": next(iter(nodes_anthropic.CLAUDE_MODELS)), "max_tokens": 1024, "reasoning_effort": "high"}, 0))
+
+
+def test_claude_reports_an_answer_lost_to_the_token_limit(monkeypatch):
+    with pytest.raises(ValueError, match="Increase max_tokens"):
+        claude(monkeypatch, stop_reason="max_tokens", content=[{"type": "thinking", "thinking": "hm"}])
+    cut = claude(monkeypatch, stop_reason="max_tokens", content=[{"type": "text", "text": "Once upon"}])
+    assert cut.args == ("Once upon",)
+    assert claude(monkeypatch, stop_reason="end_turn", content=[]).args == ("Empty response from Claude model.",)
