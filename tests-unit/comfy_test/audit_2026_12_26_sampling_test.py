@@ -11,8 +11,10 @@ if not torch.cuda.is_available():
 import comfy.conds  # noqa: E402
 import comfy.context_windows as cw  # noqa: E402
 import comfy.controlnet  # noqa: E402
+import comfy.model_patcher  # noqa: E402
 import comfy.model_sampling as ms  # noqa: E402
 import comfy.samplers  # noqa: E402
+from comfy_extras.nodes_perpneg import PerpNeg, perp_neg  # noqa: E402
 
 CPU = torch.device("cpu")
 
@@ -147,6 +149,22 @@ def test_simple_scheduler_unchanged_up_to_stored_sigmas(steps):
     stored = ms.ModelSamplingDiscrete().sigmas
     expected = [float(stored[-(1 + int(x * (1000 / steps)))]) for x in range(steps)] + [0.0]
     assert torch.equal(comfy.samplers.simple_scheduler(ms.ModelSamplingDiscrete(), steps), torch.FloatTensor(expected))
+
+
+@pytest.mark.parametrize("cfg", [1.0, 4.0])
+def test_perp_neg_model_patch_uses_the_negative_at_cfg_1(cfg, monkeypatch):
+    gen = torch.Generator().manual_seed(0)
+    pos, neg, empty = (torch.randn(1, 4, 8, 8, generator=gen) for _ in range(3))
+
+    def calc_cond_batch(model, conds, x, timestep, model_options):
+        return [torch.zeros_like(x) if c is None else c[0]["pred"] for c in conds]
+
+    monkeypatch.setattr(comfy.samplers, "calc_cond_batch", calc_cond_batch)
+    patcher = comfy.model_patcher.ModelPatcher(torch.nn.Linear(1, 1), CPU, CPU)
+    m = PerpNeg.execute(patcher, [[None, {"pred": empty}]], 1.0).args[0]
+    x = torch.randn(1, 4, 8, 8, generator=gen)
+    out = comfy.samplers.sampling_function(SimpleNamespace(extra_conds=lambda **kwargs: {}), x, torch.ones(1), [{"pred": neg}], [{"pred": pos}], cfg, m.model_options)
+    assert torch.allclose(out, perp_neg(x, pos, neg, empty, 1.0, cfg), atol=1e-5)
 
 
 @pytest.mark.parametrize("region", [{}, {"area": (4, 4, 4, 0)}, {"mask": torch.nn.functional.pad(torch.ones(1, 8, 4), (0, 4)), "area": (8, 4, 0, 0)}])
