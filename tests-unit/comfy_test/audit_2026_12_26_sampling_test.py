@@ -108,3 +108,14 @@ def test_every_cond_pass_gets_the_same_control_images(kind, latents, images):
         get_control(control, latents * 2, 2)
     expected = [float(i % images + 1) for i in range(latents)] * 2
     assert model.hints[-1].expand(latents * 2, -1, -1, -1)[:, 0, 0, 0].tolist() == expected
+
+
+@pytest.mark.parametrize("size, hint_size", [(8, 64), (9, 80)])
+def test_t2i_adapter_runs_once_for_padded_hint(size, hint_size):
+    control, model = make_control("t2i", 1, size * 8)
+    outs = [get_control(control, 2, 2, size)["input"][0] for _ in range(3)]
+    assert len(model.hints) == 1
+    assert outs[0].shape[-2:] == (hint_size, hint_size)
+    assert all(torch.equal(outs[0], o) for o in outs)
+    get_control(control, 2, 2, size + 4)
+    assert len(model.hints) == 2
