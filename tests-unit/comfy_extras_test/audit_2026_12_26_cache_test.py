@@ -1,4 +1,5 @@
 import logging
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -15,6 +16,7 @@ import comfy.sample  # noqa: E402
 import comfy.supported_models  # noqa: E402
 from comfy.ldm.wan.model_animate2 import PoseBranchCache  # noqa: E402
 from comfy_extras import nodes_easycache as ne  # noqa: E402
+from comfy_extras import nodes_trellis2  # noqa: E402
 from comfy_extras.nodes_context_windows import ContextWindowsManualNode, WanContextWindowsManualNode  # noqa: E402
 from comfy_extras.nodes_model_advanced import ModelSamplingSD3  # noqa: E402
 from comfy_extras.nodes_slg import SkipLayerGuidanceDiT  # noqa: E402
@@ -216,3 +218,14 @@ def test_trellis2_spatial2channel_keeps_batch_index_at_2048():
     out = comfy.ldm.trellis2.vae.SparseSpatial2Channel(2)(x)
     assert out.coords.dtype == torch.int32
     assert out.coords.tolist() == torch.cat([coords[:, :1], coords[:, 1:] // 2], dim=1).tolist()
+
+
+def test_trellis2_nodes_name_the_missing_input():
+    conditioning = [[torch.zeros(1, 4, 32), {}]]
+    samples = {"samples": torch.zeros(1, 32, 2, 1), "coords": torch.zeros(2, 4), "coord_counts": torch.tensor([2]), "coord_resolution": 64}
+    vae = SimpleNamespace(first_stage_model=SimpleNamespace(txt_enc=object()))
+    image = torch.zeros(1, 64, 64, 3)
+    with pytest.raises(ValueError, match="Pixal3D"):
+        nodes_trellis2.Trellis2TextureGuide.execute(conditioning, conditioning, samples, None, vae, image, image, image, image[..., 0], 1, 0)
+    with pytest.raises(ValueError, match="targets"):
+        nodes_trellis2.SupraTexMaterialDecode.execute({"samples": torch.zeros(1, 64, 64, 64)}, None)
