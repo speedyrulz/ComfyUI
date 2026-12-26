@@ -95,6 +95,7 @@ class CacheKeySetInputSignature(CacheKeySet):
         self.dynprompt = dynprompt
         self.is_changed_cache = is_changed_cache
         self.immediate_signatures = {}
+        self.link_parts = {}
 
     def include_node_id_in_input(self) -> bool:
         return False
@@ -120,8 +121,8 @@ class CacheKeySetInputSignature(CacheKeySet):
         if not dynprompt.has_node(node_id):
             # This node doesn't exist -- we can't cache it.
             return to_hashable([float("NaN")])
-        parts = self.immediate_signatures.get(node_id)
-        if parts is None:
+        cached = self.immediate_signatures.get(node_id)
+        if cached is None:
             node = dynprompt.get_node(node_id)
             class_type = node["class_type"]
             class_def = nodes.NODE_CLASS_MAPPINGS[class_type]
@@ -129,17 +130,29 @@ class CacheKeySetInputSignature(CacheKeySet):
             if self.include_node_id_in_input() or (hasattr(class_def, "NOT_IDEMPOTENT") and class_def.NOT_IDEMPOTENT) or include_unique_id_in_input(class_type):
                 parts.append(to_hashable(node_id))
             inputs = node["inputs"]
-            for key in sorted(inputs.keys()):
+            links = []
+            parts = list(enumerate(parts))
+            for i, key in enumerate(sorted(inputs.keys()), len(parts)):
                 if is_link(inputs[key]):
-                    parts.append((to_hashable(key), inputs[key][0], inputs[key][1]))
+                    links.append((i, to_hashable(key), inputs[key][0], inputs[key][1]))
                 else:
-                    parts.append(to_hashable((key, inputs[key])))
+                    parts.append((i, to_hashable((key, inputs[key]))))
+            cached = (parts, links)
             # Unhashable placeholders must stay distinct per signature, as before.
-            if not any(_contains_unhashable(p) for p in parts):
-                self.immediate_signatures[node_id] = parts
+            if not any(_contains_unhashable(p) for p in parts + links):
+                self.immediate_signatures[node_id] = cached
         # Links are resolved per root node, the rest was hashed once. Links are built directly in
         # to_hashable's form of (key, ("ANCESTOR", index, output)), as this runs for every ancestor of every node.
-        return frozenset(zip(itertools.count(), [frozenset(((0, p[0]), (1, frozenset(((0, "ANCESTOR"), (1, ancestor_order_mapping[p[1]]), (2, p[2])))))) if type(p) is tuple else p for p in parts]))
+        parts, links = cached
+        parts = parts.copy()
+        for i, key, source_id, output in links:
+            order = ancestor_order_mapping[source_id]
+            # The type is here because 0, 0.0 and False are equal, but external cache providers hash them differently.
+            link = (i, key, order, output, type(output))
+            if link not in self.link_parts:
+                self.link_parts[link] = (i, frozenset(((0, key), (1, frozenset(((0, "ANCESTOR"), (1, order), (2, output)))))))
+            parts.append(self.link_parts[link])
+        return frozenset(parts)
 
     # This function returns a list of all ancestors of the given node. The order of the list is
     # deterministic based on which specific inputs the ancestor is connected by.
@@ -518,7 +531,6 @@ class LRUCache(BasicCache):
                 if key in self.children:
                     del self.children[key]
         self.used_generation = {k: v for k, v in self.used_generation.items() if k in self.cache}
-        self._clean_subcaches()
 
     async def get(self, node_id):
         self._mark_used(node_id)
@@ -538,9 +550,6 @@ class LRUCache(BasicCache):
         BasicCache.set_local(self, node_id, value)
 
     async def ensure_subcache_for(self, node_id, children_ids):
-        # Just uses subcaches for tracking 'live' nodes
-        await super()._ensure_subcache(node_id, children_ids)
-
         await self.cache_key_set.add_keys(children_ids)
         self._mark_used(node_id)
         cache_key = self.cache_key_set.get_data_key(node_id)
@@ -593,7 +602,6 @@ class RAMPressureCache(LRUCache):
     def clean_unused(self):
         self.used_generation = {k: v for k, v in self.used_generation.items() if k in self.cache}
         self.timestamps = {k: v for k, v in self.timestamps.items() if k in self.cache}
-        self._clean_subcaches()
 
     async def set(self, node_id, value):
         self.timestamps[self.cache_key_set.get_data_key(node_id)] = time.time()

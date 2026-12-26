@@ -15,7 +15,8 @@ import comfy.model_management  # noqa: E402
 import execution  # noqa: E402
 import main  # noqa: E402
 import nodes  # noqa: E402
-from comfy_execution import progress  # noqa: E402
+from comfy_execution import caching, progress  # noqa: E402
+from comfy_execution.graph import DynamicPrompt  # noqa: E402
 from comfy_execution.jobs import get_job  # noqa: E402
 
 
@@ -171,3 +172,31 @@ def test_queue_runs_equal_numbers_in_the_order_sent():
         queue.put((number, prompt_id, {}, {}, [], {}))
     assert queue.delete_queue_item(lambda item: item[1] == "c")
     assert [queue.get()[0][:2] for _ in range(6)] == [(-1, "z"), (1, "d"), (1, "a"), (2, "b"), (2, "a"), (2, "a")]
+
+
+@pytest.mark.parametrize("make_cache", [caching.LRUCache, caching.RAMPressureCache])
+def test_expanded_nodes_get_their_cache_key_built_once(register, monkeypatch, make_cache):
+    register("Add", lambda self, v: (v,), ["v"], ("INT",))
+    built = []
+    get_node_signature = caching.CacheKeySetInputSignature.get_node_signature
+
+    async def count(self, dynprompt, node_id):
+        built.append(node_id)
+        return await get_node_signature(self, dynprompt, node_id)
+
+    monkeypatch.setattr(caching.CacheKeySetInputSignature, "get_node_signature", count)
+
+    async def expand():
+        dynprompt = DynamicPrompt({"1": node("Add", v=1)})
+        cache = make_cache(caching.CacheKeySetInputSignature)
+        await cache.set_prompt(dynprompt, ["1"], execution.IsChangedCache("prompt", dynprompt, cache))
+        for i in range(3):
+            dynprompt.add_ephemeral_node(f"1.{i}", node("Add", v=["1", 0]), "1", "1")
+        subcache = await cache.ensure_subcache_for("1", {"1.0", "1.1", "1.2"})
+        subcache.clean_unused()
+        await cache.set("1.2", execution.CacheEntry(None, [[5]]))
+        assert (await cache.get("1.0")).outputs == [[5]]  # the same node with the same input
+        return cache.all_node_ids()
+
+    assert asyncio.run(expand()) == {"1", "1.0", "1.1", "1.2"}
+    assert sorted(built) == ["1", "1.0", "1.1", "1.2"]
