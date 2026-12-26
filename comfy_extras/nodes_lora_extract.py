@@ -13,18 +13,13 @@ from tqdm.auto import trange
 CLAMP_QUANTILE = 0.99
 
 def extract_lora(diff, rank):
-    conv2d = (len(diff.shape) == 4)
-    kernel_size = None if not conv2d else diff.size()[2:4]
-    conv2d_3x3 = conv2d and kernel_size != (1, 1)
+    conv = diff.ndim > 2
+    kernel_size = diff.size()[2:]
     out_dim, in_dim = diff.size()[0:2]
     rank = min(rank, in_dim, out_dim)
 
-    if conv2d:
-        if conv2d_3x3:
-            diff = diff.flatten(start_dim=1)
-        else:
-            diff = diff.squeeze()
-
+    if conv:
+        diff = diff.flatten(start_dim=1)
 
     U, S, Vh = torch.linalg.svd(diff.float())
     U = U[:, :rank]
@@ -38,9 +33,9 @@ def extract_lora(diff, rank):
 
     U = U.clamp(low_val, hi_val)
     Vh = Vh.clamp(low_val, hi_val)
-    if conv2d:
-        U = U.reshape(out_dim, rank, 1, 1)
-        Vh = Vh.reshape(rank, in_dim, kernel_size[0], kernel_size[1])
+    if conv:
+        U = U.reshape(out_dim, rank, *([1] * len(kernel_size)))
+        Vh = Vh.reshape(rank, in_dim, *kernel_size)
     return (U, Vh)
 
 class LORAType(Enum):

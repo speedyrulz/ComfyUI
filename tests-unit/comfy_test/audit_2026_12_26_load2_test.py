@@ -1,4 +1,5 @@
 import json
+import math
 
 import pytest
 import torch
@@ -8,6 +9,7 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.lora  # noqa: E402
 import comfy.model_management  # noqa: E402
 import comfy.model_patcher  # noqa: E402
 import comfy.ops  # noqa: E402
@@ -155,3 +157,22 @@ def test_extract_lora_from_quantized_models_uses_real_weights(monkeypatch, fmt, 
         out = sd["diffusion_model.fc.lora_up.weight"].float() @ sd["diffusion_model.fc.lora_down.weight"].float()
     assert not isinstance(out, QuantizedTensor)
     assert (out - (w1 - w2)).abs().max() < 0.5 * (w1 - w2).abs().max()
+
+
+@pytest.mark.parametrize("kernel", [(1, 2, 2), (3,), (3, 3), (1, 1), (1, 1, 1)])
+def test_extract_lora_handles_conv_layers_of_any_rank(monkeypatch, kernel):
+    g = torch.Generator().manual_seed(0)
+    weight = (torch.randn(12, 2, generator=g) @ torch.randn(2, 3 * math.prod(kernel), generator=g)).reshape(12, 3, *kernel) * 0.01
+    model = torch.nn.Module()
+    model.diffusion_model = torch.nn.Module()
+    model.diffusion_model.conv = getattr(comfy.ops.disable_weight_init, f"Conv{len(kernel)}d")(3, 12, kernel, bias=False)
+    model.diffusion_model.conv.weight = torch.nn.Parameter(weight, requires_grad=False)
+    monkeypatch.setattr(comfy.model_management, "load_models_gpu", lambda models: None)
+    monkeypatch.setattr(nodes_lora_extract, "CLAMP_QUANTILE", 1.0)
+
+    sd = nodes_lora_extract.calc_lora_model(comfy.model_patcher.ModelPatcher(model, CPU, CPU), 2, "diffusion_model.", "diffusion_model.", {}, nodes_lora_extract.LORAType.STANDARD)
+    assert sd["diffusion_model.conv.lora_up.weight"].shape == (12, 2) + (1,) * len(kernel)
+    assert sd["diffusion_model.conv.lora_down.weight"].shape == (2, 3) + kernel
+    patches = comfy.lora.load_lora(sd, {"diffusion_model.conv": "diffusion_model.conv.weight"})
+    out = comfy.lora.calculate_weight([(1.0, patches["diffusion_model.conv.weight"], 1.0, None, None)], torch.zeros_like(weight), "conv")
+    assert (out - weight).abs().max() < 0.2 * weight.abs().max()
