@@ -153,3 +153,10 @@ async def test_prestartup_script_can_define_a_dataclass_with_postponed_annotatio
     main.execute_prestartup_script()
     assert "prestartup_script.py / threads: 4" in caplog.text
     assert "Traceback" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_error_in_comfy_entrypoint_is_logged_with_its_place(comfy_ui, caplog):
+    comfy_ui.add("v3", "from .helpers import nodes\ndef comfy_entrypoint():\n    return nodes()\n", helpers__py="def nodes():\n    return {}['nodes']\n")
+    await comfy_ui.start(lazy=False)
+    assert "helpers.py\", line 2" in caplog.text

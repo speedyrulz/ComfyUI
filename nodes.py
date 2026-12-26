@@ -2341,6 +2341,7 @@ async def load_custom_node(module_path: str, ignore=set(), module_parent="custom
                             NODE_DISPLAY_NAME_MAPPINGS[schema.node_id] = schema.display_name
                 return True
             except Exception as e:
+                logging.warning(traceback.format_exc())
                 logging.warning(f"Error while calling comfy_entrypoint in {module_path}: {e}")
                 return False
         else:
