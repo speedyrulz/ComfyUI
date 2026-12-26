@@ -432,3 +432,19 @@ def test_16_bit_grayscale_is_not_shown_or_saved_white(input_dir):
     for image, tolerance in ((rgb, 0), (masked, 0), (jpeg, 6), (webp, 6)):
         assert np.abs(np.asarray(image.convert("L"))[8].astype(int) - np.arange(256)).max() <= tolerance
     assert masked.getchannel("A").getextrema() == (128, 128)
+
+
+@pytest.mark.parametrize("value", [np.float32(0.5), {1, 2}, float("inf"), float("nan")], ids=["numpy", "set", "inf", "nan"])
+def test_node_with_a_value_json_cannot_hold_does_not_hide_the_others(register, value):
+    register("Good", lambda self: ())
+    register("Bad", lambda self: (), INPUT_TYPES=classmethod(lambda cls: {"required": {"v": ("FLOAT", {"default": value})}}))
+
+    async def use(client, prompt_server):
+        response = await client.get("/object_info")
+        return response.status, await response.text()
+
+    status, text = with_server(use)
+    assert status == 200
+    infos = json.loads(text, parse_constant=pytest.fail)
+    assert "Good" in infos and "EmptyImage" in infos
+    assert "Bad" not in infos

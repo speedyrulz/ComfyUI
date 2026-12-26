@@ -961,7 +961,17 @@ class PromptServer():
                         logging.error(f"[ERROR] An error occurred while retrieving information for the '{x}' node.")
                         logging.error(traceback.format_exc())
                 lazy_custom_nodes.update_object_info(out)
-                return web.json_response(out)
+                try:
+                    return web.json_response(text=json.dumps(out, allow_nan=False))
+                except (TypeError, ValueError):
+                    # One node with a value that JSON has no form for would hide all the others
+                    for x in list(out):
+                        try:
+                            json.dumps(out[x], allow_nan=False)
+                        except (TypeError, ValueError) as e:
+                            logging.error(f"[ERROR] The '{x}' node is left out, its definition is not valid JSON: {e}")
+                            del out[x]
+                    return web.json_response(out)
 
         @routes.get("/object_info/{node_class}")
         async def get_object_info_node(request):
