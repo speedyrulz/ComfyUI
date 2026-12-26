@@ -1,11 +1,12 @@
 import os
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 import folder_paths
-from app.assets import scanner_changes, seeder as seeder_module
+from app.assets import mode, scanner, scanner_changes, seeder as seeder_module
 from app.assets.database.models import Asset, AssetContent, AssetTag, Tag
 from app.assets.database.queries.records import RecordPageSpec, create_content, create_record, list_records_page
 from app.assets.database.queries.tags import list_tag_counts_for_filtered_assets, list_tags_with_usage
@@ -14,6 +15,7 @@ from app.assets.scanner_admission import _two_stat_admit
 from app.assets.seeder import ScanPhase, State, _AssetSeeder
 from app.assets.services import hash_mode_state
 from app.assets.services.snapshot_hash import snapshot_hash
+from app.database.db import create_session
 
 
 @pytest.fixture
@@ -180,3 +182,39 @@ def test_hash_queues_stop_at_a_cancel_and_finish_later(session, db_engine, hash_
     assert len(hashed) == 3
     assert all(content.hash for content in contents)
     assert hash_mode_state.read_stored_mode(session) == ("on" if queue == "transition" else "off")
+
+
+def test_scan_hashes_each_new_file_once(file_db, roots, monkeypatch):
+    mode.init(SimpleNamespace(enable_asset_hashing=True))
+    hashed = []
+
+    def count_hash(path):
+        hashed.append(os.path.basename(path))
+        return snapshot_hash(path)
+
+    monkeypatch.setattr(scanner, "snapshot_hash", count_hash)
+
+    def scan():
+        hashed.clear()
+        seeder = _AssetSeeder()
+        assert seeder.start(roots=("input",), compute_hashes=True)
+        assert seeder.wait(30)
+        assert seeder.get_status().errors == []
+        with create_session() as session:
+            rows = session.execute(select(Asset.id, AssetContent.is_missing, AssetContent.hash).join(AssetContent).order_by(Asset.name)).all()
+        return [tuple(row) for row in rows]
+
+    paths = [roots / "input" / name for name in ("a.txt", "b.txt")]
+    for path in paths:
+        path.write_text(path.name)
+    first = scan()
+    assert sorted(hashed) == ["a.txt", "b.txt"]
+    assert [(missing, bool(digest)) for _, missing, digest in first] == [(False, True), (False, True)]
+
+    # A returning file is still recognised by its hash.
+    paths[0].unlink()
+    assert [missing for _, missing, _ in scan()] == [True, False]
+    paths[0].write_text(paths[0].name)
+    os.utime(paths[0], (1, 1))
+    assert scan() == first
+    assert hashed == ["a.txt"]

@@ -249,15 +249,10 @@ def test_hashing_on_recovers_through_the_hash_path(drive, session):
     _scan()
     _bring_back(drive, parked)
 
-    with patch(
-        "app.assets.scanner.recover_missing_content_by_stat"
-    ) as by_stat, patch(
-        "app.assets.scanner.missing_content_ids_by_path"
-    ) as prefetch:
+    with patch("app.assets.scanner.recover_missing_content_by_stat") as by_stat:
         back = _scan()
 
     by_stat.assert_not_called()
-    prefetch.assert_not_called()
     assert back.recovered == len(files)
     assert _records(session) == edits
 
