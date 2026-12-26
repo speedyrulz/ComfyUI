@@ -333,6 +333,9 @@ async def _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, f
     elif max_len_input == 0:
         await process_inputs({})
     else:
+        for k, v in input_data_all.items():
+            if len(v) == 0:
+                raise ValueError(f"The list linked to '{k}' is empty, so this node has nothing to run on.")
         for i in range(max_len_input):
             input_dict = slice_dict(input_data_all, i)
             await process_inputs(input_dict, i)

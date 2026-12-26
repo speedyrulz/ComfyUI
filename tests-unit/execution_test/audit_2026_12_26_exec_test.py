@@ -357,3 +357,12 @@ def test_error_with_inf_and_nan_inputs_is_valid_json(register):
     history = run_worker({"a": ({"1": node("Numbers"), "2": node("Fail", v=["1", 0])}, ["2"])})
     json.dumps(history, allow_nan=False)
     assert get_job("a", [], [], history)["execution_error"]["current_inputs"] == {"v": [1, 2.5, "inf", "-inf", "nan"]}
+
+
+def test_node_fed_by_an_empty_list_says_so(register):
+    register("Empty", lambda self: ([],), returns=("INT",), OUTPUT_IS_LIST=(True,))
+    register("Out", lambda self, v, w: (), ["v", "w"], output=True)
+    history = run_worker({"a": ({"1": node("Empty"), "2": node("Out", v=5, w=["1", 0])}, ["2"])})
+    error = get_job("a", [], [], history)["execution_error"]
+    assert error["exception_message"].strip() == "The list linked to 'w' is empty, so this node has nothing to run on."
+    assert error["node_id"] == "2"
