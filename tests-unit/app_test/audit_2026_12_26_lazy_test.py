@@ -3,6 +3,8 @@ import sys
 import pytest
 
 import folder_paths
+from app import governance
+from comfy.cli_args import args
 from . import lazy_custom_nodes_test
 from .lazy_custom_nodes_test import NODE, sorted_listdir
 
@@ -58,3 +60,20 @@ async def test_dangling_link_does_not_make_deferred_packs_load(comfy_ui, monkeyp
     await comfy_ui.record_and_restart()
     assert comfy_ui.imports() == []
     assert comfy_ui.record("b_link")["startup_reason"] == "failed to import"
+
+
+@pytest.mark.asyncio
+async def test_pack_with_a_disabled_node_stays_deferred_after_use(comfy_ui, monkeypatch):
+    config = comfy_ui.root / "disabled.yaml"
+    config.write_text("disabled_nodes: [Unwanted]")
+    monkeypatch.setattr(args, "disabled_nodes_config", str(config))
+    comfy_ui.add("first", NODE.format(node="Unwanted") + "unwanted = NODE_CLASS_MAPPINGS\n", node="FirstNode")
+    init = comfy_ui.custom_nodes / "first" / "__init__.py"
+    init.write_text(init.read_text() + "NODE_CLASS_MAPPINGS.update(unwanted)\n")
+    for expected in ({}, {"FirstNode": "first"}, {"FirstNode": "first"}):
+        await comfy_ui.start()
+        governance.apply_disabled_nodes({"Unwanted"})
+        assert await comfy_ui.deferred() == expected
+        await comfy_ui.load("FirstNode")
+        info = await comfy_ui.object_info()
+        assert "FirstNode" in info and "Unwanted" not in info

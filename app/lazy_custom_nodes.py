@@ -347,7 +347,7 @@ class LazyCustomNodes:
         return success
 
     def has_recorded_names(self, record):
-        return record is None or all(dict.__contains__(nodes.NODE_CLASS_MAPPINGS, name) for name in record["names"])
+        return record is None or all(dict.__contains__(nodes.NODE_CLASS_MAPPINGS, name) for name in record["names"] if name not in self.disabled)
 
     def matches_record(self, module_path, record):
         return self.has_recorded_names(record) and registered_names(module_path) <= set(record["names"])
