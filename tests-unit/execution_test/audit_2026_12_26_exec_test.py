@@ -17,6 +17,7 @@ if not torch.cuda.is_available():
     args.cpu = True
 
 import comfy.model_management  # noqa: E402
+import comfy_extras.nodes_loop as nodes_loop  # noqa: E402
 import execution  # noqa: E402
 import folder_paths  # noqa: E402
 import main  # noqa: E402
@@ -366,3 +367,23 @@ def test_node_fed_by_an_empty_list_says_so(register):
     error = get_job("a", [], [], history)["execution_error"]
     assert error["exception_message"].strip() == "The list linked to 'w' is empty, so this node has nothing to run on."
     assert error["node_id"] == "2"
+
+
+@pytest.mark.parametrize("linked", [False, True])
+@pytest.mark.parametrize("accumulate, expected", [(False, [3]), (True, [0, 1, 2, 3])])
+def test_end_loop_accumulate_can_be_linked(register, monkeypatch, linked, accumulate, expected):
+    for name, node_class in nodes_loop.NODE_CLASS_MAPPINGS.items():
+        monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, name, node_class)
+    monkeypatch.setattr(nodes_loop, "PromptServer", MagicMock())
+    got = []
+    register("Switch", lambda self: (accumulate,), returns=("BOOLEAN",))
+    register("Out", lambda self, v: got.append(v) or (), ["v"], output=True)
+    prompt = {
+        "start": node("StartLoop", mode="simple", **{"mode.num_iterations": 4}, cache_iterations=False),
+        "switch": node("Switch"),
+        "end": node("EndLoop", output_value=["start", 0], accumulate=["switch", 0] if linked else accumulate),
+        "out": node("Out", v=["end", 0]),
+    }
+    assert asyncio.run(execution.validate_prompt("a", prompt, None))[0]
+    assert run_worker({"a": (prompt, ["out"])})["a"]["status"]["completed"]
+    assert got == expected

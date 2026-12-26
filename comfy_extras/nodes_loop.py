@@ -399,6 +399,8 @@ class EndLoop(io.ComfyNode):
     @classmethod
     def execute(cls, accumulate, **kwargs):
         outputs = cls.hidden.execution_list.get_external_block_result(cls.hidden.unique_id)
+        if not accumulate[0]: # a linked value is only known here, so the loop kept every iteration
+            outputs = outputs[-1:]
         return io.NodeOutput([value for output in outputs for value in output])
 
 
