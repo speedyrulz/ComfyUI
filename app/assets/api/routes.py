@@ -77,6 +77,8 @@ from app.database.db import create_session
 ROUTES = web.RouteTableDef()
 USER_MANAGER: user_manager.UserManager | None = None
 _ASSETS_ENABLED = False
+# One upload is hashed and stored at a time: two of the same bytes share one destination file.
+_UPLOAD_LOCK = asyncio.Lock()
 SYSTEM_TAGS = frozenset({"missing", "preview"})
 _CURSOR_SORT_FIELDS: tuple[RecordSortField, ...] = (
     "created_at",
@@ -745,16 +747,18 @@ async def upload_asset(request: web.Request) -> web.Response:
                     404, "ASSET_NOT_FOUND", f"Asset content {spec.hash} does not exist"
                 )
         elif parsed.tmp_path and os.path.exists(parsed.tmp_path):
-            result = upload_from_temp_path(
-                temp_path=parsed.tmp_path,
-                name=spec.name,
-                tags=spec.tags,
-                user_metadata=spec.user_metadata or {},
-                client_filename=parsed.file_client_name,
-                expected_hash=spec.hash,
-                mime_type=spec.mime_type,
-                preview_id=spec.preview_id,
-            )
+            async with _UPLOAD_LOCK:
+                result = await asyncio.to_thread(
+                    upload_from_temp_path,
+                    temp_path=parsed.tmp_path,
+                    name=spec.name,
+                    tags=spec.tags,
+                    user_metadata=spec.user_metadata or {},
+                    client_filename=parsed.file_client_name,
+                    expected_hash=spec.hash,
+                    mime_type=spec.mime_type,
+                    preview_id=spec.preview_id,
+                )
         else:
             return _build_error_response(
                 400,

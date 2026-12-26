@@ -1,9 +1,11 @@
+import asyncio
 import os
+import threading
 from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from aiohttp import web
+from aiohttp import FormData, web
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
@@ -17,7 +19,7 @@ from app.assets.lifecycle import wipe_temp_db_rows
 from app.assets.scanner_admission import _two_stat_admit
 from app.assets.seeder import ScanPhase, State, _AssetSeeder
 from app.assets.services import hash_mode_state
-from app.assets.services.ingest import register_executed_output
+from app.assets.services.ingest import register_executed_output, upload_from_temp_path
 from app.assets.services.snapshot_hash import snapshot_hash
 from app.database.db import create_session
 
@@ -251,8 +253,10 @@ def test_output_listed_by_a_scan_before_its_registration_keeps_one_record(file_d
 
 
 @pytest_asyncio.fixture
-async def assets_client(aiohttp_client, file_db, monkeypatch):
+async def assets_client(aiohttp_client, file_db, roots, monkeypatch):
     monkeypatch.setattr(routes, "_ASSETS_ENABLED", True)
+    monkeypatch.setattr(routes, "USER_MANAGER", SimpleNamespace(get_request_user_id=lambda request: "default"))
+    monkeypatch.setattr(folder_paths, "get_temp_directory", lambda: str(roots / "temp"))
     app = web.Application()
     app.add_routes(routes.ROUTES)
     return await aiohttp_client(app)
@@ -274,3 +278,29 @@ async def test_names_too_long_for_a_cursor_are_refused(assets_client, monkeypatc
     listed = await assets_client.get("/api/assets?sort=name&order=desc&limit=1")
     assert listed.status == 200
     assert (await listed.json())["next_cursor"]
+
+
+@pytest.mark.asyncio
+async def test_other_requests_are_answered_while_an_upload_is_stored(assets_client, roots, monkeypatch):
+    storing, answered = threading.Event(), threading.Event()
+    waited = []
+
+    def upload(**kwargs):
+        storing.set()
+        waited.append(answered.wait(5))
+        return upload_from_temp_path(**kwargs)
+
+    monkeypatch.setattr(routes, "upload_from_temp_path", upload)
+    form = FormData({"tags": "input"})
+    form.add_field("file", b"content", filename="a.txt")
+
+    async def list_while_storing():
+        await asyncio.to_thread(storing.wait, 5)
+        assert (await assets_client.get("/api/assets")).status == 200
+        answered.set()
+
+    uploaded, _ = await asyncio.gather(assets_client.post("/api/assets", data=form), list_while_storing())
+
+    assert uploaded.status == 201
+    assert waited == [True]
+    assert [path.read_bytes() for path in (roots / "input").iterdir()] == [b"content"]
