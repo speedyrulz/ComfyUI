@@ -63,3 +63,9 @@ def test_still_mask_with_latent_height_equal_to_frame_count():
     _, _, windows = run_windows({"mask": torch.ones(1, 20, 6)})
     for frames, reached in windows:
         assert reached == frames
+
+
+@pytest.mark.parametrize("frames", [31, 45, 61])
+def test_overlap_linear_with_short_last_batched_window(frames):
+    x, out, _ = run_windows({"mask": torch.ones(1, 20, 6)}, "batched", "overlap-linear", frames=frames, length=21, overlap=7)
+    assert torch.allclose(out, x)

@@ -1085,6 +1085,7 @@ def create_weights_pyramid(length: int, **kwargs) -> list[float]:
 def create_weights_overlap_linear(length: int, full_length: int, idxs: list[int], context_overlap: int, **kwargs):
     # based on code in Kijai's WanVideoWrapper: https://github.com/kijai/ComfyUI-WanVideoWrapper/blob/dbb2523b37e4ccdf45127e5ae33e31362f755c8e/nodes.py#L1302
     # only expected overlap is given different weights
+    context_overlap = min(context_overlap, length)  # the last batched window can be shorter than the overlap
     weights_torch = torch.ones((length))
     # blend left-side on all except first window
     if min(idxs) > 0:
