@@ -291,3 +291,15 @@ def test_openai_chat_tells_why_there_is_no_answer(monkeypatch, answer, message):
     with pytest.raises(ValueError) as error:
         asyncio.run(nodes_openai.OpenAIChatNodeV2.execute(model))
     assert str(error.value) == message
+
+
+def test_error_page_that_is_not_utf8_is_retried(monkeypatch):
+    pages = [web.Response(status=502, body="<h1>Passerelle indisponible, r\xe9essayez</h1>".encode("latin-1"), content_type="text/html")]
+
+    async def handler(request):
+        return pages.pop() if pages else web.json_response({"ok": True})
+
+    def request():
+        return client.sync_op_raw(NODE, client.ApiEndpoint("/x"), max_retries=1, retry_delay=0)
+
+    assert with_server(monkeypatch, handler, request) == {"ok": True}

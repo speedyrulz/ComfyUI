@@ -1100,8 +1100,8 @@ async def _request_base(cfg: _RequestConfig, expect_binary: bool):
                 if resp.status >= 400:
                     try:
                         body = await resp.json()
-                    except (ContentTypeError, json.JSONDecodeError):
-                        body = await resp.text()
+                    except (ContentTypeError, ValueError):  # not JSON, or not UTF-8
+                        body = await resp.text(errors="replace")
                     error_type = resp.headers.get(_ERROR_TYPE_HEADER) or (body.get("error_type") if isinstance(body, dict) else "")
                     error_type = error_type.strip().lower() if isinstance(error_type, str) else ""
                     if keyed and resp.status == 409 and error_type in _IDEMPOTENCY_TERMINAL:
