@@ -109,6 +109,7 @@ def lazycache_predict_noise_wrapper(executor, *args, **kwargs):
     timestep: float = args[1]
     model_options: dict[str] = args[2]
     easycache: LazyCacheHolder = model_options["transformer_options"]["easycache"]
+    easycache.total_steps += 1
     if easycache.is_past_end_timestep(timestep):
         return executor(*args, **kwargs)
     x: torch.Tensor = args[0][:, :easycache.output_channels]
@@ -198,7 +199,7 @@ def easycache_sample_wrapper(executor, *args, **kwargs):
         if easycache.verbose:
             logging.info(f"{easycache.name} [verbose] - output_change_rates {len(output_change_rates)}: {output_change_rates}")
             logging.info(f"{easycache.name} [verbose] - approx_output_change_rates {len(approx_output_change_rates)}: {approx_output_change_rates}")
-        total_steps = len(args[3])-1
+        total_steps = easycache.total_steps
         # catch division by zero for log statement; sucks to crash after all sampling is done
         try:
             speedup = total_steps/(total_steps-easycache.total_steps_skipped)
@@ -244,6 +245,8 @@ class EasyCacheHolder:
         self.passes = {}
         self.output_change_rates = []
         self.approx_output_change_rates = []
+        # model evaluations, some samplers make more than one per sigma
+        self.total_steps = 0
         self.total_steps_skipped = 0
         # how to deal with mismatched dims
         self.allow_mismatch = True
@@ -299,6 +302,7 @@ class EasyCacheHolder:
         return keys
 
     def begin_step(self):
+        self.total_steps += 1
         self.skip_current_step = False
         # keys missing from the last model evaluation (shifting context windows, dropped conds) are not reused again
         self.uuid_cache_diffs = {k: d for k, d in self.uuid_cache_diffs.items() if k[2] < self.passes.get(k[:2], 0)}
@@ -455,6 +459,8 @@ class LazyCacheHolder:
         self.cache_diff: torch.Tensor = None
         self.output_change_rates = []
         self.approx_output_change_rates = []
+        # model evaluations, some samplers make more than one per sigma
+        self.total_steps = 0
         self.total_steps_skipped = 0
         self.state_metadata = None
         self.output_channels = output_channels

@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 import torch
 
@@ -151,6 +153,15 @@ def run_holder(holder, xs):
 def test_latent_size_may_change_on_consecutive_steps(holder):
     xs = [torch.full((1, 4, 16, width), 1.0 - step / 50) for step, width in enumerate([16, 16, 24, 32, 32, 32, 32, 32])]
     assert run_holder(holder(0.5, 0.0, 1.0, 8, False, output_channels=4), xs) == [0, 1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("node", [easy, lazy])
+def test_logged_speedup_counts_model_evaluations(wan, node, caplog):
+    with caplog.at_level(logging.INFO):
+        _, runs = count_model_runs(wan, lambda: sample(node(wan, 0.6), latent(), sampler="heun"))
+    line = [r.getMessage() for r in caplog.records if "skipped" in r.getMessage()][-1]
+    assert runs < 23
+    assert line.endswith(f"skipped {23 - runs}/23 steps ({23 / runs:.2f}x speedup).")
 
 
 @pytest.mark.parametrize("first, last", [(easy, lazy), (lazy, easy), (easy, easy)])
