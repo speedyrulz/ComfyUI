@@ -424,10 +424,11 @@ class UserManager():
                 if not overwrite and os.path.exists(path):
                     return web.Response(status=409, text="File already exists")
 
-                dir_name = os.path.dirname(path)
-                fd, tmp_path = tempfile.mkstemp(dir=dir_name)
+                # Not mkstemp: its files are always private to the server's account (0600).
+                tmp_path = os.path.join(os.path.dirname(path), f".{uuid.uuid4().hex}.tmp")
+                tmp_file = open(tmp_path, "xb")
                 try:
-                    with os.fdopen(fd, "wb") as f:
+                    with tmp_file as f:
                         f.write(body)
                     os.replace(tmp_path, path)
                 except:

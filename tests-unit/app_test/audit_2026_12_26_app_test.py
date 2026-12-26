@@ -1,3 +1,5 @@
+import os
+import stat
 from urllib.parse import quote
 
 import pytest
@@ -41,3 +43,23 @@ async def test_userdata_names_are_decoded_once(user_client, tmp_path, name):
     assert [entry["name"] for entry in listed] == [name]
     assert (await client.get(userdata_url("%2e%2e/%2e%2e/x.json"))).status == 404
     assert (await client.get(userdata_url("../../x.json"))).status == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name == "nt", reason="no POSIX file modes")
+async def test_saved_userdata_gets_the_default_file_mode(user_client, tmp_path):
+    client = await user_client()
+    folder = tmp_path / "default"
+    folder.mkdir()
+    (folder / "plain.json").write_text("{}")
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}")
+    (folder / "link.json").symlink_to(outside)
+
+    for name in ("plain.json", "new.json", "link.json"):
+        assert (await client.post(userdata_url(name), data=b"[]")).status == 200
+        assert (folder / name).read_bytes() == b"[]"
+        assert stat.S_IMODE((folder / name).lstat().st_mode) == stat.S_IMODE(outside.stat().st_mode)
+
+    assert outside.read_text() == "{}"  # a save does not write through a link
+    assert sorted(os.listdir(folder)) == ["link.json", "new.json", "plain.json"]
