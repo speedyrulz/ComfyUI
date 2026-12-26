@@ -496,7 +496,11 @@ class UserManager():
             overwrite = request.query.get("overwrite", 'true') != "false"
             full_info = request.query.get('full_info', 'false').lower() == "true"
 
-            if not overwrite and os.path.exists(dest):
+            # On a case-insensitive file system, a rename that only changes the case finds its own source at dest.
+            # lstat, because moving a symlink onto its target would lose the target.
+            if not overwrite and os.path.exists(dest) and not (
+                source.lower() == dest.lower() and os.path.samestat(os.lstat(source), os.lstat(dest))
+            ):
                 return web.Response(status=409, text="File already exists")
 
             logging.info(f"moving '{source}' -> '{dest}'")

@@ -63,3 +63,36 @@ async def test_saved_userdata_gets_the_default_file_mode(user_client, tmp_path):
 
     assert outside.read_text() == "{}"  # a save does not write through a link
     assert sorted(os.listdir(folder)) == ["link.json", "new.json", "plain.json"]
+
+
+@pytest.mark.asyncio
+async def test_rename_that_only_changes_the_case(user_client, tmp_path):
+    client = await user_client()
+    folder = tmp_path / "default"
+    folder.mkdir()
+    (folder / "flow.json").write_text("flow")
+    if not (folder / "Flow.json").exists():  # a case-sensitive file system: a hard link answers the same checks
+        os.link(folder / "flow.json", folder / "Flow.json")
+
+    assert (await client.post(userdata_url("flow.json", "Flow.json", query="?overwrite=false"))).status == 200
+    assert (folder / "Flow.json").read_text() == "flow"
+
+
+@pytest.mark.asyncio
+async def test_rename_does_not_replace_another_file(user_client, tmp_path):
+    client = await user_client()
+    folder = tmp_path / "default"
+    folder.mkdir()
+    (folder / "a.json").write_text("a")
+    (folder / "b.json").write_text("b")
+    names = [("a.json", "b.json")]
+    if not (folder / "A.json").exists():
+        (folder / "A.json").write_text("A")
+        (folder / "LINK.json").write_text("target")
+        (folder / "link.json").symlink_to(folder / "LINK.json")
+        names += [("a.json", "A.json"), ("link.json", "LINK.json")]
+
+    for source, dest in names:
+        content = (folder / dest).read_text()
+        assert (await client.post(userdata_url(source, dest, query="?overwrite=false"))).status == 409
+        assert (folder / dest).read_text() == content
