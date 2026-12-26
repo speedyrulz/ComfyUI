@@ -8,6 +8,7 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.ldm.trellis2.vae  # noqa: E402
 import comfy.model_patcher  # noqa: E402
 import comfy.nested_tensor  # noqa: E402
 import comfy.sample  # noqa: E402
@@ -207,3 +208,11 @@ def test_pose_branch_cache_selects_any_slot():
     assert cache.select(keys[1])
     assert cache.slot is slots[1]
     assert [id(s) for s in cache.slots] == [id(slots[i]) for i in (0, 2, 1)]
+
+
+def test_trellis2_spatial2channel_keeps_batch_index_at_2048():
+    coords = torch.tensor([[b, x, x, x] for b in range(8) for x in (0, 1024, 2047)], dtype=torch.int32)
+    x = comfy.ldm.trellis2.vae.SparseTensor(torch.arange(24.0)[:, None], coords)
+    out = comfy.ldm.trellis2.vae.SparseSpatial2Channel(2)(x)
+    assert out.coords.dtype == torch.int32
+    assert out.coords.tolist() == torch.cat([coords[:, :1], coords[:, 1:] // 2], dim=1).tolist()
