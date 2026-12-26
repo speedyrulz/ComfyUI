@@ -15,7 +15,7 @@ from comfy_extras import nodes_easycache as ne  # noqa: E402
 from comfy_extras.nodes_context_windows import ContextWindowsManualNode, WanContextWindowsManualNode  # noqa: E402
 from comfy_extras.nodes_model_advanced import ModelSamplingSD3  # noqa: E402
 from comfy_extras.nodes_slg import SkipLayerGuidanceDiT  # noqa: E402
-from nodes import ConditioningCombine, ConditioningSetArea  # noqa: E402
+from nodes import ConditioningCombine, ConditioningSetArea, ConditioningSetTimestepRange  # noqa: E402
 
 CPU = torch.device("cpu")
 WAN = dict(image_model="wan2.1", model_type="t2v", dim=48, ffn_dim=96, num_heads=2, num_layers=2, patch_size=(1, 2, 2), freq_dim=32,
@@ -57,6 +57,10 @@ def easy(patcher, threshold=0.3):
 
 def lazy(patcher, threshold=0.3):
     return ne.LazyCacheNode.execute(patcher, threshold, 0.1, 0.95, False).result[0]
+
+
+def forecast(patcher, threshold=0.3):
+    return ne.ForecastCacheNode.execute(patcher, threshold, 0.1, 0.9, 2).result[0]
 
 
 def windows(patcher, **kwargs):
@@ -167,3 +171,11 @@ def test_logged_speedup_counts_model_evaluations(wan, node, caplog):
 @pytest.mark.parametrize("first, last", [(easy, lazy), (lazy, easy), (easy, easy)])
 def test_last_cache_node_replaces_an_earlier_one(wan, first, last):
     assert torch.equal(sample(last(first(wan)), latent()), sample(last(wan), latent()))
+
+
+def test_forecast_cache_follows_another_cond_when_the_first_one_ends(wan):
+    set_range = ConditioningSetTimestepRange().set_range
+    negative = ConditioningCombine().combine(set_range(cond(2), 0.0, 0.1)[0], set_range(cond(3), 0.1, 1.0)[0])[0]
+    _, runs = count_model_runs(wan, lambda: sample(forecast(wan), latent(), steps=16))
+    _, ranged_runs = count_model_runs(wan, lambda: sample(forecast(wan), latent(), negative=negative, steps=16))
+    assert ranged_runs == runs < 12

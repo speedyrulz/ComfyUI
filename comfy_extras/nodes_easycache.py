@@ -681,8 +681,9 @@ class ForecastCacheHolder:
         return self.decided[i]
 
     def update_rate(self, keys):
-        if self.ref_key is None:
+        if self.ref_key not in self.history:  # not picked yet, or its cond is gone (timestep range)
             self.ref_key = keys[0]
+            self.rate = None
         hist = self.history.get(self.ref_key, [])
         if self.ref_key in keys and len(hist) >= 2:
             (_, d1, x1), (_, d2, x2) = hist[-2:]
