@@ -126,9 +126,9 @@ class LokrDiff(WeightAdapterTrainBase):
             # Reshape input for grouped application: [B * uq, C_in // uq, *spatial]
             h_in_group = x.reshape(B * uq, -1, *spatial)
 
-            # Ensure w2 has conv dims
+            # Ensure w2 has conv dims, w2_a @ w2_b has a flattened kernel
             if w2.dim() == 2:
-                w2 = w2.view(*w2.shape, *([1] * conv_dim))
+                w2 = w2.view(w2.shape[0], -1, *self.kernel_size)
 
             # Apply w2 path with stride/padding
             hb = conv_fn(h_in_group, w2, **kw_dict)
@@ -427,13 +427,16 @@ class LoKrAdapter(WeightAdapterBase):
             b = w2_a.to(dtype=x.dtype)
             if is_conv:
                 if tucker:
-                    # Tucker: a, b get 1s appended (kernel is in t2)
+                    # Tucker: a, b get 1s appended (kernel is in t2), w2_a is [rank, out_k]
                     if a.dim() == 2:
                         a = a.view(*a.shape, *([1] * conv_dim))
                     if b.dim() == 2:
+                        b = b.t()
                         b = b.view(*b.shape, *([1] * conv_dim))
                 else:
-                    # Non-tucker conv: b may need 1s appended
+                    # Non-tucker conv: a has a flattened kernel, b may need 1s appended
+                    if a.dim() == 2:
+                        a = a.view(a.shape[0], -1, *self.kernel_size)
                     if b.dim() == 2:
                         b = b.view(*b.shape, *([1] * conv_dim))
 
