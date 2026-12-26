@@ -1,11 +1,13 @@
 import os
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, select
 
-from app.assets.database.models import Tag
+import folder_paths
+from app.assets.database.models import Asset, AssetContent, AssetTag, Tag
 from app.assets.database.queries.records import RecordPageSpec, create_content, create_record, list_records_page
 from app.assets.database.queries.tags import list_tag_counts_for_filtered_assets, list_tags_with_usage
+from app.assets.lifecycle import wipe_temp_db_rows
 
 
 @pytest.fixture
@@ -53,3 +55,38 @@ def test_tag_and_total_counts_skip_the_content_table(session, statements):
     assert sorted(tag_map.values()) == [["input"], ["output"], ["output"]]
     assert total == 4
     assert len([statement for statement in statements if "asset_contents" in statement]) == 1  # the page itself
+
+
+def test_temp_wipe_deletes_in_bulk(session, statements, roots, monkeypatch):
+    monkeypatch.setattr(folder_paths, "get_temp_directory", lambda: str(roots / "temp"))
+    (preview_file := roots / "previews" / "p.webp").write_bytes(b"p")
+    preview, = add_record(session, preview_file, ["preview"])
+    kept, linked = (add_record(session, roots / "output" / name, ["output"])[0] for name in ("kept.png", "linked.png"))
+
+    def wipe(count):
+        temp = [add_record(session, roots / "temp" / f"{i}.png", ["temp"], records=2)[0] for i in range(count)]
+        for record_id in temp:
+            session.get(Asset, record_id).preview_id = preview
+        session.get(Asset, linked).preview_id = temp[0]
+        session.commit()
+        statements.clear()
+        result = wipe_temp_db_rows(session)
+        session.commit()
+        session.expire_all()
+        return result, len(statements)
+
+    session.get(Asset, kept).preview_id = preview
+    (first, few), (second, many) = wipe(1), wipe(20)
+
+    assert (first, second) == ((2, 1), (40, 20))
+    assert many == few
+    assert set(session.scalars(select(Asset.id))) == {preview, kept, linked}
+    assert session.get(Asset, linked).preview_id is None
+    assert len(session.scalars(select(AssetContent)).all()) == 3
+    assert set(session.scalars(select(AssetTag.tag_name))) == {"output", "preview"}
+    assert preview_file.exists()
+
+    session.get(Asset, kept).preview_id = None
+    wipe(1)
+    assert session.get(Asset, preview) is None
+    assert not preview_file.exists()
