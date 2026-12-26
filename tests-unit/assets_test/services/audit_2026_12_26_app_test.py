@@ -9,6 +9,7 @@ from app.assets.database.queries.records import RecordPageSpec, create_content, 
 from app.assets.database.queries.tags import list_tag_counts_for_filtered_assets, list_tags_with_usage
 from app.assets.lifecycle import wipe_temp_db_rows
 from app.assets.scanner_admission import _two_stat_admit
+from app.assets.seeder import ScanPhase, State, _AssetSeeder
 
 
 @pytest.fixture
@@ -109,3 +110,19 @@ def test_file_unreadable_at_the_second_stat_only_skips_itself(tmp_path, monkeypa
     monkeypatch.setattr(os, "stat", stat)
 
     assert _two_stat_admit(candidates) == ([str(good)], [])
+
+
+def test_shutdown_leaves_the_queued_scan_alone(monkeypatch):
+    seeder = _AssetSeeder()
+
+    def scan_until_cancelled(roots):
+        seeder._cancel_event.wait(5)
+        return 0, 0, 0
+
+    monkeypatch.setattr(seeder, "_run_fast_phase", scan_until_cancelled)
+    assert seeder.start(roots=("input",), phase=ScanPhase.FAST)
+    assert not seeder.enqueue_scan(roots=("output",), phase=ScanPhase.FAST)
+
+    assert seeder.shutdown()
+
+    assert seeder.get_status().state is State.IDLE
