@@ -12,6 +12,7 @@ import comfy.model_patcher  # noqa: E402
 import comfy.nested_tensor  # noqa: E402
 import comfy.sample  # noqa: E402
 import comfy.supported_models  # noqa: E402
+from comfy.ldm.wan.model_animate2 import PoseBranchCache  # noqa: E402
 from comfy_extras import nodes_easycache as ne  # noqa: E402
 from comfy_extras.nodes_context_windows import ContextWindowsManualNode, WanContextWindowsManualNode  # noqa: E402
 from comfy_extras.nodes_model_advanced import ModelSamplingSD3  # noqa: E402
@@ -195,3 +196,14 @@ def test_cache_nodes_run_triposplat(node):
     assert len(runs) - 12 <= 9
     for a, b in zip(out.unbind(), ref.unbind()):
         assert a.shape == b.shape and relative_error(a, b) < 0.2
+
+
+def test_pose_branch_cache_selects_any_slot():
+    cache = PoseBranchCache()
+    keys = [torch.zeros(1, 4), torch.ones(1, 6), torch.full((1, 6), 2.0)]
+    for key in keys:
+        assert not cache.select(key)
+    slots = list(cache.slots)
+    assert cache.select(keys[1])
+    assert cache.slot is slots[1]
+    assert [id(s) for s in cache.slots] == [id(slots[i]) for i in (0, 2, 1)]
