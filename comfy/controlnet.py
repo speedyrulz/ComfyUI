@@ -297,6 +297,8 @@ class ControlNet(ControlBase):
                 self.cond_hint = torch.cat([self.cond_hint] + to_concat, dim=1)
 
             self.cond_hint = self.cond_hint.to(device=x_noisy.device, dtype=dtype)
+            # also when the batch sizes match: the images belong to the latents, not to the cond passes
+            self.cond_hint = broadcast_image_to(self.cond_hint, x_noisy.shape[0], batched_number)
         if x_noisy.shape[0] != self.cond_hint.shape[0]:
             self.cond_hint = broadcast_image_to(self.cond_hint, x_noisy.shape[0], batched_number)
 
@@ -931,6 +933,7 @@ class T2IAdapter(ControlBase):
             self.cond_hint = comfy.utils.common_upscale(self.cond_hint_original, width, height, self.upscale_algorithm, "center").float().to(self.device)
             if self.channels_in == 1 and self.cond_hint.shape[1] > 1:
                 self.cond_hint = torch.mean(self.cond_hint, 1, keepdim=True)
+            self.cond_hint = broadcast_image_to(self.cond_hint, x_noisy.shape[0], batched_number)
         if x_noisy.shape[0] != self.cond_hint.shape[0]:
             hint_batch = self.cond_hint.shape[0]
             self.cond_hint = broadcast_image_to(self.cond_hint, x_noisy.shape[0], batched_number)

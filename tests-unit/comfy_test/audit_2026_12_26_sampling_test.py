@@ -9,6 +9,7 @@ if not torch.cuda.is_available():
     cli_args.cpu = True
 
 import comfy.context_windows as cw  # noqa: E402
+import comfy.controlnet  # noqa: E402
 import comfy.samplers  # noqa: E402
 
 CPU = torch.device("cpu")
@@ -69,3 +70,41 @@ def test_still_mask_with_latent_height_equal_to_frame_count():
 def test_overlap_linear_with_short_last_batched_window(frames):
     x, out, _ = run_windows({"mask": torch.ones(1, 20, 6)}, "batched", "overlap-linear", frames=frames, length=21, overlap=7)
     assert torch.allclose(out, x)
+
+
+class HintRecorder(torch.nn.Module):
+    dtype = torch.float32
+    unshuffle_amount = 16
+
+    def __init__(self):
+        super().__init__()
+        self.hints = []
+
+    def forward(self, x, hint=None, **kwargs):
+        self.hints.append(x if hint is None else hint)
+        return {"input": [self.hints[-1].clone()], "middle": [], "output": []}
+
+
+def make_control(kind, images, size=64):
+    hint = torch.arange(1.0, images + 1).reshape(-1, 1, 1, 1).expand(images, 3, size, size)
+    model = HintRecorder()
+    if kind == "t2i":
+        control = comfy.controlnet.T2IAdapter(model, 3, 8, "nearest-exact", device=CPU)
+    else:
+        control = comfy.controlnet.ControlNet(model, load_device=CPU, extra_conds=[])
+        control.model_sampling_current = SimpleNamespace(timestep=lambda t: t, calculate_input=lambda t, x: x)
+    return control.set_cond_hint(hint), model
+
+
+def get_control(control, batch, passes, size=8):
+    return control.get_control(torch.zeros(batch, 4, size, size), torch.ones(batch), {"c_crossattn": torch.zeros(batch, 1, 1)}, passes, {})
+
+
+@pytest.mark.parametrize("kind", ["controlnet", "t2i"])
+@pytest.mark.parametrize("latents, images", [(1, 1), (1, 2), (1, 3), (1, 5), (2, 1), (2, 2), (2, 3), (2, 4), (3, 2), (3, 6)])
+def test_every_cond_pass_gets_the_same_control_images(kind, latents, images):
+    control, model = make_control(kind, images)
+    for _ in range(2):
+        get_control(control, latents * 2, 2)
+    expected = [float(i % images + 1) for i in range(latents)] * 2
+    assert model.hints[-1].expand(latents * 2, -1, -1, -1)[:, 0, 0, 0].tolist() == expected
