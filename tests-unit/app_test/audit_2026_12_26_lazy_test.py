@@ -160,3 +160,19 @@ async def test_error_in_comfy_entrypoint_is_logged_with_its_place(comfy_ui, capl
     comfy_ui.add("v3", "from .helpers import nodes\ndef comfy_entrypoint():\n    return nodes()\n", helpers__py="def nodes():\n    return {}['nodes']\n")
     await comfy_ui.start(lazy=False)
     assert "helpers.py\", line 2" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_web_folder_of_a_pyproject_without_a_name(comfy_ui, caplog):
+    for name, project in (("noname", ""), ("badtype", "[project]\nversion = 1.0\n")):
+        pack = comfy_ui.add(name, node=name, pyproject__toml=project + '[tool.comfy]\nweb = "js"\n')
+        (pack / "js").mkdir()
+        (pack / "js" / "x.js").write_text("")
+    await comfy_ui.start(lazy=False)
+
+    extensions = await (await comfy_ui.client.get("/api/extensions")).json()
+    core = next(path for path in extensions if path.startswith("/extensions/core/"))
+    assert "/extensions/noname/x.js" in extensions
+    for path in ("/extensions/noname/x.js", core):
+        assert (await comfy_ui.client.get(path)).status == 200
+    assert f"Unable to parse the pyproject.toml of {comfy_ui.custom_nodes / 'badtype'}: 1 validation error" in caplog.text

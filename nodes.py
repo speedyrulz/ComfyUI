@@ -2288,13 +2288,15 @@ async def load_custom_node(module_path: str, ignore=set(), module_parent="custom
                 web_dir_path = os.path.join(module_path, web_dir_name)
 
                 if os.path.isdir(web_dir_path):
-                    project_name = project_config.project.name
+                    project_name = project_config.project.name or module_name
 
                     EXTENSION_WEB_DIRS[project_name] = web_dir_path
 
                     logging.info("Automatically register web folder {} for {}".format(web_dir_name, project_name))
-        except Exception as e:
+        except ImportError as e:
             logging.warning(f"Unable to parse pyproject.toml due to lack dependency pydantic-settings, please run 'pip install -r requirements.txt': {e}")
+        except Exception as e:
+            logging.warning(f"Unable to parse the pyproject.toml of {module_path}: {e}")
 
         if hasattr(module, "WEB_DIRECTORY") and getattr(module, "WEB_DIRECTORY") is not None:
             web_dir = os.path.abspath(os.path.join(module_dir, getattr(module, "WEB_DIRECTORY")))
