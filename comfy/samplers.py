@@ -656,6 +656,9 @@ class KSamplerX0Inpaint:
 
 def simple_scheduler(model_sampling, steps):
     s = model_sampling
+    if steps > len(s.sigmas):  # low denoise: interpolate, picking stored sigmas would repeat them and samplers divide by the step size
+        pos = numpy.linspace(len(s.sigmas) - 1, 0, steps)
+        return torch.FloatTensor(numpy.interp(pos, numpy.arange(len(s.sigmas)), s.sigmas.cpu().numpy()).tolist() + [0.0])
     sigs = []
     ss = len(s.sigmas) / steps
     for x in range(steps):

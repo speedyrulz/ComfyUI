@@ -10,6 +10,7 @@ if not torch.cuda.is_available():
 
 import comfy.context_windows as cw  # noqa: E402
 import comfy.controlnet  # noqa: E402
+import comfy.model_sampling as ms  # noqa: E402
 import comfy.samplers  # noqa: E402
 
 CPU = torch.device("cpu")
@@ -129,3 +130,19 @@ def test_dpm_single_step_to_zero_denoises(sampler):
                                                             extra_args={}, callback=lambda d: steps.append(d["i"]), disable=True)
     assert torch.allclose(out, torch.full_like(out, 0.7), atol=1e-5)
     assert steps == [0]
+
+
+@pytest.mark.parametrize("steps", [1001, 1500, 2000])
+def test_simple_scheduler_has_no_repeats_above_stored_sigmas(steps):
+    model_sampling = ms.ModelSamplingDiscrete()
+    sigmas = comfy.samplers.simple_scheduler(model_sampling, steps)
+    assert len(sigmas) == steps + 1
+    assert (sigmas[:-1] > sigmas[1:]).all()
+    assert sigmas[0] == model_sampling.sigma_max and sigmas[-2] == model_sampling.sigma_min and sigmas[-1] == 0
+
+
+@pytest.mark.parametrize("steps", [1, 20, 999, 1000])
+def test_simple_scheduler_unchanged_up_to_stored_sigmas(steps):
+    stored = ms.ModelSamplingDiscrete().sigmas
+    expected = [float(stored[-(1 + int(x * (1000 / steps)))]) for x in range(steps)] + [0.0]
+    assert torch.equal(comfy.samplers.simple_scheduler(ms.ModelSamplingDiscrete(), steps), torch.FloatTensor(expected))
