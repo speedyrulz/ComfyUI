@@ -1,4 +1,6 @@
 import asyncio
+from fractions import Fraction
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
@@ -14,7 +16,9 @@ if not torch.cuda.is_available():
 import comfy.model_management as mm  # noqa: E402
 import execution  # noqa: E402
 import nodes  # noqa: E402
-from comfy_api.latest import io  # noqa: E402
+from comfy_api.latest import InputImpl, Types, io  # noqa: E402
+from comfy_api_nodes import nodes_topaz  # noqa: E402
+from comfy_api_nodes.apis.topaz import Resolution  # noqa: E402
 from comfy_api_nodes.util import client  # noqa: E402
 from comfy_api_nodes.util._helpers import sleep_with_interrupt  # noqa: E402
 from comfy_api_nodes.util.common_exceptions import ProcessingInterrupted  # noqa: E402
@@ -90,3 +94,34 @@ def test_cancel_stops_the_download_of_a_json_answer(monkeypatch):
 
     with pytest.raises(ProcessingInterrupted):
         with_server(monkeypatch, handler, lambda: client.sync_op_raw(NODE, client.ApiEndpoint("/image", "POST"), data={}))
+
+
+def short_video():
+    data = BytesIO()
+    InputImpl.VideoFromComponents(Types.VideoComponents(images=torch.zeros(2, 64, 64, 3), frame_rate=Fraction(24))).save_to(data)
+    return InputImpl.VideoFromFile(data)
+
+
+TOPAZ_UPLOADS = {
+    "video job": lambda video: nodes_topaz._run_video_job(
+        NODE, video.get_stream_source(), video, [], Resolution(width=64, height=64), 24
+    ),
+    "V1": lambda video: nodes_topaz.TopazVideoEnhance.execute.__func__(NODE, video, False, "", "", interpolation_enabled=True),
+    "V2": lambda video: nodes_topaz.TopazVideoEnhanceV2.execute.__func__(
+        NODE, video, {"upscaler_model": "Starlight Precise 2.5", "upscaler_resolution": "FullHD (1080p)"},
+        {"interpolation_model": "Disabled"},
+    ),
+}
+
+
+@pytest.mark.parametrize("start", TOPAZ_UPLOADS.values(), ids=TOPAZ_UPLOADS)
+def test_cancel_stops_a_topaz_upload(monkeypatch, start):
+    async def handler(request):
+        if request.method == "PUT":
+            mm.interrupt_current_processing()
+            await asyncio.sleep(60)
+        return web.json_response({"requestId": "r", "uploadId": "u", "urls": [str(request.url.with_path("/upload"))]})
+
+    video = short_video()
+    with pytest.raises(ProcessingInterrupted):
+        with_server(monkeypatch, handler, lambda: start(video))
