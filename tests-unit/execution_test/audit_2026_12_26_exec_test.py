@@ -309,3 +309,21 @@ def test_prompt_id_already_in_flight_is_refused_when_prompts_overlap(register, m
         assert await post(first) == (200, None)  # finished
 
     with_server(use)
+
+
+def test_prompt_that_is_not_in_api_format_is_refused(register):
+    register("Out", lambda self: (), output=True)
+    saved_workflow = {"last_node_id": 1, "nodes": [{"id": 1, "type": "Out", "inputs": []}], "links": [], "version": 0.4}
+    not_api = [saved_workflow, [], "{}", {"1": None}, {"1": node(["Out"])}, {"1": {"class_type": "Out", "inputs": None}}]
+    no_type = {"1": {"class_type": None, "inputs": {}, "_meta": {"title": "Gone"}}}
+
+    async def use(client, prompt_server):
+        async def post(prompt):
+            response = await client.post("/prompt", json={"prompt": prompt})
+            return response.status, (await response.json()).get("error", {}).get("type")
+
+        assert [await post(prompt) for prompt in not_api] == [(400, "invalid_prompt")] * len(not_api)
+        assert await post(no_type) == (400, "missing_node_type")  # names the node, so it keeps its own error
+        assert await post({"1": {"class_type": "Out"}}) == (200, None)
+
+    with_server(use)

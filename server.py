@@ -1253,6 +1253,18 @@ class PromptServer():
                 if "partial_execution_targets" in json_data:
                     partial_execution_targets = json_data["partial_execution_targets"]
 
+                if not isinstance(prompt, dict) or not all(
+                    isinstance(node, dict) and isinstance(node.get("class_type"), (str, type(None))) and isinstance(node.get("inputs", {}), dict)
+                    for node in prompt.values()
+                ):
+                    error = {
+                        "type": "invalid_prompt",
+                        "message": "The prompt is not in API format. Save the workflow with Export (API) and send that file.",
+                        "details": "prompt must map each node id to an object with class_type and inputs",
+                        "extra_info": {}
+                    }
+                    return web.json_response({"error": error, "node_errors": {}}, status=400)
+
                 await lazy_custom_nodes.ensure_prompt_loaded(prompt, self.node_replace_manager)
                 self.node_replace_manager.apply_replacements(prompt)
 
