@@ -214,10 +214,11 @@ def load_torch_file(ckpt, safe_load=False, device=None, return_metadata=False):
         except Exception as e:
             if len(e.args) > 0 and isinstance(e.args[0], str):
                 message = e.args[0]
-                if "HeaderTooLarge" in message:
-                    raise _invalid_safetensors_error(message, ckpt)
-                if "MetadataIncompleteBuffer" in message:
+                error = message.lower().replace(" ", "")  # safetensors < 0.6 says "HeaderTooSmall", later versions "header too small"
+                if any(x in error for x in ("metadataincompletebuffer", "incompletemetadata", "invalidheaderlength", "headertoosmall")):
                     raise _incomplete_safetensors_error(message, ckpt)
+                if "whiledeserializingheader" in error:
+                    raise _invalid_safetensors_error(message, ckpt)
             raise e
     else:
         torch_args = {}

@@ -2,6 +2,7 @@ import json
 import math
 
 import pytest
+import safetensors
 import torch
 
 from comfy.cli_args import args as cli_args
@@ -13,6 +14,7 @@ import comfy.cldm.cldm  # noqa: E402
 import comfy.controlnet  # noqa: E402
 import comfy.ldm.lightricks.model  # noqa: E402
 import comfy.lora  # noqa: E402
+import comfy.memory_management  # noqa: E402
 import comfy.model_base  # noqa: E402
 import comfy.model_management  # noqa: E402
 import comfy.model_patcher  # noqa: E402
@@ -307,3 +309,36 @@ def test_requantizing_an_all_zero_weight_gives_zeros(fmt, seed):
     weight = QuantizedTensor.from_float(torch.ones(16, 16), QUANT_ALGOS[fmt]["comfy_tensor_layout"], scale="recalculate")
     out = weight.requantize_from_float(torch.zeros(16, 16), scale="recalculate", stochastic_rounding=seed, inplace_ops=True)
     assert torch.equal(out.dequantize(), torch.zeros(16, 16))
+
+
+def load_error(path):
+    with pytest.raises(ValueError) as error:
+        comfy.utils.load_torch_file(str(path))
+    assert str(path) in str(error.value)
+    return str(error.value)
+
+
+def test_bad_safetensors_files_give_a_helpful_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(comfy.memory_management, "aimdo_enabled", False)
+    path = tmp_path / "model.safetensors"
+    comfy.utils.save_torch_file({"a": torch.zeros(64, 64)}, str(path))
+    data = path.read_bytes()
+
+    for content in (data[:1000], data[:20], b""):
+        path.write_bytes(content)
+        assert "corrupt/incomplete" in load_error(path)
+    path.write_bytes(b"<!DOCTYPE html>" + b" " * 1000)
+    assert "corrupt or invalid" in load_error(path)
+
+
+@pytest.mark.parametrize("wording, hint", [
+    ("MetadataIncompleteBuffer", "corrupt/incomplete"), ("incomplete metadata, file not fully covered", "corrupt/incomplete"),
+    ("InvalidHeaderLength", "corrupt/incomplete"), ("HeaderTooLarge", "corrupt or invalid"), ("header too large", "corrupt or invalid"),
+])
+def test_safetensors_errors_of_old_and_new_versions_are_explained(monkeypatch, wording, hint):
+    def safe_open(*args, **kwargs):
+        raise safetensors.SafetensorError("Error while deserializing header: " + wording)
+
+    monkeypatch.setattr(comfy.memory_management, "aimdo_enabled", False)
+    monkeypatch.setattr(safetensors, "safe_open", safe_open)
+    assert hint in load_error("model.safetensors")
