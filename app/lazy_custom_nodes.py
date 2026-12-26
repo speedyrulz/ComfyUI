@@ -6,6 +6,7 @@ Packs that patch ComfyUI or otherwise have to run at startup are detected and al
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import functools
 import hashlib
@@ -179,8 +180,26 @@ def hook_counts(prompt_server):
         "adds app middlewares or signals": sum(map(len, (app.middlewares, app.on_startup, app.on_shutdown, app.on_cleanup,
                                                          app.on_response_prepare, app.cleanup_ctx))),
         "adds routes to app.router": len(app.router.routes()),
-        "starts background work": threading.active_count() + len(asyncio.all_tasks()),
+        "starts background work": len(asyncio.all_tasks()),
     }
+
+
+@contextlib.contextmanager
+def record_threads(started):
+    """Notes the threads that the main thread starts and those that these start: threads of other packs come and go at any time."""
+    original = threading.Thread.start
+
+    def start(thread):
+        if threading.current_thread() in (threading.main_thread(), *started):
+            started.append(thread)
+        original(thread)
+
+    threading.Thread.start = start
+    try:
+        yield
+    finally:
+        if threading.Thread.start is start:  # some libraries wrap it for good
+            threading.Thread.start = original
 
 
 class StartupState:
@@ -232,6 +251,7 @@ class LazyCustomNodes:
         self.nodes = {}  # node type -> module path of the deferred pack that provides it
         self.provided = {}  # the same for every pack deferred at startup, loaded since or not
         self.pending = {}  # module paths of deferred packs, in load order
+        self.started_threads = []  # by the pack that is imported at startup
         self.loading = set()
         self.failed = set()
         self.infos = {}  # node type -> its recorded /object_info entry
@@ -392,6 +412,8 @@ class LazyCustomNodes:
         for reason, count in hook_counts(self.prompt_server).items():
             if count > before.hooks[reason]:
                 return reason
+        if any(thread.is_alive() for thread in self.started_threads):
+            return "starts background work"
         if any(not isinstance(route, web.RouteDef) or route.kwargs for route in routes):
             return "adds static or custom routes"
         for key, value in vars(self.prompt_server).items():
@@ -552,7 +574,9 @@ def defer(module_path):
 async def load_at_startup(module_path, ignore):
     if _lazy is None:
         return await nodes.load_custom_node(module_path, ignore, module_parent="custom_nodes")
-    return await _lazy.load_at_startup(module_path, ignore)
+    _lazy.started_threads = []
+    with record_threads(_lazy.started_threads):
+        return await _lazy.load_at_startup(module_path, ignore)
 
 
 def finish_startup():

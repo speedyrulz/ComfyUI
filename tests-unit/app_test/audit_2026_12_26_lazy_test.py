@@ -1,4 +1,6 @@
 import sys
+import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -95,3 +97,23 @@ async def test_pack_that_writes_a_file_at_import_stays_deferred_after_use(comfy_
     await comfy_ui.load("FirstNode")
     await comfy_ui.start()
     assert await comfy_ui.deferred() == {}
+
+
+@pytest.mark.asyncio
+async def test_threads_of_other_packs_do_not_count_as_background_work(comfy_ui, monkeypatch):
+    sorted_listdir(monkeypatch)
+    test = SimpleNamespace(start_more=threading.Event(), started_more=threading.Event(), end=threading.Event(), stop=threading.Event())
+    monkeypatch.setattr(sys, "lazy_test", test, raising=False)
+    comfy_ui.add("a_busy", "import sys, threading\ntest = sys.lazy_test\ndef work():\n    test.start_more.wait()\n"
+                 "    threading.Thread(target=test.stop.wait, daemon=True).start()\n    test.started_more.set()\n    test.end.wait()\n"
+                 "test.worker = threading.Thread(target=work, daemon=True)\ntest.worker.start()\n", node="BusyNode")
+    comfy_ui.add("b_harmless", "import sys\nsys.lazy_test.start_more.set()\nassert sys.lazy_test.started_more.wait(20)\n", node="HarmlessNode")
+    comfy_ui.add("c_watcher", "import sys, threading\nthreading.Thread(target=sys.lazy_test.stop.wait, daemon=True).start()\n"
+                 "sys.lazy_test.end.set()\nsys.lazy_test.worker.join(20)\n", node="WatcherNode")
+    start = threading.Thread.start
+    await comfy_ui.start()
+    test.stop.set()
+
+    assert {name: comfy_ui.record(name)["startup_reason"] for name in ("a_busy", "b_harmless", "c_watcher")} == {
+        "a_busy": "starts background work", "b_harmless": None, "c_watcher": "starts background work"}
+    assert threading.Thread.start is start
