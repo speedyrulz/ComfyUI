@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Callable
 import torch
 import numpy as np
 import collections
+import itertools
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
 import logging
@@ -558,7 +559,20 @@ class IndexListContextHandler(ContextHandlerABC):
                         resized_actual_cond[key] = cond_item
                 finally:
                     del cond_item  # just in case to prevent VRAM issues
-            resized_cond.append(resized_actual_cond)
+            area = actual_cond.get("area", None)
+            if area is not None and self.dim >= 2 and len(area) // 2 == x_in.ndim - 2:
+                # an area counts frames of the full latent, turn it into one per run of its frames in the window (looped windows can have several)
+                size_idx, start_idx = self.dim - 2, self.dim - 2 + len(area) // 2
+                frames = window.get_tensor(torch.arange(x_in.size(self.dim)), dim=0).tolist()
+                inside = [area[start_idx] <= f < area[start_idx] + area[size_idx] for f in frames]
+                for covered, run in itertools.groupby(range(len(frames)), key=inside.__getitem__):
+                    if covered:
+                        run = list(run)
+                        window_area = list(area)
+                        window_area[size_idx], window_area[start_idx] = len(run), run[0]
+                        resized_cond.append({**resized_actual_cond, "area": tuple(window_area)})
+            else:
+                resized_cond.append(resized_actual_cond)
         return resized_cond
 
     def set_step(self, timestep: torch.Tensor, model_options: dict[str]):

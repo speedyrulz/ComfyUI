@@ -1,0 +1,49 @@
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+from comfy.cli_args import args as cli_args
+
+if not torch.cuda.is_available():
+    cli_args.cpu = True
+
+import comfy.context_windows as cw  # noqa: E402
+import comfy.samplers  # noqa: E402
+
+CPU = torch.device("cpu")
+
+
+def run_windows(cond, schedule="standard_static", fuse="flat", frames=20, length=8, overlap=2, stride=1, step=0, causal=True):
+    """Run one cond over context windows of a video whose frame i holds the value i, return (window frames, reached frames) per window."""
+    x = torch.arange(float(frames)).reshape(1, 1, -1, 1, 1).expand(1, 4, frames, 20, 6)
+    conds = [{"model_conds": {}, "uuid": 0, **cond}]
+    comfy.samplers.resolve_areas_and_cond_masks_multidim(conds, x.shape[2:], CPU)
+    windows = []
+
+    def calc_cond_batch(model, conds, x_in, timestep, model_options):
+        reached = set()
+        for c in conds[0]:
+            p = comfy.samplers.get_area_and_mult(c, x_in, timestep)
+            reached |= set(p.input_x[p.mult.expand_as(p.input_x) > 0].tolist())
+        windows.append((set(x_in.unique().tolist()), reached))
+        return [x_in.clone()]
+
+    model = SimpleNamespace(latent_format=SimpleNamespace(temporal_downscale_ratio=4), memory_required=lambda *args, **kwargs: 1.0,
+                            resize_cond_for_context_window=lambda *args, **kwargs: None)
+    handler = cw.IndexListContextHandler(cw.get_matching_context_schedule(schedule), cw.get_matching_fuse_method(fuse),
+                                         context_length=length, context_overlap=overlap, context_stride=stride, dim=2, causal_window_fix=causal)
+    sigmas = torch.linspace(1, 0, 9)
+    out = handler.execute(calc_cond_batch, model, [conds], x, sigmas[step:step + 1], {"transformer_options": {"sample_sigmas": sigmas}})[0]
+    return x, out, windows
+
+
+@pytest.mark.parametrize("schedule, stride, step", [("standard_static", 1, 0), ("standard_uniform", 2, 1), ("looped_uniform", 1, 1), ("looped_uniform", 2, 3)])
+@pytest.mark.parametrize("causal", [False, True])
+@pytest.mark.parametrize("start, length", [(0.0, 0.5), (0.5, 0.5), (0.1, 0.8)])
+def test_video_area_follows_context_windows(schedule, stride, step, causal, start, length):
+    area = set(range(round(start * 20), round((start + length) * 20)))
+    _, _, windows = run_windows({"area": ("percentage", length, 1.0, 1.0, start, 0.0, 0.0)}, schedule, stride=stride, step=step, causal=causal)
+    assert len(windows) > 1
+    for frames, reached in windows:
+        assert reached == frames & area
