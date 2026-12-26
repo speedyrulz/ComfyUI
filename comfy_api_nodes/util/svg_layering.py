@@ -53,7 +53,7 @@ def number(value, ref=0.0, default=0.0):
 
 
 def numbers(value: str | None) -> list[float]:
-    return [float(x) for x in re.split(r"[\s,]+", (value or "").strip()) if x]
+    return [float(x) for x in re.findall(NUMBER, value or "")]
 
 
 def parse_color(value):

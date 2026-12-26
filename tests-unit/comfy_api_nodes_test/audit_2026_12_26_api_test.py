@@ -240,3 +240,11 @@ def test_svg_layer_matching_scores_each_assignment_once(monkeypatch):
     monkeypatch.setattr(svg_layering.LayerMatcher, "composite", counted)
     assert svg_layering.LayerMatcher(*svg_scene()).solve() == {"0": 1, "1": 2, "2": 0}
     assert len(scored) == len(set(scored))
+
+
+@pytest.mark.parametrize("transform, offset", [
+    ("translate(10 -5)", (10, -5)), ("translate(10-5)", (10, -5)), ("translate(.5.25)", (0.5, 0.25)),
+    ("matrix(1 0 0 1-5 3)", (-5, 3)), ("matrix(1,0,0,1,1e1,-2.5E-1)", (10, -0.25)),
+])
+def test_svg_transform_accepts_compact_numbers(transform, offset):
+    assert svg_layering.parse_transform(transform).tolist() == [[1, 0, offset[0]], [0, 1, offset[1]], [0, 0, 1]]
