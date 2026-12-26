@@ -526,7 +526,7 @@ class LayerMatcher:
         self.parts = parts
         ys, xs = np.mgrid[0:self.H, 0:self.W]
         self.pixels = np.stack([xs.ravel() + 0.5, ys.ravel() + 0.5, np.ones(xs.size)])
-        self.small, self.warps, self.layers = {}, {}, {}
+        self.small, self.warps, self.layers, self.scores = {}, {}, {}, {}
         self.image_items = [it for it in doc.items if it["kind"] == "image"]
         self.cover_after = self._cover_masks()
 
@@ -956,6 +956,12 @@ class LayerMatcher:
         return color, alpha, top
 
     def score(self, assign) -> float:
+        key = frozenset(assign.items())
+        if key not in self.scores:
+            self.scores[key] = self._score(assign)
+        return self.scores[key]
+
+    def _score(self, assign) -> float:
         color, alpha, top = self.composite(assign)
         drawn = alpha > 0.5
         if not drawn.any():

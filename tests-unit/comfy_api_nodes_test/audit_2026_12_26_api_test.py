@@ -8,6 +8,7 @@ import pytest
 import torch
 from aiohttp import web
 from aiohttp.test_utils import TestServer
+from PIL import Image
 
 from comfy.cli_args import args
 
@@ -20,7 +21,7 @@ import nodes  # noqa: E402
 from comfy_api.latest import InputImpl, Types, io  # noqa: E402
 from comfy_api_nodes import nodes_bytedance, nodes_pruna, nodes_topaz  # noqa: E402
 from comfy_api_nodes.apis.topaz import Resolution  # noqa: E402
-from comfy_api_nodes.util import client, upload_helpers  # noqa: E402
+from comfy_api_nodes.util import client, svg_layering, upload_helpers  # noqa: E402
 from comfy_api_nodes.util._helpers import sleep_with_interrupt  # noqa: E402
 from comfy_api_nodes.util.common_exceptions import ProcessingInterrupted  # noqa: E402
 from server import PromptServer  # noqa: E402
@@ -213,3 +214,29 @@ def test_seedance_encodes_a_reference_video_once(monkeypatch):
     assert len(encodes) == 1
     assert uploads[0][0] == requests[0].content_type == "video/mp4"
     assert requests[1].hash == hashlib.sha256(uploads[0][1]).hexdigest()
+
+
+def svg_scene(transform=""):
+    """Three overlapping image layers, and the parts in a different order."""
+    boxes = [(0, 0, 64, 64), (8, 8, 32, 32), (24, 24, 32, 32)]
+    parts = [Image.new("RGB", (32, 32), color) for color in ((200, 0, 0), (0, 200, 0), (0, 0, 200))]
+    render = Image.new("RGBA", (64, 64))
+    images = ""
+    for i, ((x, y, w, h), part) in enumerate(zip(boxes, parts)):
+        render.paste(part.resize((w, h)), (x, y))
+        images += f'<image href="{i}" x="{x}" y="{y}" width="{w}" height="{h}"/>'
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><g transform="{transform}">{images}</g></svg>'
+    return svg, [parts[2], parts[0], parts[1]], render
+
+
+def test_svg_layer_matching_scores_each_assignment_once(monkeypatch):
+    scored = []
+    composite = svg_layering.LayerMatcher.composite
+
+    def counted(self, assign):
+        scored.append(frozenset(assign.items()))
+        return composite(self, assign)
+
+    monkeypatch.setattr(svg_layering.LayerMatcher, "composite", counted)
+    assert svg_layering.LayerMatcher(*svg_scene()).solve() == {"0": 1, "1": 2, "2": 0}
+    assert len(scored) == len(set(scored))
