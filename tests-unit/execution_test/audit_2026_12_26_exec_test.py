@@ -1,15 +1,18 @@
 import asyncio
 import hashlib
+import io
 import json
 import signal
 import sys
 import uuid
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 import torch
 from aiohttp import FormData
 from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
 
 from comfy.cli_args import args
 
@@ -405,3 +408,27 @@ def test_noise_mask_turns_with_the_latent(transform, scale, batch):
     assert torch.equal(out["noise_mask"], as_mask(out["samples"][0, 0]))
     assert out["batch_index"] == [0, 1]
     assert "noise_mask" not in transform({"samples": latent["samples"]})
+
+
+def test_16_bit_grayscale_is_not_shown_or_saved_white(input_dir):
+    ramp = np.arange(0, 65536, 257, dtype=np.uint16)[None].repeat(16, 0)
+    Image.fromarray(ramp).save(input_dir / "depth.png")
+    mask = io.BytesIO()
+    Image.new("RGBA", (256, 16), (0, 0, 0, 128)).save(mask, "PNG")
+
+    async def use(client, prompt_server):
+        images = []
+        for query in ({"channel": "rgb"}, {"preview": "jpeg;95"}, {"preview": "webp;95"}):
+            response = await client.get("/view", params={"filename": "depth.png", "type": "input", **query})
+            images.append(Image.open(io.BytesIO(await response.read())))
+        form = FormData()
+        form.add_field("image", mask.getvalue(), filename="masked.png")
+        form.add_field("original_ref", json.dumps({"filename": "depth.png", "type": "input"}))
+        assert (await client.post("/upload/mask", data=form)).status == 200
+        return images
+
+    rgb, jpeg, webp = with_server(use)
+    masked = Image.open(input_dir / "masked.png")
+    for image, tolerance in ((rgb, 0), (masked, 0), (jpeg, 6), (webp, 6)):
+        assert np.abs(np.asarray(image.convert("L"))[8].astype(int) - np.arange(256)).max() <= tolerance
+    assert masked.getchannel("A").getextrema() == (128, 128)

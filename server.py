@@ -114,6 +114,14 @@ def workflow_metadata_from_prompt(extra_data: dict) -> Optional[dict]:
     return None
 
 
+def upright_image(img: Image.Image) -> Image.Image:
+    """Apply the EXIF orientation, and scale 16-bit grayscale to 8 bits, which convert() would clip to white."""
+    img = ImageOps.exif_transpose(img)
+    if img.mode in ("I", "I;16"):
+        img = img.point(lambda i: i * (1 / 256)).convert("L")
+    return img
+
+
 def _remove_sensitive_from_queue(queue: list) -> list:
     """Remove sensitive data (index 5) from queue item tuples."""
     return [item[:5] for item in queue]
@@ -626,7 +634,7 @@ class PromptServer():
                     if hasattr(original_pil,'text'):
                         for key in original_pil.text:
                             metadata.add_text(key, original_pil.text[key])
-                    original_pil = ImageOps.exif_transpose(original_pil).convert('RGBA')
+                    original_pil = upright_image(original_pil).convert('RGBA')
                     mask_pil = Image.open(image.file).convert('RGBA')
 
                     # alpha copy
@@ -686,7 +694,7 @@ class PromptServer():
                 if os.path.isfile(file):
                     if 'preview' in request.rel_url.query:
                         with Image.open(file) as img:
-                            img = ImageOps.exif_transpose(img)
+                            img = upright_image(img)
                             preview_info = request.rel_url.query['preview'].split(';')
                             image_format = preview_info[0]
                             if image_format not in ['webp', 'jpeg'] or 'a' in request.rel_url.query.get('channel', ''):
@@ -712,7 +720,7 @@ class PromptServer():
 
                     if channel == 'rgb':
                         with Image.open(file) as img:
-                            img = ImageOps.exif_transpose(img)
+                            img = upright_image(img)
                             if img.mode == "RGBA":
                                 r, g, b, a = img.split()
                                 new_img = Image.merge('RGB', (r, g, b))
