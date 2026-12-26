@@ -2,6 +2,7 @@ import copy
 import json
 import logging
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 import torch
@@ -21,6 +22,7 @@ from comfy.ldm.flux.model import Flux  # noqa: E402
 from comfy.quant_ops import QuantizedTensor  # noqa: E402
 from comfy.weight_adapter import LoKrAdapter, OFTAdapter  # noqa: E402
 from comfy.weight_adapter.bypass import BypassInjectionManager  # noqa: E402
+from comfy_extras.nodes_hooks import SetClipHooks  # noqa: E402
 
 CPU = torch.device("cpu")
 
@@ -312,3 +314,39 @@ def test_hook_on_top_of_a_patched_raw_parameter():
         _assert_merged(merged, original, other, 0.25)
     merged.detach()
     assert all(torch.equal(v, original[k]) for k, v in merged.model.state_dict().items())
+
+
+@pytest.fixture
+def dynamic_patcher(monkeypatch):
+    monkeypatch.setattr(comfy.model_patcher.comfy_aimdo.host_buffer, "HostBuffer", mock.MagicMock())
+
+    def create(model, load_model):
+        # CPU construction reroutes to ModelPatcher, so build the dynamic patcher directly.
+        patcher = object.__new__(comfy.model_patcher.ModelPatcherDynamic)
+        patcher.__init__(model, CPU, CPU)
+        patcher.cached_patcher_init = (lambda disable_dynamic=False: comfy.model_patcher.ModelPatcher(load_model(), CPU, CPU), ())
+        return patcher
+    return create
+
+
+def test_clip_hooks_patch_the_model_that_encodes(dynamic_patcher):
+    def text_encoder():
+        model = torch.nn.Module()
+        model.layer = torch.nn.Linear(4, 4, bias=False)
+        torch.nn.init.ones_(model.layer.weight)
+        return model
+
+    clip = comfy.sd.CLIP(no_init=True)
+    clip.cond_stage_model = text_encoder()
+    clip.patcher = dynamic_patcher(clip.cond_stage_model, text_encoder)
+    clip.patcher.is_clip = True
+    clip.tokenizer = clip.layer_idx = clip.apply_hooks_to_conds = None
+    clip.tokenizer_metadata, clip.tokenizer_options, clip.use_clip_schedule = {}, {}, False
+    assert clip.clone().cond_stage_model is clip.cond_stage_model
+
+    lora = {"text_encoders.layer.diff": torch.full((4, 4), 2.0)}
+    hooked, = SetClipHooks().apply_hooks(clip, False, True, comfy.hooks.create_hook_lora(lora, 0.0, 1.0))
+    assert not hooked.patcher.is_dynamic()
+    hooked.patcher.partially_load(CPU, extra_memory=1e30)
+    assert torch.equal(hooked.cond_stage_model.layer.weight, torch.full((4, 4), 3.0))
+    assert torch.equal(clip.cond_stage_model.layer.weight, torch.ones(4, 4))

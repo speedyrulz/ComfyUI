@@ -320,7 +320,7 @@ class CLIP:
     def clone(self, disable_dynamic=False):
         n = CLIP(no_init=True)
         n.patcher = self.patcher.clone(disable_dynamic=disable_dynamic)
-        n.cond_stage_model = self.cond_stage_model
+        n.cond_stage_model = n.patcher.model if disable_dynamic else self.cond_stage_model  # a dynamic patcher gives that clone its own model
         n.tokenizer = self.tokenizer
         n.tokenizer_metadata = self.tokenizer_metadata.copy()
         n.layer_idx = self.layer_idx
