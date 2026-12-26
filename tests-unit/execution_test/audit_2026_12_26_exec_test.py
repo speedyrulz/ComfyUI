@@ -387,3 +387,21 @@ def test_end_loop_accumulate_can_be_linked(register, monkeypatch, linked, accumu
     assert asyncio.run(execution.validate_prompt("a", prompt, None))[0]
     assert run_worker({"a": (prompt, ["out"])})["a"]["status"]["completed"]
     assert got == expected
+
+
+@pytest.mark.parametrize("transform", [
+    *[lambda latent, r=rotation: nodes.LatentRotate().rotate(latent, r)[0] for rotation in ("none", "90 degrees", "180 degrees", "270 degrees")],
+    *[lambda latent, f=flip: nodes.LatentFlip().flip(latent, f)[0] for flip in ("x-axis: vertically", "y-axis: horizontally")],
+], ids=["rotate 0", "rotate 90", "rotate 180", "rotate 270", "flip x", "flip y"])
+@pytest.mark.parametrize("scale, batch", [(1, ()), (8, (1,)), (8, (2, 1))])
+def test_noise_mask_turns_with_the_latent(transform, scale, batch):
+    def as_mask(area):
+        return area.repeat_interleave(scale, 0).repeat_interleave(scale, 1).expand(*batch, -1, -1)
+
+    area = torch.zeros(16, 24)
+    area[2:5, 3:12] = 1
+    latent = {"samples": area.expand(2, 4, 16, 24), "noise_mask": as_mask(area), "batch_index": [0, 1]}
+    out = transform(latent)
+    assert torch.equal(out["noise_mask"], as_mask(out["samples"][0, 0]))
+    assert out["batch_index"] == [0, 1]
+    assert "noise_mask" not in transform({"samples": latent["samples"]})

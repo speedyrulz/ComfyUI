@@ -1423,6 +1423,8 @@ class LatentRotate:
             rotate_by = 3
 
         s["samples"] = torch.rot90(samples["samples"], k=rotate_by, dims=[-1, -2])
+        if "noise_mask" in samples:
+            s["noise_mask"] = torch.rot90(samples["noise_mask"], k=rotate_by, dims=[-1, -2])
         return (s,)
 
 class LatentFlip:
@@ -1440,10 +1442,10 @@ class LatentFlip:
 
     def flip(self, samples, flip_method):
         s = samples.copy()
-        if flip_method.startswith("x"):
-            s["samples"] = torch.flip(samples["samples"], dims=[-2])
-        elif flip_method.startswith("y"):
-            s["samples"] = torch.flip(samples["samples"], dims=[-1])
+        dims = [-2] if flip_method.startswith("x") else [-1]
+        s["samples"] = torch.flip(samples["samples"], dims=dims)
+        if "noise_mask" in samples:
+            s["noise_mask"] = torch.flip(samples["noise_mask"], dims=dims)
 
         return (s,)
 
