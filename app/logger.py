@@ -52,7 +52,7 @@ class LogInterceptor(io.TextIOWrapper):
     def __init__(self, stream,  *args, **kwargs):
         buffer = stream.buffer
         encoding = stream.encoding
-        super().__init__(buffer, *args, **kwargs, encoding=encoding, line_buffering=stream.line_buffering)
+        super().__init__(buffer, *args, **kwargs, encoding=encoding, line_buffering=stream.line_buffering, write_through=stream.write_through)
         self._lock = threading.Lock()
         self._flush_callbacks = []
         self._logs_since_flush = []
@@ -68,12 +68,19 @@ class LogInterceptor(io.TextIOWrapper):
                 logs.pop()
             logs.append(entry)
         super().write(data)
+        # print() does not flush, so its lines would never reach the callbacks and pile up here.
+        if "\n" in data:
+            self._run_flush_callbacks()
 
     def flush(self):
         super().flush()
+        self._run_flush_callbacks()
+
+    def _run_flush_callbacks(self):
+        with self._lock:
+            entries, self._logs_since_flush = self._logs_since_flush, []
         for cb in self._flush_callbacks:
-            cb(self._logs_since_flush)
-            self._logs_since_flush = []
+            cb(entries)
 
     def on_flush(self, callback):
         self._flush_callbacks.append(callback)

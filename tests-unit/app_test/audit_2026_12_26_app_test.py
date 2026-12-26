@@ -1,8 +1,10 @@
 import base64
+import io
 import json
 import os
 import stat
 import struct
+from collections import deque
 from urllib.parse import quote
 
 import pytest
@@ -10,6 +12,7 @@ from aiohttp import web
 from yarl import URL
 
 import folder_paths
+from app import logger
 from app.model_manager import ModelFileManager
 from app.user_manager import UserManager
 
@@ -142,3 +145,23 @@ def test_unreadable_cover_does_not_hide_the_other_previews(tmp_path, data, cover
 
     assert picture == str(tmp_path / "model.png")
     assert [cover.read() for cover in embedded] == covers
+
+
+@pytest.mark.parametrize("unbuffered", [False, True])
+def test_printed_lines_reach_the_log_callbacks(tmp_path, monkeypatch, unbuffered):
+    monkeypatch.setattr(logger, "logs", deque(maxlen=10))
+    with open(tmp_path / "out.txt", "wb", buffering=0) as raw:
+        original = io.TextIOWrapper(raw, encoding="utf-8", write_through=unbuffered)
+        stream = logger.LogInterceptor(original)
+        print("before any callback", file=stream)
+        received = []
+        stream.on_flush(lambda entries: received.append("".join(entry["m"] for entry in entries)))
+
+        print("a node", "prints", file=stream)
+        print("no newline yet", end="", file=stream)
+
+        assert received == ["a node prints\n"]
+        assert (tmp_path / "out.txt").read_text().endswith("prints\nno newline yet") is unbuffered
+        stream.flush()
+        assert received[1:] == ["no newline yet"]
+        assert stream._logs_since_flush == []
