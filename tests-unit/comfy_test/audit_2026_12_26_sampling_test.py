@@ -14,6 +14,7 @@ import comfy.controlnet  # noqa: E402
 import comfy.model_patcher  # noqa: E402
 import comfy.model_sampling as ms  # noqa: E402
 import comfy.samplers  # noqa: E402
+from comfy_extras.nodes_apg import APG  # noqa: E402
 from comfy_extras.nodes_perpneg import PerpNeg, perp_neg  # noqa: E402
 
 CPU = torch.device("cpu")
@@ -178,3 +179,19 @@ def test_default_cond_with_area(region):
     assert (out[:, :, :3] == 1.0).all()
     assert (out[:, :, 4:, :4] == 2.0).all()
     assert (out[:, :, 4:, 4:] == (0.0 if region else 2.0)).all()
+
+
+def test_apg_momentum_does_not_outlive_a_run():
+    def step(m, size, sigma, seed):
+        cond, uncond = torch.randn(2, 1, 4, size, size, generator=torch.Generator().manual_seed(seed)).unbind()
+        args = {"conds_out": [cond, uncond], "conds": [object(), object()], "sigma": torch.tensor([sigma]), "cond_scale": 4.0}
+        return m.model_options["sampler_pre_cfg_function"][-1](args)[0]
+
+    patcher = comfy.model_patcher.ModelPatcher(torch.nn.Linear(1, 1), CPU, CPU)
+    fresh = APG.execute(patcher, 1.0, 5.0, -0.5).args[0]
+    used = APG.execute(patcher, 1.0, 5.0, -0.5).args[0]
+    for sigma in (14.0, 10.0):
+        step(used, 8, sigma, 0)
+    used.clone().cleanup()  # the sampler does this at the end of a run, also when it was cancelled
+    for i, sigma in enumerate((3.0, 1.0)):
+        assert torch.equal(step(used, 12, sigma, i), step(fresh, 12, sigma, i))

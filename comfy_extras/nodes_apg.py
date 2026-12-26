@@ -1,4 +1,5 @@
 import torch
+import comfy.patcher_extension
 from typing_extensions import override
 
 from comfy_api.latest import ComfyExtension, io
@@ -95,8 +96,14 @@ class APG(io.ComfyNode):
 
             return [modified_cond, uncond] + args["conds_out"][2:]
 
+        def reset(patcher):
+            nonlocal running_avg, prev_sigma
+            running_avg = 0
+            prev_sigma = None
+
         m = model.clone()
         m.set_model_sampler_pre_cfg_function(pre_cfg_function)
+        m.add_callback(comfy.patcher_extension.CallbacksMP.ON_CLEANUP, reset)
         return io.NodeOutput(m)
 
 
