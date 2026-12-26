@@ -8,7 +8,6 @@ import logging
 import tempfile
 import mimetypes
 from aiohttp import web
-from urllib import parse
 from comfy.cli_args import args
 import folder_paths
 from .app_settings import AppSettings
@@ -107,10 +106,6 @@ class UserManager():
             return None
 
         if file is not None:
-            # Check if filename is url encoded
-            if "%" in file:
-                file = parse.unquote(file)
-
             # prevent leaving /{type}/{user}
             path = os.path.abspath(os.path.join(user_root, file))
             if os.path.commonpath((user_root, path)) != user_root:
@@ -265,14 +260,6 @@ class UserManager():
                    - modified (for files): The last modified timestamp (Unix epoch).
             """
             requested_rel_path = request.rel_url.query.get('path', '')
-
-            # URL-decode the path parameter
-            try:
-                requested_rel_path = parse.unquote(requested_rel_path)
-            except Exception as e:
-                logging.warning(f"Failed to decode path parameter: {requested_rel_path}, Error: {e}")
-                return web.Response(status=400, text="Invalid characters in path parameter")
-
 
             # Check user validity and get the absolute path for the requested directory
             try:
