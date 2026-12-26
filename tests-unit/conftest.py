@@ -1,6 +1,11 @@
 import pytest
+import torch
 
 from comfy.cli_args import args
+
+# Has to be set before any test imports comfy.model_management.
+if not torch.cuda.is_available():
+    args.cpu = True
 
 # Importing main turns DynamicVRAM on for the whole process on a GPU machine, after other tests
 # have already imported comfy_aimdo without its library.
