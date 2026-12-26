@@ -392,3 +392,34 @@ def test_bypass_injections_can_be_created_for_a_part_of_the_model():
     torch.testing.assert_close(model["diffusion_model"](x).detach(), base + x.sum(1, keepdim=True))
     patcher.eject_model()
     assert torch.equal(model["diffusion_model"](x), base)
+
+
+@pytest.mark.parametrize("load_modules", [None, "head"])
+def test_raw_parameters_are_patched_with_dynamic_vram(dynamic_patcher, load_modules, monkeypatch):
+    # clones stay dynamic on the CPU as well
+    monkeypatch.setattr(comfy.model_patcher.ModelPatcherDynamic, "__new__", staticmethod(lambda cls, *args, **kwargs: object.__new__(cls)))
+    static, original, other = _raw_param_patcher()
+    model = static.model
+    if load_modules is not None:
+        model.get_dynamic_vram__modules = lambda: [model.head]
+    patcher = dynamic_patcher(model, None)
+    merged = _merge_ratio(patcher, other, 0.25)
+    assert merged.is_dynamic()
+    for _ in range(2):  # patches start from the original weights on every load
+        merged.partially_load(CPU)
+        if load_modules is None:
+            _assert_merged(merged, original, other, 0.25)
+        else:
+            torch.testing.assert_close(model.head.modulation.detach(), 0.25 * original["head.modulation"] + 0.75 * other["head.modulation"])
+            assert torch.equal(model.table, original["table"])
+    assert merged.loaded_size() == sum(v.nbytes for k, v in original.items() if load_modules is None or k.startswith("head"))
+
+    second = _merge_ratio(patcher, other, 0.5)
+    second.partially_load(CPU)
+    torch.testing.assert_close(model.head.modulation.detach(), 0.5 * original["head.modulation"] + 0.5 * other["head.modulation"])
+    patcher.partially_load(CPU)
+    assert all(torch.equal(v, original[k]) for k, v in model.state_dict().items())
+    merged.partially_load(CPU)
+    merged.restore_loaded_backups()
+    assert merged.loaded_size() == 0
+    assert all(torch.equal(v, original[k]) for k, v in model.state_dict().items())
