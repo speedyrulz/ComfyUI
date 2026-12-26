@@ -1444,7 +1444,13 @@ class PromptServer():
 
         # Add routes from web extensions.
         for name, dir in nodes.EXTENSION_WEB_DIRS.items():
-            self.app.add_routes([web.static('/extensions/' + name, dir)])
+            if name.isascii() and urllib.parse.quote(name) == name:
+                self.app.add_routes([web.static('/extensions/' + name, dir)])
+            else:
+                # aiohttp compares the percent-encoded prefix of web.static with the decoded path of a request, add_prefix encodes nothing
+                static = web.StaticResource('', dir)
+                static.add_prefix('/extensions/' + name.replace('%', '%25'))
+                self.app.router.register_resource(static)
 
         installed_templates_version = FrontendManager.get_installed_templates_version()
         use_legacy_templates = True

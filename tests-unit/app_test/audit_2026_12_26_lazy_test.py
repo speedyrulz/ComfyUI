@@ -1,5 +1,7 @@
+import asyncio
 import sys
 import threading
+import urllib.parse
 from types import SimpleNamespace
 
 import pytest
@@ -63,10 +65,7 @@ async def test_late_import_keeps_what_other_packs_added_to_its_model_folder(comf
 async def test_dangling_link_does_not_make_deferred_packs_load(comfy_ui, monkeypatch):
     sorted_listdir(monkeypatch)
     comfy_ui.add("a_slow", node="SlowNode")
-    try:
-        (comfy_ui.custom_nodes / "b_link").symlink_to(comfy_ui.root / "moved_away", target_is_directory=True)
-    except OSError:
-        pytest.skip("symlinks need extra rights here")
+    (comfy_ui.custom_nodes / "b_link").symlink_to(comfy_ui.root / "moved_away", target_is_directory=True)
     await comfy_ui.record_and_restart()
     assert comfy_ui.imports() == []
     assert comfy_ui.record("b_link")["startup_reason"] == "failed to import"
@@ -176,3 +175,47 @@ async def test_web_folder_of_a_pyproject_without_a_name(comfy_ui, caplog):
     for path in ("/extensions/noname/x.js", core):
         assert (await comfy_ui.client.get(path)).status == 200
     assert f"Unable to parse the pyproject.toml of {comfy_ui.custom_nodes / 'badtype'}: 1 validation error" in caplog.text
+
+
+async def raw_request(comfy_ui, path, method="GET", **headers):
+    """Status, headers and body for a path that is sent as it is: clients resolve .. themselves."""
+    reader, writer = await asyncio.open_connection("127.0.0.1", comfy_ui.client.port)
+    lines = [f"{method} {path} HTTP/1.1", "Host: 127.0.0.1", "Connection: close", *(f"{name.replace('_', '-')}: {value}" for name, value in headers.items())]
+    writer.write("\r\n".join([*lines, "", ""]).encode())
+    head, _, body = (await reader.read()).partition(b"\r\n\r\n")
+    writer.close()
+    status, *lines = head.decode().split("\r\n")
+    return int(status.split()[1]), {k.lower(): v for k, v in (line.split(": ", 1) for line in lines if not line.startswith("Date"))}, body
+
+
+TRAVERSALS = ["../{0}", "%2e%2e/{0}", "..%2f{0}", "%2e%2e%2f{0}", "..%5c{0}", "sub/../../{0}", "..%252f{0}", "%2Fetc/passwd", "/etc/passwd",
+              "//localhost/share/{0}", "C:/{0}", "C:%5c{0}", "%5c%5clocalhost%5c{0}", "link.txt", "sub", "", "nothing.js"]
+
+
+@pytest.mark.asyncio
+async def test_web_files_of_packs_with_names_that_need_escaping(comfy_ui):
+    names = ["plain", "my pack", "Foo (1)", "Foo[dev]", "für", "包", "a#b", "a%20b", "a%2Fb", "a{b}", "a+b&c;d"]
+    (comfy_ui.root / "secret.txt").write_text("secret")
+    for i, name in enumerate(names):
+        pack = comfy_ui.add(f"pack{i}", 'WEB_DIRECTORY = "js"\n', node=f"Node{i}").rename(comfy_ui.custom_nodes / name)
+        (pack / "js" / "sub").mkdir(parents=True)
+        (pack / "js" / "sub" / "x y.js").write_text("0123456789")
+        (pack / "js" / "link.txt").symlink_to(comfy_ui.root / "secret.txt")
+    (comfy_ui.custom_nodes / "single.py").write_text('WEB_DIRECTORY = "plain/js"\nNODE_CLASS_MAPPINGS = {}\n')
+    names.append("single")
+    await comfy_ui.start(lazy=False)
+
+    listed = [path for path in await (await comfy_ui.client.get("/api/extensions")).json() if path.endswith("/x y.js")]
+    assert sorted(listed) == sorted(f"/extensions/{urllib.parse.quote(name)}/sub/x y.js" for name in names)
+    refused = {}
+    for name in names:
+        path = f"/extensions/{urllib.parse.quote(name)}/sub/x%20y.js"
+        status, headers, body = await raw_request(comfy_ui, path)
+        assert (status, body, headers["cache-control"]) == (200, b"0123456789", "no-store")
+        assert await raw_request(comfy_ui, path, method="HEAD") == (200, headers, b"")
+        assert (await raw_request(comfy_ui, path, Range="bytes=2-4"))[::2] == (206, b"234")
+        assert (await raw_request(comfy_ui, path, If_None_Match=headers["etag"]))[0] == 304
+        assert (await raw_request(comfy_ui, path, method="POST"))[0] == 405
+        refused[name] = [(await raw_request(comfy_ui, f"/extensions/{urllib.parse.quote(name)}/{path.format('__init__.py')}"))[0] for path in TRAVERSALS]
+    assert set(refused["plain"]) == {403, 404}
+    assert all(statuses == refused["plain"] for statuses in refused.values())
