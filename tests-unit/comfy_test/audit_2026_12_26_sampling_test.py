@@ -15,6 +15,7 @@ import comfy.latent_formats  # noqa: E402
 import comfy.model_base  # noqa: E402
 import comfy.model_patcher  # noqa: E402
 import comfy.model_sampling as ms  # noqa: E402
+import comfy.nested_tensor  # noqa: E402
 import comfy.samplers  # noqa: E402
 import comfy.utils  # noqa: E402
 from comfy_extras.nodes_apg import APG  # noqa: E402
@@ -248,3 +249,20 @@ def test_add_noise_keeps_noise_at_sigma_1_and_image_to_image_latents():
     assert torch.equal(add_noise(model, [1.0, 0.5, 0.0], latent), model.process_latent_out(noise))
     model = make_model(make_sampling(ms.IMG_TO_IMG_FLOW))
     assert torch.allclose(add_noise(model, [0.75, 0.0], latent), latent, atol=1e-6)
+
+
+@pytest.mark.parametrize("h3", [False, True])
+def test_add_noise_on_audio_video_latents(h3):
+    gen = torch.manual_seed(1)
+    latent = comfy.nested_tensor.NestedTensor([torch.randn(1, 24, 3, 4, 6, generator=gen), torch.randn(1, 32, 2, 20, generator=gen)])
+    if h3:
+        model = make_model(make_sampling(ms.CONST, ms.ModelSamplingAV, shift=12.0, audio_shift=3.0), comfy.model_base.MiniMaxH3, comfy.latent_formats.MiniMaxH3AV)
+    else:
+        model = make_model(make_sampling(ms.CONST), latent_format=comfy.latent_formats.LTXAV)
+    noise = RandomNoise.execute(3).args[0].generate_noise({"samples": latent})
+
+    noisy = add_noise(model, [0.75, 0.3, 0.0], latent)
+
+    assert [x.shape for x in noisy.unbind()] == [x.shape for x in latent.unbind()]
+    zeros = comfy.nested_tensor.NestedTensor([torch.zeros_like(x) for x in latent.unbind()])
+    assert torch.allclose(sampler_start(model, 0.75, zeros, noisy), sampler_start(model, 0.75, noise, latent), atol=1e-5)
