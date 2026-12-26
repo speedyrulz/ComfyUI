@@ -1,0 +1,55 @@
+import os
+
+import pytest
+from sqlalchemy import event
+
+from app.assets.database.models import Tag
+from app.assets.database.queries.records import RecordPageSpec, create_content, create_record, list_records_page
+from app.assets.database.queries.tags import list_tag_counts_for_filtered_assets, list_tags_with_usage
+
+
+@pytest.fixture
+def db_engine(db_engine_fk):
+    """Foreign keys on, as in production: the queries and the bulk deletes rely on them."""
+    return db_engine_fk
+
+
+@pytest.fixture
+def statements(db_engine):
+    """Every SQL statement sent to the database."""
+    sent = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        sent.append(statement)
+
+    event.listen(db_engine, "before_cursor_execute", record)
+    yield sent
+    event.remove(db_engine, "before_cursor_execute", record)
+
+
+def add_record(session, path, tags=(), records=1, missing=False):
+    content = create_content(session, str(path), size_bytes=1, mtime_ns=1)
+    content.is_missing = missing
+    return [create_record(session, content.id, os.path.basename(content.path), tags=tags).id for _ in range(records)]
+
+
+def test_tag_and_total_counts_skip_the_content_table(session, statements):
+    add_record(session, "/out/a.png", ["output"], records=2)
+    add_record(session, "/out/b.png", ["output", "missing"], missing=True)
+    add_record(session, "/in/a.txt", ["input"])
+    add_record(session, "/in/untagged.txt")
+    session.add(Tag(name="unused"))
+    session.commit()
+    statements.clear()
+
+    assert list_tags_with_usage(session) == ([("output", 3), ("input", 1), ("missing", 1), ("unused", 0)], 4)
+    assert list_tags_with_usage(session, include_zero=False, order="name_asc") == ([("input", 1), ("missing", 1), ("output", 3)], 3)
+    assert list_tag_counts_for_filtered_assets(session) == {"output": 3, "input": 1, "missing": 1}
+    assert list_tag_counts_for_filtered_assets(session, ["output"], ["missing"], "a") == {"output": 2}
+    assert not [statement for statement in statements if "asset_contents" in statement]
+
+    records, tag_map, total = list_records_page(session, RecordPageSpec(any_tags=("output", "input"), sort="name", order="asc", limit=3))
+    assert [record.name for record in records] == ["a.png", "a.png", "a.txt"]
+    assert sorted(tag_map.values()) == [["input"], ["output"], ["output"]]
+    assert total == 4
+    assert len([statement for statement in statements if "asset_contents" in statement]) == 1  # the page itself
