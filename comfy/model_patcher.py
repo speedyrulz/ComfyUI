@@ -1101,7 +1101,8 @@ class ModelPatcher:
                         comfy.ops.disable_weight_init._zero_init_parameter(m, param)
                     key = key_param_name_to_key(n, param)
                     self.unpin_weight(key)
-                    self.patch_weight_to_device(key, device_to=device_to)
+                    if key not in self.backup:  # already patched while it was offloaded
+                        self.patch_weight_to_device(key, device_to=device_to)
                 if comfy.model_management.is_device_cuda(device_to):
                     torch.cuda.synchronize()
 
@@ -1110,6 +1111,12 @@ class ModelPatcher:
 
             for x in load_completely:
                 x[2].to(device_to)
+
+            # Parameters without a weight function: raw ones on non leaf modules and those that did not fit
+            for key in [k for k, _ in self.model.named_parameters() if k in self.patches and k not in self.backup]:
+                m, param = comfy.utils.resolve_attr(self.model, key)
+                if not (hasattr(m, "comfy_cast_weights") and param in ("weight", "bias")):
+                    self.patch_weight_to_device(key)
 
             for x in offloaded:
                 n = x[1]

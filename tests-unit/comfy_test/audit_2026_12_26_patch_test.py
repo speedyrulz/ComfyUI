@@ -198,3 +198,117 @@ def test_hook_lora_on_quantized_weight(quant_format):
         patcher.patch_hooks(None)
         assert all(torch.equal(v, before[k]) for k, v in layer.state_dict().items())
     assert patcher.cached_hook_patches
+
+
+class _RawParamModel(torch.nn.Module):
+    """Like a DiT: raw parameters next to layers (scale_shift_table, modulation), a leaf module without cast weights and a buffer."""
+    def __init__(self):
+        super().__init__()
+        g = torch.Generator().manual_seed(0)
+        self.table = torch.nn.Parameter(torch.randn(2, 8, generator=g), requires_grad=False)
+        self.register_buffer("pos", torch.arange(8))
+        self.head = torch.nn.Module()
+        self.head.modulation = torch.nn.Parameter(torch.randn(1, 8, generator=g), requires_grad=False)
+        self.head.proj = comfy.ops.disable_weight_init.Linear(8, 8, bias=False)
+        self.head.proj.weight = torch.nn.Parameter(torch.randn(8, 8, generator=g), requires_grad=False)
+        self.gamma = torch.nn.Module()
+        self.gamma.weight = torch.nn.Parameter(torch.randn(8, generator=g), requires_grad=False)
+
+    def forward(self, x):
+        return self.head.proj(x + self.table.sum(0) + self.head.modulation) * self.gamma.weight
+
+
+RAW_KEYS = ("table", "head.modulation", "head.proj.weight", "gamma.weight")
+
+
+def _raw_param_patcher():
+    model = _RawParamModel()
+    original = {k: v.clone() for k, v in model.state_dict().items()}
+    other = {k: v + 1 for k, v in original.items()}
+    return comfy.model_patcher.ModelPatcher(model, CPU, CPU), original, other
+
+
+def _merge_ratio(patcher, other, ratio):
+    merged = patcher.clone()
+    merged.add_patches({k: (v,) for k, v in other.items()}, 1.0 - ratio, ratio)
+    return merged
+
+
+def _expected(original, other, ratio, x):
+    w = {k: ratio * original[k] + (1.0 - ratio) * other[k] for k in RAW_KEYS}
+    return w, ((x + w["table"].sum(0) + w["head.modulation"]) @ w["head.proj.weight"].T) * w["gamma.weight"]
+
+
+def _assert_merged(patcher, original, other, ratio):
+    x = torch.randn(3, 8, generator=torch.Generator().manual_seed(1))
+    weights, out = _expected(original, other, ratio, x)
+    torch.testing.assert_close(patcher.model(x), out)
+    for k in ("table", "head.modulation", "gamma.weight"):
+        torch.testing.assert_close(patcher.model.state_dict()[k], weights[k])
+    assert "pos" in dict(patcher.model.named_buffers()) and torch.equal(patcher.model.pos, original["pos"])
+
+
+def test_raw_parameters_are_patched_on_full_load():
+    patcher, original, other = _raw_param_patcher()
+    merged = _merge_ratio(patcher, other, 0.25)
+    merged.partially_load(CPU, extra_memory=1e30)
+    _assert_merged(merged, original, other, 0.25)
+    assert merged.loaded_size() == merged.model_size()
+
+    # a clone with other patches restores and patches again, the unpatched model goes back to its weights
+    second = _merge_ratio(patcher, other, 0.5)
+    second.partially_load(CPU, extra_memory=1e30)
+    _assert_merged(second, original, other, 0.5)
+    second.partially_load(CPU, extra_memory=1e30)
+    _assert_merged(second, original, other, 0.5)
+    patcher.partially_load(CPU, extra_memory=1e30)
+    assert all(torch.equal(v, original[k]) for k, v in patcher.model.state_dict().items())
+    patcher.detach()
+
+
+def test_raw_parameters_are_patched_once_on_partial_load():
+    patcher, original, other = _raw_param_patcher()
+    merged = _merge_ratio(patcher, other, 0.25)
+    merged.partially_load(CPU, extra_memory=1)  # nothing fits
+    assert merged.model.model_lowvram and merged.loaded_size() == 0
+    _assert_merged(merged, original, other, 0.25)
+    merged.load(CPU, lowvram_model_memory=900)  # gamma fits now, proj doesn't
+    assert merged.loaded_size() == original["gamma.weight"].nbytes
+    _assert_merged(merged, original, other, 0.25)
+    merged.partially_load(CPU, extra_memory=1e30)
+    _assert_merged(merged, original, other, 0.25)
+    merged.partially_load(CPU, extra_memory=-1)  # partially_unload
+    assert hasattr(merged.model.head.proj, "prev_comfy_cast_weights")
+    _assert_merged(merged, original, other, 0.25)
+    merged.detach()
+    assert not merged.backup and merged.loaded_size() == 0
+    assert all(torch.equal(v, original[k]) for k, v in merged.model.state_dict().items())
+
+
+def test_resized_weight_is_patched_once_when_more_memory_is_free():
+    patcher, original, _ = _raw_param_patcher()
+    patched = patcher.clone()
+    diff = torch.ones(8, 10)
+    patched.add_patches({"head.proj.weight": ("diff", (diff, {"pad_weight": True}))})
+    expected = torch.nn.functional.pad(original["head.proj.weight"], (0, 2)) + diff
+    for extra_memory in (1, 1e30):
+        patched.partially_load(CPU, extra_memory=extra_memory)
+        torch.testing.assert_close(patched.model.head.proj.weight.detach(), expected)
+    patched.detach()
+    assert torch.equal(patched.model.head.proj.weight, original["head.proj.weight"])
+
+
+def test_hook_on_top_of_a_patched_raw_parameter():
+    patcher, original, other = _raw_param_patcher()
+    merged = _merge_ratio(patcher, other, 0.25)
+    group = comfy.hooks.create_hook_lora({}, 1.0, 0.0)
+    merged.add_hook_patches(group.hooks[0], {"head.modulation": (torch.ones(1, 8),)})
+    merged.partially_load(CPU, extra_memory=1e30)
+    base = merged.model.head.modulation.detach().clone()
+    for _ in range(2):
+        merged.patch_hooks(group)
+        torch.testing.assert_close(merged.model.head.modulation.detach(), base + 1)
+        merged.patch_hooks(None)
+        _assert_merged(merged, original, other, 0.25)
+    merged.detach()
+    assert all(torch.equal(v, original[k]) for k, v in merged.model.state_dict().items())
