@@ -299,3 +299,11 @@ def test_patches_apply_to_quantized_embedding(fmt):
     assert (model.emb(torch.arange(32)) - (weight + other) / 2).abs().max() < 0.03
     merged.unpatch_model(CPU)
     assert torch.equal(model.emb(torch.arange(32)), before)
+
+
+@pytest.mark.parametrize("fmt", ["float8_e4m3fn", "float8_e5m2", "nvfp4"])
+@pytest.mark.parametrize("seed", [0, 5])
+def test_requantizing_an_all_zero_weight_gives_zeros(fmt, seed):
+    weight = QuantizedTensor.from_float(torch.ones(16, 16), QUANT_ALGOS[fmt]["comfy_tensor_layout"], scale="recalculate")
+    out = weight.requantize_from_float(torch.zeros(16, 16), scale="recalculate", stochastic_rounding=seed, inplace_ops=True)
+    assert torch.equal(out.dequantize(), torch.zeros(16, 16))

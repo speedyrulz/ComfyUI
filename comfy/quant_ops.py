@@ -100,6 +100,7 @@ class _TensorCoreFP8LayoutBase(_CKFp8Layout):
 
         if isinstance(scale, str) and scale == "recalculate":
             scale = torch.amax(tensor.abs()).to(dtype=torch.float32) / torch.finfo(cls.FP8_DTYPE).max
+            scale = torch.where(scale == 0, 1.0, scale)  # all-zero tensor
             if tensor.dtype not in [torch.float32, torch.bfloat16]:  # Prevent scale from being too small
                 tensor_info = torch.finfo(tensor.dtype)
                 scale = (1.0 / torch.clamp((1.0 / scale), min=tensor_info.min, max=tensor_info.max))
@@ -158,6 +159,7 @@ class TensorCoreNVFP4Layout(_CKNvfp4Layout):
 
         if scale is None or (isinstance(scale, str) and scale == "recalculate"):
             scale = torch.amax(tensor.abs()) / (ck.float_utils.F8_E4M3_MAX * ck.float_utils.F4_E2M1_MAX)
+            scale = torch.where(scale == 0, 1.0, scale)  # all-zero tensor
 
         if not isinstance(scale, torch.Tensor):
             scale = torch.tensor(scale)
