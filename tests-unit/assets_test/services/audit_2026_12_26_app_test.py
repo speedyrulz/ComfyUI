@@ -2,20 +2,33 @@ import os
 
 import pytest
 from sqlalchemy import event, select
+from sqlalchemy.orm import Session
 
 import folder_paths
+from app.assets import scanner_changes, seeder as seeder_module
 from app.assets.database.models import Asset, AssetContent, AssetTag, Tag
 from app.assets.database.queries.records import RecordPageSpec, create_content, create_record, list_records_page
 from app.assets.database.queries.tags import list_tag_counts_for_filtered_assets, list_tags_with_usage
 from app.assets.lifecycle import wipe_temp_db_rows
 from app.assets.scanner_admission import _two_stat_admit
 from app.assets.seeder import ScanPhase, State, _AssetSeeder
+from app.assets.services import hash_mode_state
+from app.assets.services.snapshot_hash import snapshot_hash
 
 
 @pytest.fixture
 def db_engine(db_engine_fk):
     """Foreign keys on, as in production: the queries and the bulk deletes rely on them."""
     return db_engine_fk
+
+
+@pytest.fixture
+def hash_queues():
+    hash_mode_state.clear_transition_queue()
+    scanner_changes.clear_pending_verifications()
+    yield
+    hash_mode_state.clear_transition_queue()
+    scanner_changes.clear_pending_verifications()
 
 
 @pytest.fixture
@@ -126,3 +139,44 @@ def test_shutdown_leaves_the_queued_scan_alone(monkeypatch):
     assert seeder.shutdown()
 
     assert seeder.get_status().state is State.IDLE
+
+
+@pytest.mark.parametrize("queue", ["verification", "transition"])
+def test_hash_queues_stop_at_a_cancel_and_finish_later(session, db_engine, hash_queues, tmp_path, monkeypatch, queue):
+    contents = []
+    for name in ("a", "b", "c"):
+        (tmp_path / name).write_text(name)
+        contents.append(create_content(session, str(tmp_path / name), size_bytes=1, mtime_ns=1))
+    hash_mode_state.write_stored_mode(session, "off")
+    if queue == "transition":
+        hash_mode_state.enqueue_transition_work(session, "off_to_on")
+    else:
+        for content in contents:
+            scanner_changes.queue_pending_verification(content.id)
+    session.commit()
+    seeder = _AssetSeeder()
+    hashed = []
+
+    def hash_and_cancel(path):
+        hashed.append(path)
+        if len(hashed) == 1:
+            seeder._cancel_event.set()
+        return snapshot_hash(path)
+
+    monkeypatch.setattr(hash_mode_state, "snapshot_hash", hash_and_cancel)
+    monkeypatch.setattr(scanner_changes, "snapshot_hash", hash_and_cancel)
+    monkeypatch.setattr(seeder_module, "create_session", lambda: Session(db_engine))
+    monkeypatch.setattr(seeder_module, "get_unenriched_assets_for_roots", lambda *args, **kwargs: [])
+
+    assert seeder._run_enrich_phase(("input",)) == (True, 0)
+    session.expire_all()
+    assert len(hashed) == 1
+    assert sum(content.hash is not None for content in contents) == 1
+    assert hash_mode_state.read_stored_mode(session) == "off"
+
+    seeder._cancel_event.clear()
+    assert seeder._run_enrich_phase(("input",)) == (False, 0)
+    session.expire_all()
+    assert len(hashed) == 3
+    assert all(content.hash for content in contents)
+    assert hash_mode_state.read_stored_mode(session) == ("on" if queue == "transition" else "off")

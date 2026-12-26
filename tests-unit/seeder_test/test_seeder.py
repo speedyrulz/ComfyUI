@@ -279,9 +279,9 @@ def test_enrich_phase_does_not_count_returned_ids_as_failures(
         )
     )
     monkeypatch.setattr(seeder_module, "create_session", lambda: nullcontext(session))
-    monkeypatch.setattr(seeder_module, "drain_pending_verifications", lambda _session: None)
+    monkeypatch.setattr(seeder_module, "drain_pending_verifications", lambda _session, should_stop=None: None)
     monkeypatch.setattr(seeder_module, "tick_watch_list", lambda _progress=None: None)
-    monkeypatch.setattr(seeder_module, "drain_transition_queue", lambda _session: None)
+    monkeypatch.setattr(seeder_module, "drain_transition_queue", lambda _session, _should_stop=None: None)
     monkeypatch.setattr(
         seeder_module,
         "get_unenriched_assets_for_roots",

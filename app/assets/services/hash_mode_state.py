@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
@@ -115,7 +116,8 @@ def _retry_or_retire(session: Session, entry: _PendingEntry) -> None:
     )
 
 
-def drain_transition_queue(session: Session) -> None:
+def drain_transition_queue(session: Session, should_stop: Callable[[], bool] | None = None) -> None:
+    """``should_stop`` works as in drain_pending_verifications."""
     global _off_to_on_transition_in_flight
 
     pending_count = len(_PENDING_QUEUE)
@@ -123,6 +125,8 @@ def drain_transition_queue(session: Session) -> None:
         # Commit the previous entry's writes so this entry's hash runs with no transaction open.
         # That needs a create_session() session: on a write session the next read takes the lock.
         session.commit()
+        if should_stop is not None and should_stop():
+            break
         entry = _PENDING_QUEUE.popleft()
         _PENDING_PATHS.discard(entry.path)
         path = entry.path

@@ -1079,12 +1079,13 @@ class _AssetSeeder:
         """
         total_enriched = 0
         scan_state = self._scan_state
+        should_stop = lambda: self._check_pause_and_cancel(_ScanStage.ENRICH)
         with create_session() as session:
-            drain_pending_verifications(session)
+            drain_pending_verifications(session, should_stop=should_stop)
             session.commit()
             tick_watch_list(scan_state)
             for _ in range(3):
-                drain_transition_queue(session)
+                drain_transition_queue(session, should_stop)
                 session.commit()
                 if pending_transition_count() == 0:
                     break
