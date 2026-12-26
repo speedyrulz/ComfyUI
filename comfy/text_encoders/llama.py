@@ -1429,6 +1429,8 @@ class BaseGenerate:
         device = embeds.device
 
         if stop_tokens is None:
+            if not hasattr(self.model.config, "stop_tokens"):  # Qwen2.5-VL 7B
+                raise ValueError("This text encoder cannot generate text, use a language model such as Qwen3.5 or Gemma")
             stop_tokens = self.model.config.stop_tokens
 
         if execution_dtype is None:

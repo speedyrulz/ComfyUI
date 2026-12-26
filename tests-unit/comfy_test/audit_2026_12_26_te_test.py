@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -13,8 +14,12 @@ if not torch.cuda.is_available():
 import comfy.model_management  # noqa: E402
 import comfy.model_state  # noqa: E402
 import comfy.ops  # noqa: E402
+import comfy.sd  # noqa: E402
+import comfy.sd1_clip  # noqa: E402
+import comfy.sdxl_clip  # noqa: E402
 import comfy.text_encoders.flux as flux  # noqa: E402
 import comfy.text_encoders.gemma4 as gemma4  # noqa: E402
+import comfy.text_encoders.llama as llama  # noqa: E402
 import comfy.text_encoders.lt as lt  # noqa: E402
 import comfy.text_encoders.qwen35 as qwen35  # noqa: E402
 import comfy.text_encoders.qwen3vl as qwen3vl  # noqa: E402
@@ -140,3 +145,15 @@ def test_skip_template_sends_the_prompt_as_written(tokenizer_class):
     assert tokenizer.decode(ids, skip_special_tokens=False) == prompt
     ids = _ids(tokenizer.tokenize_with_weights("hi", min_length=1))
     assert tokenizer.decode(ids, skip_special_tokens=False) == tokenizer.llama_template.format("hi")
+
+
+def test_text_encoders_without_a_language_model_head_say_so():
+    tokens = [[(1, 1.0)]]
+    small = dict(vocab_size=8, hidden_size=16, intermediate_size=16, num_hidden_layers=1, num_attention_heads=2, num_key_value_heads=1)
+    sdxl = SimpleNamespace(cond_stage_model=comfy.sdxl_clip.SDXLClipModel(device="meta"))
+    clip_l = comfy.sd1_clip.SDClipModel(device="meta")
+    qwen25_vl = llama.Qwen25_7BVLI(small, torch.float32, "meta", comfy.ops.manual_cast)
+    for generate in (lambda: comfy.sd.CLIP.generate(sdxl, {"l": tokens, "g": tokens}), lambda: clip_l.generate(tokens, max_length=1, **GREEDY),
+                     lambda: qwen25_vl.generate(torch.zeros(1, 1, 16), max_length=1)):
+        with pytest.raises(ValueError, match="cannot generate text"):
+            generate()

@@ -489,6 +489,8 @@ class CLIP:
 
     def generate(self, tokens, do_sample=True, max_length=256, temperature=1.0, top_k=50, top_p=0.95, min_p=0.0, repetition_penalty=1.0, seed=None, presence_penalty=0.0, mtp=True, state=None):
         """Generate tokens into a model state, reusing the CLIP's managed state model."""
+        if not hasattr(self.cond_stage_model, "generate"):
+            raise ValueError("This text encoder cannot generate text, use a language model such as Qwen3.5 or Gemma")
         self.cond_stage_model.reset_clip_options()
         self.cond_stage_model.set_clip_options({"mtp": mtp})
 
