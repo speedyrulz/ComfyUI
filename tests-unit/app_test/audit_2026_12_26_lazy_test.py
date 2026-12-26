@@ -2,6 +2,7 @@ import sys
 
 import pytest
 
+import folder_paths
 from . import lazy_custom_nodes_test
 from .lazy_custom_nodes_test import NODE, sorted_listdir
 
@@ -27,3 +28,20 @@ async def test_second_try_registers_the_routes_of_submodules_again(comfy_ui, mon
     assert (await comfy_ui.client.get("/api/lazy_test_sub")).status == 200
     assert len(comfy_ui.server.on_prompt_handlers) == 1
     assert comfy_ui.record("b_user")["startup_reason"] == "adds prompt handlers"
+
+
+@pytest.mark.asyncio
+async def test_late_import_keeps_what_other_packs_added_to_its_model_folder(comfy_ui, monkeypatch):
+    sorted_listdir(monkeypatch)
+    comfy_ui.add("a_creates", "import folder_paths\nfolder_paths.folder_names_and_paths['lazy_test_kind'] = (['/a'], {'.a'})\n", node="CreatesNode")
+    comfy_ui.add("b_adds", "import folder_paths\nfolder_paths.add_model_folder_path('lazy_test_kind', '/b')\n"
+                 "folder_paths.add_model_folder_path('lazy_test_kind', '/default', is_default=True)\n"
+                 "folder_paths.folder_names_and_paths['lazy_test_kind'][1].add('.b')\n", node="AddsNode")
+    await comfy_ui.record_and_restart()
+    assert await comfy_ui.deferred() == {"CreatesNode": "a_creates"}
+    eager = (["/default", "/a", "/b"], {".a", ".b"})
+    assert folder_paths.folder_names_and_paths["lazy_test_kind"] == eager
+
+    assert await comfy_ui.load("CreatesNode") == {"loaded": ["a_creates"], "failed": []}
+
+    assert folder_paths.folder_names_and_paths["lazy_test_kind"] == eager

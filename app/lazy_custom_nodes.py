@@ -470,9 +470,16 @@ class LazyCustomNodes:
             logging.warning(refusal)
             self.failed.add(module_path)
             return
+        record = self.records[module_path]
+        folders = {folder: copy.deepcopy(folder_paths.folder_names_and_paths[folder]) for folder in record["model_folders"]}
         time_before = time.perf_counter()
         # names that another pack registered stay that pack's
         success = await nodes.load_custom_node(module_path, set(nodes.NODE_CLASS_MAPPINGS), module_parent="custom_nodes")
+        for folder, (paths, extensions) in folders.items():
+            # the pack may have created its model folder again, without what other packs added to it since startup
+            entry = folder_paths.folder_names_and_paths[folder]
+            if not (set(paths) <= set(entry[0]) and set(extensions) <= set(entry[1])):
+                folder_paths.folder_names_and_paths[folder] = (list(dict.fromkeys([*paths, *entry[0]])), {*extensions, *entry[1]})
         comfy.model_management.set_cudnn_benchmark()
         hook_breaker_ac10a0.restore_functions()
         if not success:
@@ -480,7 +487,6 @@ class LazyCustomNodes:
             return
         logging.info("Loaded {} in {:.1f} seconds".format(name, time.perf_counter() - time_before))
 
-        record = self.records[module_path]
         recorded = {tuple(route) for route in record["routes"]}
         handlers = self.handlers[module_path] = {}
         added = list(routes)[route_count:]
