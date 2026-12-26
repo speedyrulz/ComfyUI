@@ -15,7 +15,9 @@ This is useful for:
     - Supporting multiple adapters with different strengths dynamically
 """
 
+import copy
 import logging
+import weakref
 from typing import Optional, Union
 
 import torch
@@ -174,7 +176,7 @@ class BypassForwardHook:
         h_out = self.adapter.h(x, base_out)
         return self.adapter.g(base_out + h_out)
 
-    def inject(self):
+    def inject(self, device=None):
         """Replace module forward with bypass version."""
         if self.original_forward is not None:
             logging.debug(
@@ -183,9 +185,10 @@ class BypassForwardHook:
             return  # Already injected
 
         # Move adapter weights to compute device (GPU)
-        # Use get_torch_device() instead of module.weight.device because
+        # Don't use module.weight.device because
         # with offloading, module weights may be on CPU while compute happens on GPU
-        device = comfy.model_management.get_torch_device()
+        if device is None:
+            device = comfy.model_management.get_torch_device()
 
         # Get dtype from module weight if available
         dtype = None
@@ -377,18 +380,43 @@ class BypassInjectionManager:
 
         logging.debug(f"[BypassManager] Created {len(self.hooks)} hooks")
 
+        original = weakref.ref(model)
+        copies = weakref.WeakKeyDictionary()
+
+        # A clone can run its own copy of the model (torch.compile, multigpu), which needs its own hooks
+        def get_copied_model(model_patcher):
+            patcher_model = getattr(model_patcher, "model", None)
+            if patcher_model is None or original() in patcher_model.modules():
+                return None
+            return patcher_model
+
         # Create single injection that manages all hooks
         def inject_all(model_patcher):
+            copied = get_copied_model(model_patcher)
+            if copied is not None:
+                if copied not in copies:
+                    manager = BypassInjectionManager()
+                    manager.adapters = {k: (copy.copy(adapter), strength) for k, (adapter, strength) in self.adapters.items()}
+                    copies[copied] = manager.create_injections(copied)[0]
+                copies[copied].inject(model_patcher)
+                return
+
             logging.debug(
                 f"[BypassManager] inject_all called, injecting {len(self.hooks)} hooks"
             )
             for hook in self.hooks:
-                hook.inject()
+                hook.inject(getattr(model_patcher, "load_device", None))
                 logging.debug(
                     f"[BypassManager] Injected hook for {type(hook.module).__name__}"
                 )
 
         def eject_all(model_patcher):
+            copied = get_copied_model(model_patcher)
+            if copied is not None:
+                if copied in copies:
+                    copies[copied].eject(model_patcher)
+                return
+
             logging.debug(
                 f"[BypassManager] eject_all called, ejecting {len(self.hooks)} hooks"
             )

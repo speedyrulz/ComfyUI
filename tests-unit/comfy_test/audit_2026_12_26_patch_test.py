@@ -20,7 +20,7 @@ import comfy.quant_ops  # noqa: E402
 import comfy.sd  # noqa: E402
 from comfy.ldm.flux.model import Flux  # noqa: E402
 from comfy.quant_ops import QuantizedTensor  # noqa: E402
-from comfy.weight_adapter import LoKrAdapter, OFTAdapter  # noqa: E402
+from comfy.weight_adapter import LoKrAdapter, LoRAAdapter, OFTAdapter  # noqa: E402
 from comfy.weight_adapter.bypass import BypassInjectionManager  # noqa: E402
 from comfy_extras.nodes_hooks import SetClipHooks  # noqa: E402
 
@@ -350,3 +350,45 @@ def test_clip_hooks_patch_the_model_that_encodes(dynamic_patcher):
     hooked.patcher.partially_load(CPU, extra_memory=1e30)
     assert torch.equal(hooked.cond_stage_model.layer.weight, torch.full((4, 4), 3.0))
     assert torch.equal(clip.cond_stage_model.layer.weight, torch.ones(4, 4))
+
+
+@pytest.mark.parametrize("kind", ["disable_dynamic", "multigpu"])
+def test_bypass_lora_follows_a_clone_with_its_own_model(kind, dynamic_patcher, monkeypatch):
+    model = torch.nn.Sequential(torch.nn.Linear(6, 4))
+    if kind == "multigpu":
+        patcher = comfy.model_patcher.ModelPatcher(model, CPU, CPU)
+        patcher.cached_patcher_init = (lambda: comfy.model_patcher.ModelPatcher(copy.deepcopy(model), CPU, CPU), ())
+    else:  # torch.compile and weight hooks
+        patcher = dynamic_patcher(model, lambda: copy.deepcopy(model))
+
+    x = torch.randn(3, 6, generator=torch.Generator().manual_seed(1))
+    base = model(x).detach()
+    up, down = torch.ones(4, 1), torch.full((1, 6), 0.5)
+    manager = BypassInjectionManager()
+    manager.add_adapter("0.weight", LoRAAdapter(set(), (up, down, 1.0, None, None, None)), strength=1.0)
+    patcher.set_injections("bypass_lora", manager.create_injections(model))
+
+    clone = patcher.clone(disable_dynamic=True) if kind == "disable_dynamic" else patcher.deepclone_multigpu(new_load_device=CPU)
+    assert clone.model is not model
+    # the adapter belongs on the device of the patcher, which can differ from the main one
+    monkeypatch.setattr(comfy.model_management, "get_torch_device", lambda: torch.device("meta"))
+    for p in (clone, patcher, clone):
+        p.inject_model()
+        torch.testing.assert_close(p.model(x).detach(), base + x @ (up @ down).T)
+        p.eject_model()
+        assert torch.equal(p.model(x), base)
+    assert manager.get_hook_count() == 1
+
+
+def test_bypass_injections_can_be_created_for_a_part_of_the_model():
+    model = torch.nn.ModuleDict({"diffusion_model": torch.nn.Sequential(torch.nn.Linear(6, 4))})
+    patcher = comfy.model_patcher.ModelPatcher(model, CPU, CPU)
+    x = torch.randn(3, 6, generator=torch.Generator().manual_seed(1))
+    base = model["diffusion_model"](x).detach()
+    manager = BypassInjectionManager()
+    manager.add_adapter("0.weight", LoRAAdapter(set(), (torch.ones(4, 1), torch.ones(1, 6), 1.0, None, None, None)), strength=1.0)
+    patcher.set_injections("bypass_lora", manager.create_injections(model["diffusion_model"]))
+    patcher.inject_model()
+    torch.testing.assert_close(model["diffusion_model"](x).detach(), base + x.sum(1, keepdim=True))
+    patcher.eject_model()
+    assert torch.equal(model["diffusion_model"](x), base)
