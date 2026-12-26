@@ -157,7 +157,8 @@ def load_bypass_lora_for_models(model, clip, lora, strength_model, strength_clip
     Instead of patching weights, this injects the LoRA computation into the
     forward pass: output = base_forward(x) + lora_path(x)
 
-    Non-adapter patches (bias diff, weight diff, etc.) are applied as regular patches.
+    Non-adapter patches (bias diff, weight diff, etc.) and adapters for a slice of a
+    weight or with a new weight shape are applied as regular patches.
 
     This is useful for training and when model weights are offloaded.
     """
@@ -176,10 +177,10 @@ def load_bypass_lora_for_models(model, clip, lora, strength_model, strength_clip
 
     # Separate adapters (for bypass) from other patches (for regular patching)
     bypass_patches = {}  # WeightAdapterBase instances -> bypass mode
-    regular_patches = {}  # diff, set, bias patches -> regular weight patching
+    regular_patches = {}  # everything else -> regular weight patching
 
     for key, patch_data in loaded.items():
-        if isinstance(patch_data, comfy.weight_adapter.WeightAdapterBase):
+        if isinstance(patch_data, comfy.weight_adapter.WeightAdapterBase) and isinstance(key, str) and patch_data.calculate_shape(key) is None:
             bypass_patches[key] = patch_data
         else:
             regular_patches[key] = patch_data
@@ -205,8 +206,6 @@ def load_bypass_lora_for_models(model, clip, lora, strength_model, strength_clip
             if key in model_sd_keys:
                 manager.add_adapter(key, adapter, strength=strength_model)
                 k.add(key)
-            else:
-                logging.warning(f"[BypassLoRA] Adapter key not in model state_dict: {key}")
 
         injections = manager.create_injections(new_modelpatcher.model)
 

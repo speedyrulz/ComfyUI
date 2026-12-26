@@ -1,4 +1,5 @@
 import copy
+import logging
 
 import pytest
 import torch
@@ -9,6 +10,9 @@ if not torch.cuda.is_available():
     cli_args.cpu = True
 
 import comfy.model_management  # noqa: E402
+import comfy.ops  # noqa: E402
+import comfy.sd  # noqa: E402
+from comfy.ldm.flux.model import Flux  # noqa: E402
 from comfy.weight_adapter import LoKrAdapter, OFTAdapter  # noqa: E402
 from comfy.weight_adapter.bypass import BypassInjectionManager  # noqa: E402
 
@@ -74,3 +78,53 @@ def test_oft_and_split_lokr_bypass_match_merge(cls, shapes, layer, x_shape):
 
     torch.testing.assert_close(_run_bypass(layer, adapter, x, 0.5), expected, atol=1e-4, rtol=1e-4)
     torch.testing.assert_close(_run_bypass(layer, adapter.to_train(), x, 0.5), expected, atol=1e-4, rtol=1e-4)
+
+
+def _random_sd(model, seed=0, scale=0.05):
+    g = torch.Generator().manual_seed(seed)
+    return {k: scale * torch.randn(v.shape, generator=g) for k, v in model.state_dict().items()}
+
+
+@pytest.fixture(scope="module")
+def flux():
+    model = Flux(image_model="flux", in_channels=16, out_channels=16, patch_size=2, vec_in_dim=768, context_in_dim=4096, hidden_size=128, txt_ids_dims=[],
+                 mlp_ratio=4.0, num_heads=1, depth=1, depth_single_blocks=1, axes_dim=[16, 56, 56], theta=10000, qkv_bias=True, guidance_embed=False,
+                 operations=comfy.ops.disable_weight_init, dtype=torch.float32)
+    return comfy.sd.load_diffusion_model_state_dict(_random_sd(model), model_options={"dtype": torch.float32})
+
+
+def _run_flux(patcher, channels=16):
+    g = torch.Generator().manual_seed(1)
+    x, context, y = torch.randn(1, channels, 8, 8, generator=g), torch.randn(1, 3, 4096, generator=g), torch.randn(1, 768, generator=g)
+    patcher.patch_model(CPU)
+    try:
+        return patcher.model.diffusion_model(x, torch.tensor([0.5]), context, y).detach()
+    finally:
+        patcher.unpatch_model(CPU)
+
+
+def _lora_pair(name, out_dim, in_dim, seed):
+    g = torch.Generator().manual_seed(seed)
+    return {name + ".lora_A.weight": 0.1 * torch.randn(4, in_dim, generator=g), name + ".lora_B.weight": 0.1 * torch.randn(out_dim, 4, generator=g)}
+
+
+def _compare_with_bypass(patcher, lora, caplog, channels=16):
+    normal = _run_flux(comfy.sd.load_lora_for_models(patcher, None, lora, 0.8, 0.0)[0], channels)
+    caplog.clear()
+    bypass = _run_flux(comfy.sd.load_bypass_lora_for_models(patcher, None, lora, 0.8, 0.0)[0], channels)
+    torch.testing.assert_close(bypass, normal, atol=1e-4, rtol=1e-4)
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    return normal
+
+
+def test_bypass_lora_applies_slices_of_fused_weights(flux, caplog):
+    lora = {}
+    for i, name in enumerate(("attn.to_q", "attn.to_k", "attn.to_v", "attn.to_out.0")):
+        lora.update(_lora_pair("transformer.transformer_blocks.0." + name, 128, 128, i))
+    assert (_compare_with_bypass(flux, lora, caplog) - _run_flux(flux)).abs().max() > 1e-2
+
+
+def test_bypass_lora_applies_control_lora(flux, caplog):
+    lora = _lora_pair("diffusion_model.img_in", 128, 128, 0)
+    lora["diffusion_model.img_in.reshape_weight"] = torch.tensor([128, 128])
+    _compare_with_bypass(flux, lora, caplog, channels=32)
