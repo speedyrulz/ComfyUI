@@ -834,23 +834,34 @@ def register_executed_output(
                         AssetContent.is_missing == false(),
                     )
                 ).first()
-                if existing is not None:
-                    mark_content_missing(session, existing.id)
-                content, inserted = create_content_reporting_insert(
-                    session, locator, None, size_bytes, mtime_ns
-                )
-                if inserted:
-                    created_content_id = content.id
-                record = create_record(
-                    session,
-                    content.id,
-                    name,
-                    mime_type=mime_type,
-                    job_id=job_id,
-                    loader_path=compute_loader_path(locator),
-                    tags=path_tags,
-                    system_metadata=system_metadata,
-                )
+                records = []
+                if existing is not None and (existing.size_bytes, existing.mtime_ns) == (size_bytes, mtime_ns):
+                    records = session.scalars(select(Asset).where(Asset.content_id == existing.id).limit(2)).all()
+                if len(records) == 1 and records[0].job_id is None:
+                    # A scan listed this very file between its save and this registration.
+                    record = records[0]
+                    record.job_id = job_id
+                    record.mime_type = mime_type
+                    record.system_metadata = system_metadata
+                    session.flush()
+                else:
+                    if existing is not None:
+                        mark_content_missing(session, existing.id)
+                    content, inserted = create_content_reporting_insert(
+                        session, locator, None, size_bytes, mtime_ns
+                    )
+                    if inserted:
+                        created_content_id = content.id
+                    record = create_record(
+                        session,
+                        content.id,
+                        name,
+                        mime_type=mime_type,
+                        job_id=job_id,
+                        loader_path=compute_loader_path(locator),
+                        tags=path_tags,
+                        system_metadata=system_metadata,
+                    )
                 if preview is not None:
                     _link_output_preview(session, record, preview)
                 # Read before commit: expiry would reload them in a second write transaction.

@@ -14,6 +14,7 @@ from app.assets.lifecycle import wipe_temp_db_rows
 from app.assets.scanner_admission import _two_stat_admit
 from app.assets.seeder import ScanPhase, State, _AssetSeeder
 from app.assets.services import hash_mode_state
+from app.assets.services.ingest import register_executed_output
 from app.assets.services.snapshot_hash import snapshot_hash
 from app.database.db import create_session
 
@@ -218,3 +219,29 @@ def test_scan_hashes_each_new_file_once(file_db, roots, monkeypatch):
     os.utime(paths[0], (1, 1))
     assert scan() == first
     assert hashed == ["a.txt"]
+
+
+def test_output_listed_by_a_scan_before_its_registration_keeps_one_record(file_db, roots):
+    path = roots / "output" / "img.png"
+    path.write_bytes(b"first")
+    seeder = _AssetSeeder()
+    assert seeder.start(roots=("output",), phase=ScanPhase.FAST)
+    assert seeder.wait(30)
+
+    registered = register_executed_output(str(path), "job-1")
+
+    with create_session() as session:
+        record = session.scalars(select(Asset)).one()
+        assert (record.id, record.job_id, record.mime_type) == (registered.id, "job-1", "image/png")
+        assert record.system_metadata["filename"] == "img.png"
+        assert record.content.is_missing is False
+        assert "missing" not in [tag.name for tag in record.tags]
+
+    # Another run's output, and an overwritten file, are still new records.
+    again = register_executed_output(str(path), "job-2")
+    path.write_bytes(b"overwritten")
+    last = register_executed_output(str(path), "job-3")
+    with create_session() as session:
+        records = {record.job_id: record for record in session.scalars(select(Asset))}
+        assert [records[job].id for job in ("job-1", "job-2", "job-3")] == [registered.id, again.id, last.id]
+        assert [records[job].content.is_missing for job in ("job-1", "job-2", "job-3")] == [True, True, False]
