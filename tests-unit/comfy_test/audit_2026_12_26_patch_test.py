@@ -1,4 +1,5 @@
 import copy
+import json
 import logging
 from types import SimpleNamespace
 
@@ -14,8 +15,10 @@ import comfy.hooks  # noqa: E402
 import comfy.model_management  # noqa: E402
 import comfy.model_patcher  # noqa: E402
 import comfy.ops  # noqa: E402
+import comfy.quant_ops  # noqa: E402
 import comfy.sd  # noqa: E402
 from comfy.ldm.flux.model import Flux  # noqa: E402
+from comfy.quant_ops import QuantizedTensor  # noqa: E402
 from comfy.weight_adapter import LoKrAdapter, OFTAdapter  # noqa: E402
 from comfy.weight_adapter.bypass import BypassInjectionManager  # noqa: E402
 
@@ -167,3 +170,31 @@ def test_hook_lora_converts_the_format_like_load_lora():
 
     hooked, _, group = comfy.hooks.load_hook_lora_for_models(patcher, None, lora, 1.0, 0.0)
     assert list(hooked.get_combined_hook_patches(group)) == ["diffusion_model.blocks.0.cross_attn.k.weight"]
+
+
+@pytest.mark.parametrize("quant_format", ["float8_e4m3fn", "int8_tensorwise", "nvfp4"])
+def test_hook_lora_on_quantized_weight(quant_format):
+    g = torch.Generator().manual_seed(0)
+    layer = comfy.ops.mixed_precision_ops({}, torch.float32).Linear(32, 32, bias=False)
+    weight = QuantizedTensor.from_float(0.05 * torch.randn(32, 32, generator=g), comfy.quant_ops.QUANT_ALGOS[quant_format]["comfy_tensor_layout"], scale="recalculate")
+    sd = weight.state_dict("weight")
+    sd["comfy_quant"] = torch.tensor(list(json.dumps({"format": quant_format}).encode()), dtype=torch.uint8)
+    layer.load_state_dict(sd)
+    before = {k: v.clone() for k, v in layer.state_dict().items()}
+
+    model = torch.nn.Module()
+    model.layer = layer
+    patch = {"layer.weight": ("diff", (torch.randn(32, 32, generator=g),))}
+    patcher = comfy.model_patcher.ModelPatcher(model, CPU, CPU)
+    merged = patcher.clone()
+    merged.add_patches(patch)
+    expected = merged.patch_weight_to_device("layer.weight", return_weight=True).dequantize()
+
+    group = comfy.hooks.create_hook_lora({}, 1.0, 0.0)
+    patcher.add_hook_patches(group.hooks[0], patch)
+    for _ in range(2):  # the second round takes the weight from the hook cache
+        patcher.patch_hooks(group)
+        assert torch.equal(layer.weight.dequantize(), expected)
+        patcher.patch_hooks(None)
+        assert all(torch.equal(v, before[k]) for k, v in layer.state_dict().items())
+    assert patcher.cached_hook_patches

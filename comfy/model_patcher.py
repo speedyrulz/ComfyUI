@@ -1696,9 +1696,9 @@ class ModelPatcher:
         del original_weights[key]
         if set_func is None:
             out_weight = comfy.float.stochastic_rounding(out_weight, weight.dtype, seed=comfy.utils.string_to_seed(key))
-            comfy.utils.copy_to_param(self.model, key, out_weight)
         else:
-            set_func(out_weight, inplace_update=True, seed=comfy.utils.string_to_seed(key))
+            out_weight = set_func(out_weight, seed=comfy.utils.string_to_seed(key), return_weight=True)
+        comfy.utils.copy_to_param(self.model, key, out_weight)
         if self.hook_mode == comfy.hooks.EnumHookMode.MaxSpeed:
             # TODO: disable caching if not enough system RAM to do so
             target_device = self.offload_device

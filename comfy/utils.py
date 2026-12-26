@@ -34,6 +34,7 @@ from torch.nn.functional import interpolate
 from tqdm.auto import trange
 from einops import rearrange
 from comfy.cli_args import args
+from comfy.quant_ops import QuantizedTensor
 import json
 import time
 import zlib
@@ -1026,7 +1027,10 @@ def copy_to_param(obj, attr, value):
     for name in attrs[:-1]:
         obj = getattr(obj, name)
     prev = getattr(obj, attrs[-1])
-    prev.data.copy_(value)
+    if isinstance(prev, QuantizedTensor):  # .data has its own copy of the scale
+        prev.copy_(value)
+    else:
+        prev.data.copy_(value)
 
 def get_attr(obj, attr: str):
     """Retrieves a nested attribute from an object using dot notation.
