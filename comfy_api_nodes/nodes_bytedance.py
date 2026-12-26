@@ -448,7 +448,7 @@ async def _seedance_virtual_library_upload_video_asset(
     buf = BytesIO()
     video.save_to(buf, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
     video_hash = hashlib.sha256(buf.getbuffer()).hexdigest()
-    public_url = await upload_video_to_comfyapi(cls, video, wait_label=wait_label)
+    public_url = await upload_file_to_comfyapi(cls, buf, f"{uuid.uuid4()}.mp4", "video/mp4", wait_label)
     create_resp = await sync_op(
         cls,
         ApiEndpoint(path="/proxy/seedance/virtual-library/assets", method="POST"),

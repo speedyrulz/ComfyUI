@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 from fractions import Fraction
 from io import BytesIO
 from types import SimpleNamespace
@@ -19,7 +20,7 @@ import nodes  # noqa: E402
 from comfy_api.latest import InputImpl, Types, io  # noqa: E402
 from comfy_api_nodes import nodes_bytedance, nodes_pruna, nodes_topaz  # noqa: E402
 from comfy_api_nodes.apis.topaz import Resolution  # noqa: E402
-from comfy_api_nodes.util import client  # noqa: E402
+from comfy_api_nodes.util import client, upload_helpers  # noqa: E402
 from comfy_api_nodes.util._helpers import sleep_with_interrupt  # noqa: E402
 from comfy_api_nodes.util.common_exceptions import ProcessingInterrupted  # noqa: E402
 from server import PromptServer  # noqa: E402
@@ -188,3 +189,27 @@ def test_pruna_rejects_a_batch_in_a_single_photo_input(monkeypatch):
         asyncio.run(nodes_pruna.PrunaReferenceToVideoNode.execute(model))
     with pytest.raises(ValueError, match="'image_2' takes one image, got a batch of 2"):
         asyncio.run(nodes_pruna.PrunaReplaceNode.execute(short_video(), images, "", "480p", 0))
+
+
+def test_seedance_encodes_a_reference_video_once(monkeypatch):
+    video, uploads, requests = short_video().as_trimmed(0, 0.05), [], []
+    encodes = []
+    save_to = video.save_to
+    monkeypatch.setattr(video, "save_to", lambda *a, **k: encodes.append(1) or save_to(*a, **k))
+
+    async def fake_upload(cls, url, file, **kwargs):
+        file.seek(0)
+        uploads.append((kwargs["content_type"], file.read()))
+
+    async def fake_sync_op(cls, endpoint, data=None, **kwargs):
+        requests.append(data)
+        return SimpleNamespace(asset_id="a", upload_url="put", download_url="get")
+
+    monkeypatch.setattr(upload_helpers, "upload_file", fake_upload)
+    monkeypatch.setattr(upload_helpers, "sync_op", fake_sync_op)
+    monkeypatch.setattr(nodes_bytedance, "sync_op", fake_sync_op)
+    monkeypatch.setattr(nodes_bytedance, "_wait_for_asset_active", returns())
+    asyncio.run(nodes_bytedance._seedance_virtual_library_upload_video_asset(NODE, video))
+    assert len(encodes) == 1
+    assert uploads[0][0] == requests[0].content_type == "video/mp4"
+    assert requests[1].hash == hashlib.sha256(uploads[0][1]).hexdigest()
