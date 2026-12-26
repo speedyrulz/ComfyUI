@@ -77,4 +77,4 @@ def test_a3_1_diffusion_model_fallback_keeps_options(monkeypatch):
     assert out[0] == "model"
     assert seen["model_options"] is options
     assert seen["disable_dynamic"] is True
-    assert seen["metadata"] is None
+    assert seen["metadata"] == {"a": "b"}

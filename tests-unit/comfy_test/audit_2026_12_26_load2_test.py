@@ -269,3 +269,10 @@ def test_save_checkpoint_keeps_the_metadata_the_model_was_detected_with(monkeypa
     metadata, model = save(None, {"prompt": "new"})
     assert metadata == {"prompt": "new"}
     assert not model.causal_temporal_positioning
+
+
+def test_checkpoint_loader_uses_metadata_of_diffusion_model_only_files(ltxv_file):
+    path = ltxv_file({"config": LTXV_CONFIG})
+    model, *_ = comfy.sd.load_checkpoint_guess_config(path)
+    assert model.model.diffusion_model.causal_temporal_positioning
+    assert model.model.model_config.unet_config == comfy.sd.load_diffusion_model(path).model.model_config.unet_config
