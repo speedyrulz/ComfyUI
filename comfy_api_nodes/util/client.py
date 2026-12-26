@@ -29,6 +29,7 @@ from server import PromptServer
 from . import request_logger
 from ._helpers import (
     _retry_after_wait,
+    await_with_interrupt,
     default_base_url,
     diagnose_connectivity,
     get_comfy_api_headers,
@@ -470,7 +471,7 @@ async def poll_op_raw(
     try:
         while consumed_attempts < max_poll_attempts:
             try:
-                resp_json = await sync_op_raw(
+                resp_json = await await_with_interrupt(sync_op_raw(
                     cls,
                     poll_endpoint,
                     data=data,
@@ -483,7 +484,7 @@ async def poll_op_raw(
                     final_label_on_success=None,
                     monitor_progress=False,
                     idempotent=False,
-                )
+                ))
                 if not isinstance(resp_json, dict):
                     raise Exception("Polling endpoint returned non-JSON response.")
             except ProcessingInterrupted:
@@ -1256,6 +1257,8 @@ async def _request_base(cfg: _RequestConfig, expect_binary: bool):
                     final_elapsed_seconds = int(time.monotonic() - start_time)
                     return bytes_payload
                 else:
+                    if cfg.monitor_progress:
+                        await await_with_interrupt(resp.read())  # resp.json() then uses the cached body
                     try:
                         payload = await resp.json()
                         response_content_to_log: Any = payload
