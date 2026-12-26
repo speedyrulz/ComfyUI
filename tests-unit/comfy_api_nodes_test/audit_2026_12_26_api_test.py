@@ -19,8 +19,15 @@ import comfy.model_management as mm  # noqa: E402
 import execution  # noqa: E402
 import nodes  # noqa: E402
 from comfy_api.latest import InputImpl, Types, io  # noqa: E402
-from comfy_api_nodes import nodes_bytedance, nodes_ideogram, nodes_pruna, nodes_topaz  # noqa: E402
+from comfy_api_nodes import (  # noqa: E402
+    nodes_bytedance,
+    nodes_ideogram,
+    nodes_openai,
+    nodes_pruna,
+    nodes_topaz,
+)
 from comfy_api_nodes.apis.ideogram import IdeogramLayerizeResponse  # noqa: E402
+from comfy_api_nodes.apis.openai import OpenAIResponse  # noqa: E402
 from comfy_api_nodes.apis.topaz import Resolution  # noqa: E402
 from comfy_api_nodes.util import client, svg_layering, upload_helpers  # noqa: E402
 from comfy_api_nodes.util._helpers import sleep_with_interrupt  # noqa: E402
@@ -269,3 +276,18 @@ def test_ideogram_layerize_keeps_the_layers_that_have_an_image(monkeypatch):
     background, images, stack = asyncio.run(nodes_ideogram.IdeogramLayerizeApi.execute(model)).args
     assert (background, images, fetched) == ("background", ["good"], ["background", "good"])
     assert [(layer["name"], layer["x"]) for layer in stack["layers"]] == [("background", 0), ("layer 1", 3)]
+
+
+@pytest.mark.parametrize("answer, message", [
+    ({"status": "failed", "error": {"code": "invalid_image", "message": "The image could not be read."}},
+     "OpenAI could not answer: The image could not be read."),
+    ({"status": "completed", "output": [{"type": "message", "content": [{"type": "refusal", "refusal": "I can't help with that."}]}]},
+     "OpenAI declined to answer: I can't help with that."),
+    ({"status": "completed", "output": []}, "OpenAI returned no text output."),
+])
+def test_openai_chat_tells_why_there_is_no_answer(monkeypatch, answer, message):
+    monkeypatch.setattr(nodes_openai, "router_op", returns(OpenAIResponse.model_validate(answer)))
+    model = {"model": "any", "prompt": "x", "system_prompt": "", "max_output_tokens": 1024, "reasoning_effort": "low"}
+    with pytest.raises(ValueError) as error:
+        asyncio.run(nodes_openai.OpenAIChatNodeV2.execute(model))
+    assert str(error.value) == message

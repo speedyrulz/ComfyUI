@@ -1734,6 +1734,12 @@ class OpenAIChatNodeV2(IO.ComfyNode):
                 raise ValueError("The response ran out of tokens before the answer was written. Increase max_output_tokens.")
             if response.status == "incomplete":
                 raise ValueError(f"OpenAI stopped the response before the answer was written (reason: {reason}).")
+            if response.error:
+                raise ValueError(f"OpenAI could not answer: {response.error.message}")
+            for output in response.output or []:
+                for item in output.content or []:
+                    if item.refusal:
+                        raise ValueError(f"OpenAI declined to answer: {item.refusal}")
             raise ValueError("OpenAI returned no text output.")
         return IO.NodeOutput(text)
 

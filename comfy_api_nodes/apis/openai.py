@@ -126,6 +126,7 @@ class InputTextContent(BaseModel):
 class OutputContent(BaseModel):
     type: str = Field(..., description="The type of output content")
     text: str | None = Field(None, description="The text content")
+    refusal: str | None = Field(None, description="Why the model declined to answer")
     data: str | None = Field(None, description="Base64-encoded audio data")
     transcript: str | None = Field(None, description="Transcript of the audio")
 
