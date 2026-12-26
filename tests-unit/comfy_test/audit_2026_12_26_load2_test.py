@@ -1,0 +1,115 @@
+import torch
+
+from comfy.cli_args import args as cli_args
+
+if not torch.cuda.is_available():
+    cli_args.cpu = True
+
+import comfy.model_patcher  # noqa: E402
+import comfy.sd  # noqa: E402
+from comfy_extras import nodes_model_merging  # noqa: E402
+
+CPU = torch.device("cpu")
+
+
+class CountingModel(torch.nn.Module):
+    def __init__(self, seed=0):
+        super().__init__()
+        self.diffusion_model = torch.nn.Module()
+        self.diffusion_model.blocks = torch.nn.ModuleList([torch.nn.Linear(4, 4) for _ in range(12)])
+        self.diffusion_model.head = torch.nn.Linear(4, 4)
+        self.diffusion_model.register_buffer("position_ids", torch.arange(4))
+        self.diffusion_model.logit_scale = torch.nn.Parameter(torch.ones(()))
+        self.state_dict_calls = 0
+
+    def state_dict(self, *args, **kwargs):
+        self.state_dict_calls += 1
+        return super().state_dict(*args, **kwargs)
+
+
+def make_patcher():
+    return comfy.model_patcher.ModelPatcher(CountingModel(), CPU, CPU)
+
+
+def make_clip(patcher):
+    clip = comfy.sd.CLIP(no_init=True)
+    clip.patcher = patcher
+    clip.cond_stage_model = patcher.model
+    clip.tokenizer = None
+    clip.tokenizer_metadata = {}
+    clip.layer_idx = None
+    clip.tokenizer_options = {}
+    clip.use_clip_schedule = False
+    clip.apply_hooks_to_conds = None
+    return clip
+
+
+def merge_inputs():
+    m1, m2 = make_patcher(), make_patcher()
+    key = "diffusion_model.blocks.1.weight"
+    m1.add_patches({(key, (0, 0, 2)): ("diff", (torch.ones(2, 4),))}, 0.4)
+    m2.add_patches({(key, (0, 0, 2), lambda a: a * 2): ("diff", (torch.ones(2, 4),)), "diffusion_model.head.bias": ("diff", (torch.ones(4),))}, 0.7)
+    m1.model_size()  # the first clone measures the model
+    return m1, m2
+
+
+def merged_weights(patcher):
+    return {k: comfy.lora.calculate_weight(patcher.patches[k], comfy.utils.get_attr(patcher.model, k).detach().to(torch.float32, copy=True), k) for k in patcher.patches}
+
+
+def check_merge(merged, m1, m2, strengths, max_state_dicts):
+    calls = m1.model.state_dict_calls
+    expected = m1.clone()
+    kp = m2.get_key_patches()
+    for k, (strength_patch, strength_model) in strengths.items():
+        expected.add_patches({k: kp[k]}, strength_patch, strength_model)
+
+    assert merged.patches.keys() == expected.patches.keys()
+    for k in expected.patches:
+        assert [(p[0], p[2], p[3], p[4]) for p in merged.patches[k]] == [(p[0], p[2], p[3], p[4]) for p in expected.patches[k]]
+    want = merged_weights(expected)
+    for k, weight in merged_weights(merged).items():
+        assert torch.equal(weight, want[k])
+    assert calls <= max_state_dicts
+
+
+def test_model_merge_nodes_patch_all_weights_in_one_call():
+    m1, m2 = merge_inputs()
+    keys = list(m2.get_key_patches("diffusion_model."))
+    for node, kwargs, strengths in (
+        (nodes_model_merging.ModelMergeSimple, {"ratio": 0.3}, (0.7, 0.3)),
+        (nodes_model_merging.ModelSubtract, {"multiplier": 1.5}, (-1.5, 1.5)),
+        (nodes_model_merging.ModelAdd, {}, (1.0, 1.0)),
+    ):
+        m1.model.state_dict_calls = 0
+        merged, = node().merge(m1, m2, **kwargs)
+        check_merge(merged, m1, m2, {k: strengths for k in keys}, 1)
+
+
+def test_clip_merge_nodes_patch_all_weights_in_one_call():
+    m1, m2 = merge_inputs()
+    keys = [k for k in m2.get_key_patches() if k not in ("diffusion_model.position_ids", "diffusion_model.logit_scale")]
+    for node, kwargs, strengths in (
+        (nodes_model_merging.CLIPMergeSimple, {"ratio": 0.3}, (0.7, 0.3)),
+        (nodes_model_merging.CLIPSubtract, {"multiplier": 1.5}, (-1.5, 1.5)),
+        (nodes_model_merging.CLIPAdd, {}, (1.0, 1.0)),
+    ):
+        m1.model.state_dict_calls = 0
+        merged, = node().merge(make_clip(m1), make_clip(m2), **kwargs)
+        check_merge(merged.patcher, m1, m2, {k: strengths for k in keys}, 1)
+
+
+def test_model_merge_blocks_uses_longest_prefix_and_groups_ratios():
+    m1, m2 = merge_inputs()
+    ratios = {"blocks.0.": 0.5, "blocks.1": 0.2, "blocks.1.": 0.9, "blocks.11.": 0.5}
+    strengths = {}
+    for k in m2.get_key_patches("diffusion_model."):
+        ratio = 0.5
+        if k.startswith("diffusion_model.blocks.1."):
+            ratio = 0.9
+        elif k.startswith("diffusion_model.blocks.10."):
+            ratio = 0.2
+        strengths[k] = (1.0 - ratio, ratio)
+    m1.model.state_dict_calls = 0
+    merged, = nodes_model_merging.ModelMergeBlocks().merge(m1, m2, **ratios)
+    check_merge(merged, m1, m2, strengths, 3)

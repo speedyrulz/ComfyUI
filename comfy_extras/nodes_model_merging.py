@@ -26,8 +26,7 @@ class ModelMergeSimple:
     def merge(self, model1, model2, ratio):
         m = model1.clone()
         kp = model2.get_key_patches("diffusion_model.")
-        for k in kp:
-            m.add_patches({k: kp[k]}, 1.0 - ratio, ratio)
+        m.add_patches(kp, 1.0 - ratio, ratio)
         return (m, )
 
 class ModelSubtract:
@@ -45,8 +44,7 @@ class ModelSubtract:
     def merge(self, model1, model2, multiplier):
         m = model1.clone()
         kp = model2.get_key_patches("diffusion_model.")
-        for k in kp:
-            m.add_patches({k: kp[k]}, - multiplier, multiplier)
+        m.add_patches(kp, - multiplier, multiplier)
         return (m, )
 
 class ModelAdd:
@@ -63,8 +61,7 @@ class ModelAdd:
     def merge(self, model1, model2):
         m = model1.clone()
         kp = model2.get_key_patches("diffusion_model.")
-        for k in kp:
-            m.add_patches({k: kp[k]}, 1.0, 1.0)
+        m.add_patches(kp, 1.0, 1.0)
         return (m, )
 
 
@@ -83,10 +80,8 @@ class CLIPMergeSimple:
     def merge(self, clip1, clip2, ratio):
         m = clip1.clone()
         kp = clip2.get_key_patches()
-        for k in kp:
-            if k.endswith(".position_ids") or k.endswith(".logit_scale"):
-                continue
-            m.add_patches({k: kp[k]}, 1.0 - ratio, ratio)
+        kp = {k: kp[k] for k in kp if not k.endswith((".position_ids", ".logit_scale"))}
+        m.add_patches(kp, 1.0 - ratio, ratio)
         return (m, )
 
 
@@ -106,10 +101,8 @@ class CLIPSubtract:
     def merge(self, clip1, clip2, multiplier):
         m = clip1.clone()
         kp = clip2.get_key_patches()
-        for k in kp:
-            if k.endswith(".position_ids") or k.endswith(".logit_scale"):
-                continue
-            m.add_patches({k: kp[k]}, - multiplier, multiplier)
+        kp = {k: kp[k] for k in kp if not k.endswith((".position_ids", ".logit_scale"))}
+        m.add_patches(kp, - multiplier, multiplier)
         return (m, )
 
 
@@ -128,10 +121,8 @@ class CLIPAdd:
     def merge(self, clip1, clip2):
         m = clip1.clone()
         kp = clip2.get_key_patches()
-        for k in kp:
-            if k.endswith(".position_ids") or k.endswith(".logit_scale"):
-                continue
-            m.add_patches({k: kp[k]}, 1.0, 1.0)
+        kp = {k: kp[k] for k in kp if not k.endswith((".position_ids", ".logit_scale"))}
+        m.add_patches(kp, 1.0, 1.0)
         return (m, )
 
 
@@ -153,6 +144,7 @@ class ModelMergeBlocks:
         m = model1.clone()
         kp = model2.get_key_patches("diffusion_model.")
         default_ratio = next(iter(kwargs.values()))
+        ratio_patches = {}
 
         for k in kp:
             ratio = default_ratio
@@ -164,7 +156,10 @@ class ModelMergeBlocks:
                     ratio = kwargs[arg]
                     last_arg_size = len(arg)
 
-            m.add_patches({k: kp[k]}, 1.0 - ratio, ratio)
+            ratio_patches.setdefault(ratio, {})[k] = kp[k]
+
+        for ratio in ratio_patches:
+            m.add_patches(ratio_patches[ratio], 1.0 - ratio, ratio)
         return (m, )
 
 def save_checkpoint(model, clip=None, vae=None, clip_vision=None, filename_prefix=None, output_dir=None, prompt=None, extra_pnginfo=None):
