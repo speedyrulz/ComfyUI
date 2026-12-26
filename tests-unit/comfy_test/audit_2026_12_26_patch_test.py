@@ -128,3 +128,11 @@ def test_bypass_lora_applies_control_lora(flux, caplog):
     lora = _lora_pair("diffusion_model.img_in", 128, 128, 0)
     lora["diffusion_model.img_in.reshape_weight"] = torch.tensor([128, 128])
     _compare_with_bypass(flux, lora, caplog, channels=32)
+
+
+def test_bypass_lora_applies_dora_magnitude(flux, caplog):
+    name = "diffusion_model.double_blocks.0.img_mlp.0"
+    lora = _lora_pair(name, 512, 128, 0)
+    plain = _run_flux(comfy.sd.load_lora_for_models(flux, None, lora, 0.8, 0.0)[0])
+    lora[name + ".dora_scale"] = torch.linspace(1.0, 4.0, 512)[:, None]
+    assert (_compare_with_bypass(flux, lora, caplog) - plain).abs().max() > 1e-2

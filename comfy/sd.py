@@ -158,7 +158,7 @@ def load_bypass_lora_for_models(model, clip, lora, strength_model, strength_clip
     forward pass: output = base_forward(x) + lora_path(x)
 
     Non-adapter patches (bias diff, weight diff, etc.) and adapters for a slice of a
-    weight or with a new weight shape are applied as regular patches.
+    weight, with a new weight shape or with a DoRA magnitude are applied as regular patches.
 
     This is useful for training and when model weights are offloaded.
     """
@@ -178,9 +178,11 @@ def load_bypass_lora_for_models(model, clip, lora, strength_model, strength_clip
     # Separate adapters (for bypass) from other patches (for regular patching)
     bypass_patches = {}  # WeightAdapterBase instances -> bypass mode
     regular_patches = {}  # everything else -> regular weight patching
+    # DoRA scales the norm of the merged weight, bypass mode never sees the base weight
+    dora_keys = {key_map.get(x[:-len(".dora_scale")]) for x in lora if x.endswith(".dora_scale")}
 
     for key, patch_data in loaded.items():
-        if isinstance(patch_data, comfy.weight_adapter.WeightAdapterBase) and isinstance(key, str) and patch_data.calculate_shape(key) is None:
+        if isinstance(patch_data, comfy.weight_adapter.WeightAdapterBase) and isinstance(key, str) and key not in dora_keys and patch_data.calculate_shape(key) is None:
             bypass_patches[key] = patch_data
         else:
             regular_patches[key] = patch_data
