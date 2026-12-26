@@ -172,7 +172,7 @@ def easycache_sample_wrapper(executor, *args, **kwargs):
         orig_model_options = guider.model_options
         guider.model_options = comfy.model_patcher.create_model_options_clone(orig_model_options)
         # clone and prepare timesteps
-        guider.model_options["transformer_options"]["easycache"] = guider.model_options["transformer_options"]["easycache"].clone().prepare_timesteps(guider.model_patcher.model.model_sampling)
+        guider.model_options["transformer_options"]["easycache"] = guider.model_options["transformer_options"]["easycache"].clone().prepare_timesteps(guider.model_patcher.get_model_object("model_sampling"))
         easycache: Union[EasyCacheHolder, LazyCacheHolder] = guider.model_options['transformer_options']['easycache']
         logging.info(f"{easycache.name} enabled - threshold: {easycache.reuse_threshold}, start_percent: {easycache.start_percent}, end_percent: {easycache.end_percent}")
         return executor(*args, **kwargs)
