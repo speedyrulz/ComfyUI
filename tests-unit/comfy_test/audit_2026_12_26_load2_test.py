@@ -1,3 +1,6 @@
+import json
+
+import pytest
 import torch
 
 from comfy.cli_args import args as cli_args
@@ -5,9 +8,13 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.model_management  # noqa: E402
 import comfy.model_patcher  # noqa: E402
+import comfy.ops  # noqa: E402
 import comfy.sd  # noqa: E402
-from comfy_extras import nodes_model_merging  # noqa: E402
+import comfy.utils  # noqa: E402
+from comfy.quant_ops import QUANT_ALGOS, QuantizedTensor  # noqa: E402
+from comfy_extras import nodes_lora_extract, nodes_model_merging  # noqa: E402
 
 CPU = torch.device("cpu")
 
@@ -113,3 +120,38 @@ def test_model_merge_blocks_uses_longest_prefix_and_groups_ratios():
     m1.model.state_dict_calls = 0
     merged, = nodes_model_merging.ModelMergeBlocks().merge(m1, m2, **ratios)
     check_merge(merged, m1, m2, strengths, 3)
+
+
+def quantize_sd(weights, fmt):
+    sd = {}
+    for name, weight in weights.items():
+        kwargs = {"scale": "recalculate"} if fmt.startswith("float8") else {}
+        sd.update(QuantizedTensor.from_float(weight, QUANT_ALGOS[fmt]["comfy_tensor_layout"], **kwargs).state_dict(f"{name}.weight"))
+        sd[f"{name}.comfy_quant"] = torch.tensor(list(json.dumps({"format": fmt}).encode()), dtype=torch.uint8)
+    return sd
+
+
+def quantized_linear_patcher(weight, fmt):
+    model = torch.nn.Module()
+    model.diffusion_model = torch.nn.Module()
+    model.diffusion_model.fc = comfy.ops.mixed_precision_ops({}, torch.float32).Linear(weight.shape[1], weight.shape[0], bias=False)
+    model.load_state_dict(quantize_sd({"diffusion_model.fc": weight}, fmt))
+    return comfy.model_patcher.ModelPatcher(model, CPU, CPU)
+
+
+@pytest.mark.parametrize("fmt", ["float8_e4m3fn", "int8_tensorwise"])
+@pytest.mark.parametrize("full_load", [True, False])
+@pytest.mark.parametrize("lora_type", list(nodes_lora_extract.LORAType))
+def test_extract_lora_from_quantized_models_uses_real_weights(monkeypatch, fmt, full_load, lora_type):
+    g = torch.Generator().manual_seed(0)
+    w1, w2 = torch.randn(16, 16, generator=g) * 0.1, torch.randn(16, 16, generator=g) * 0.1
+    diff, = nodes_model_merging.ModelSubtract().merge(quantized_linear_patcher(w1, fmt), quantized_linear_patcher(w2, fmt), 1.0)
+    monkeypatch.setattr(comfy.model_management, "load_models_gpu", lambda models: [m.load(CPU, full_load=full_load) for m in models])
+
+    sd = nodes_lora_extract.calc_lora_model(diff, 16, "diffusion_model.", "diffusion_model.", {}, lora_type)
+    if lora_type == nodes_lora_extract.LORAType.FULL_DIFF:
+        out = sd["diffusion_model.fc.diff"]
+    else:
+        out = sd["diffusion_model.fc.lora_up.weight"].float() @ sd["diffusion_model.fc.lora_down.weight"].float()
+    assert not isinstance(out, QuantizedTensor)
+    assert (out - (w1 - w2)).abs().max() < 0.5 * (w1 - w2).abs().max()

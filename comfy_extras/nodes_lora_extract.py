@@ -5,6 +5,7 @@ import folder_paths
 import os
 import logging
 from enum import Enum
+from comfy.quant_ops import QuantizedTensor
 from typing_extensions import override
 from comfy_api.latest import ComfyExtension, io
 from tqdm.auto import trange
@@ -51,9 +52,7 @@ LORA_TYPES = {"standard": LORAType.STANDARD,
 
 def calc_lora_model(model_diff, rank, prefix_model, prefix_lora, output_sd, lora_type, bias_diff=False):
     comfy.model_management.load_models_gpu([model_diff])
-    sd = model_diff.model_state_dict(filter_prefix=prefix_model)
-
-    sd_keys = list(sd.keys())
+    sd_keys = list(model_diff.model_state_dict(filter_prefix=prefix_model))
     for index in trange(len(sd_keys), unit="weight"):
         k = sd_keys[index]
         op_keys = sd_keys[index].rsplit('.', 1)
@@ -63,7 +62,9 @@ def calc_lora_model(model_diff, rank, prefix_model, prefix_lora, output_sd, lora
         if hasattr(op, "comfy_cast_weights") and not getattr(op, "comfy_patched_weights", False):
             weight_diff = model_diff.patch_weight_to_device(k, model_diff.load_device, return_weight=True)
         else:
-            weight_diff = sd[k]
+            weight_diff = getattr(op, op_keys[1])
+        if isinstance(weight_diff, QuantizedTensor):
+            weight_diff = weight_diff.dequantize()
 
         if op_keys[1] == "weight":
             if lora_type == LORAType.STANDARD:
