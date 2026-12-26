@@ -19,7 +19,8 @@ import comfy.model_management as mm  # noqa: E402
 import execution  # noqa: E402
 import nodes  # noqa: E402
 from comfy_api.latest import InputImpl, Types, io  # noqa: E402
-from comfy_api_nodes import nodes_bytedance, nodes_pruna, nodes_topaz  # noqa: E402
+from comfy_api_nodes import nodes_bytedance, nodes_ideogram, nodes_pruna, nodes_topaz  # noqa: E402
+from comfy_api_nodes.apis.ideogram import IdeogramLayerizeResponse  # noqa: E402
 from comfy_api_nodes.apis.topaz import Resolution  # noqa: E402
 from comfy_api_nodes.util import client, svg_layering, upload_helpers  # noqa: E402
 from comfy_api_nodes.util._helpers import sleep_with_interrupt  # noqa: E402
@@ -248,3 +249,23 @@ def test_svg_layer_matching_scores_each_assignment_once(monkeypatch):
 ])
 def test_svg_transform_accepts_compact_numbers(transform, offset):
     assert svg_layering.parse_transform(transform).tolist() == [[1, 0, offset[0]], [0, 1, offset[1]], [0, 0, 1]]
+
+
+def test_ideogram_layerize_keeps_the_layers_that_have_an_image(monkeypatch):
+    layers = [{"box": {"x": i, "y": 0}, "image": image} for i, image in enumerate(
+        ({"url": "background"}, None, {"url": None}, {"url": "good"})
+    )]
+    document = {"canvas": {"width": 4, "height": 4}, "layers": layers}
+    response = IdeogramLayerizeResponse.model_validate({"data": [{"document": document}]})
+    fetched = []
+
+    async def fetch(cls, urls):
+        fetched.extend(urls)
+        return urls
+
+    monkeypatch.setattr(nodes_ideogram, "sync_op", returns(response))
+    monkeypatch.setattr(nodes_ideogram, "_ideogram_layer_images", fetch)
+    model = {"image": torch.zeros(1, 4, 4, 3), "prompt": "", "resolution": "auto"}
+    background, images, stack = asyncio.run(nodes_ideogram.IdeogramLayerizeApi.execute(model)).args
+    assert (background, images, fetched) == ("background", ["good"], ["background", "good"])
+    assert [(layer["name"], layer["x"]) for layer in stack["layers"]] == [("background", 0), ("layer 1", 3)]
