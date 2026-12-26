@@ -119,3 +119,13 @@ def test_t2i_adapter_runs_once_for_padded_hint(size, hint_size):
     assert all(torch.equal(outs[0], o) for o in outs)
     get_control(control, 2, 2, size + 4)
     assert len(model.hints) == 2
+
+
+@pytest.mark.parametrize("sampler", ["dpm_fast", "dpm_adaptive"])
+def test_dpm_single_step_to_zero_denoises(sampler):
+    noise = 0.7 + 14.0 * torch.randn(2, 4, 8, 8, generator=torch.manual_seed(0))
+    steps = []
+    out = comfy.samplers.ksampler(sampler).sampler_function(lambda x, sigma, **kwargs: torch.full_like(x, 0.7), noise, torch.tensor([14.0, 0.0]),
+                                                            extra_args={}, callback=lambda d: steps.append(d["i"]), disable=True)
+    assert torch.allclose(out, torch.full_like(out, 0.7), atol=1e-5)
+    assert steps == [0]

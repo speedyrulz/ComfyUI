@@ -1028,6 +1028,8 @@ def ksampler(sampler_name, extra_options={}, inpaint_options={}):
 
             sigma_min = sigmas[-1]
             if sigma_min == 0:
+                if len(sigmas) == 2:  # one step to 0, nothing to integrate before it
+                    return k_diffusion_sampling.sample_euler(model, noise, sigmas, extra_args=extra_args, callback=callback, disable=disable)
                 sigma_min = sigmas[-2]
             total_steps = len(sigmas) - 1
             return k_diffusion_sampling.sample_dpm_fast(model, noise, sigma_min, sigmas[0], total_steps, extra_args=extra_args, callback=callback, disable=disable)
@@ -1039,6 +1041,8 @@ def ksampler(sampler_name, extra_options={}, inpaint_options={}):
 
             sigma_min = sigmas[-1]
             if sigma_min == 0:
+                if len(sigmas) == 2:  # one step to 0, nothing to integrate before it
+                    return k_diffusion_sampling.sample_euler(model, noise, sigmas, extra_args=extra_args, callback=callback, disable=disable)
                 sigma_min = sigmas[-2]
             return k_diffusion_sampling.sample_dpm_adaptive(model, noise, sigma_min, sigmas[0], extra_args=extra_args, callback=callback, disable=disable, **extra_options)
         sampler_function = dpm_adaptive_function
