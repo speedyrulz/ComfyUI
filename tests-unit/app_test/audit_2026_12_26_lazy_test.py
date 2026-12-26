@@ -3,10 +3,18 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+import torch
+
+from comfy.cli_args import args
+
+if not torch.cuda.is_available():
+    args.cpu = True
 
 import folder_paths
+import main
+import nodes
 from app import governance
-from comfy.cli_args import args
+
 from . import lazy_custom_nodes_test
 from .lazy_custom_nodes_test import NODE, sorted_listdir
 
@@ -117,3 +125,22 @@ async def test_threads_of_other_packs_do_not_count_as_background_work(comfy_ui, 
     assert {name: comfy_ui.record(name)["startup_reason"] for name in ("a_busy", "b_harmless", "c_watcher")} == {
         "a_busy": "starts background work", "b_harmless": None, "c_watcher": "starts background work"}
     assert threading.Thread.start is start
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [0, 1])
+async def test_file_that_exits_at_import_does_not_end_comfyui(comfy_ui, caplog, code):
+    comfy_ui.add("good", node="GoodNode")
+    script = comfy_ui.custom_nodes / "script.py"
+    script.write_text(f"import sys\nsys.exit({code})\n")
+    await comfy_ui.start(lazy=False)
+    assert "GoodNode" in nodes.NODE_CLASS_MAPPINGS
+    assert f"Cannot import {script} module" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_prestartup_script_that_exits_is_named(comfy_ui, caplog):
+    pack = comfy_ui.add("restarts", prestartup_script__py="import sys\nsys.exit(0)\n")
+    with pytest.raises(SystemExit):
+        main.execute_prestartup_script()
+    assert str(pack / "prestartup_script.py") in caplog.text

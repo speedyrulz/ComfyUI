@@ -193,6 +193,10 @@ def execute_prestartup_script():
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             return True
+        except SystemExit as e:
+            # ComfyUI-Manager's script exits on purpose, to restart after it has installed something
+            logging.warning(f"The startup-script {script_path} ends ComfyUI (exit code: {e.code})")
+            raise
         except Exception as e:
             logging.error(f"Failed to execute startup-script: {script_path} / {e}")
         return False

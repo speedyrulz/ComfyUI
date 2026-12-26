@@ -2346,7 +2346,7 @@ async def load_custom_node(module_path: str, ignore=set(), module_parent="custom
         else:
             logging.warning(f"Skip {module_path} module for custom nodes due to the lack of NODE_CLASS_MAPPINGS or comfy_entrypoint (need one).")
             return False
-    except Exception as e:
+    except (Exception, SystemExit) as e:
         logging.warning(traceback.format_exc())
         logging.warning(f"Cannot import {module_path} module for custom nodes: {e}")
         return False
