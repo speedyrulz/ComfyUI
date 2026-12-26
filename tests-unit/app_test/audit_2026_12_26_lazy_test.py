@@ -18,6 +18,7 @@ import main
 import nodes
 from app import governance
 from app.custom_node_manager import CustomNodeManager
+from utils.extra_config import load_extra_path_config
 
 from . import lazy_custom_nodes_test
 from .lazy_custom_nodes_test import NODE, sorted_listdir
@@ -258,3 +259,14 @@ async def test_every_listed_workflow_template_is_served(comfy_ui):
 def test_undecodable_folder_name_does_not_stop_the_start(tmp_path):
     (tmp_path / "workflows").mkdir()
     CustomNodeManager().add_routes(web.RouteTableDef(), web.Application(), [("caf\udce9", str(tmp_path))])
+
+
+@pytest.mark.parametrize("base_path", ["models", None])
+def test_extra_model_paths_can_be_empty_or_a_list(tmp_path, monkeypatch, base_path):
+    monkeypatch.setattr(folder_paths, "folder_names_and_paths", {})
+    config = tmp_path / "extra_model_paths.yaml"
+    config.write_text(f"comfyui:\n  base_path: {base_path or ''}\n  checkpoints:\n  loras:\n    - one\n    -\n    - two\n  vae: |\n    three\n    four\n")
+    load_extra_path_config(str(config))
+    root = tmp_path / (base_path or "")
+    assert {name: paths for name, (paths, _) in folder_paths.folder_names_and_paths.items()} == {
+        "loras": [str(root / "one"), str(root / "two")], "vae": [str(root / "three"), str(root / "four")]}
