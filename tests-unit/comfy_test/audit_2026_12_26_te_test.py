@@ -13,9 +13,13 @@ if not torch.cuda.is_available():
 import comfy.model_management  # noqa: E402
 import comfy.model_state  # noqa: E402
 import comfy.ops  # noqa: E402
+import comfy.text_encoders.flux as flux  # noqa: E402
 import comfy.text_encoders.gemma4 as gemma4  # noqa: E402
 import comfy.text_encoders.lt as lt  # noqa: E402
 import comfy.text_encoders.qwen35 as qwen35  # noqa: E402
+import comfy.text_encoders.qwen3vl as qwen3vl  # noqa: E402
+
+GREEDY = dict(do_sample=False, temperature=1.0, top_k=0, top_p=1.0, min_p=0.0, repetition_penalty=1.0, seed=0)
 
 
 def _randomize(model, scale=0.3):
@@ -101,3 +105,27 @@ def test_ltx_text_generation_does_not_pad_the_prompt(monkeypatch, encoder):
     assert generation[0] == 2 and 0 not in generation
     conditioning = _ids(tokenizer.tokenize_with_weights("a red cat"))
     assert len(conditioning) == 1024 and conditioning[-4] == 2 and conditioning.count(0) == 1020
+
+
+def test_flux3_pads_conditioning_but_not_text_generation():
+    tokenizer, plain = flux.Flux3Tokenizer(), qwen3vl.tokenizer("qwen3vl_4b")()
+    expected = _ids(plain.tokenize_with_weights("a red cat"))
+    assert _ids(tokenizer.tokenize_with_weights("a red cat", min_length=1)) == expected
+    assert _ids(tokenizer.tokenize_with_weights("a red cat")) == expected + [151643] * (80 - len(expected))
+
+
+def test_flux3_text_generation_places_images_like_qwen3vl(monkeypatch):
+    monkeypatch.setitem(qwen3vl.QWEN3VL_VISION, "qwen3vl_4b", dict(hidden_size=32, intermediate_size=64, depth=3, deepstack_visual_indexes=[0, 1, 2]))
+    monkeypatch.setitem(qwen3vl.QWEN3VL_VISION_COMMON, "num_heads", 2)
+    config = dict(vocab_size=64, hidden_size=64, intermediate_size=96, num_hidden_layers=3, num_attention_heads=4, num_key_value_heads=2)
+    options = {"model_name": "tiny", "tiny_model_config": config}
+    model = _randomize(flux.Flux3Qwen3VLModel(dtype=torch.float32, model_options=options))
+    reference = qwen3vl.Qwen3VLClipModel(dtype=torch.float32, model_options=options, model_type="qwen3vl_4b")
+    reference.load_state_dict(model.state_dict())
+    image = {"type": "image", "data": torch.rand(1, 64, 96, 3)}
+    tokens = [[(t, 1.0) for t in (5, 6, image, 7, 8)]]
+    outputs = []
+    for clip in (model, reference):
+        clip.set_clip_options({"execution_device": torch.device("cpu")})
+        outputs.append(clip.generate(tokens, max_length=8, **GREEDY))
+    assert outputs[0] == outputs[1]
