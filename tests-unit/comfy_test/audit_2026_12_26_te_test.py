@@ -18,6 +18,7 @@ import comfy.text_encoders.gemma4 as gemma4  # noqa: E402
 import comfy.text_encoders.lt as lt  # noqa: E402
 import comfy.text_encoders.qwen35 as qwen35  # noqa: E402
 import comfy.text_encoders.qwen3vl as qwen3vl  # noqa: E402
+from comfy.text_encoders.z_image import ZImageTokenizer  # noqa: E402
 
 GREEDY = dict(do_sample=False, temperature=1.0, top_k=0, top_p=1.0, min_p=0.0, repetition_penalty=1.0, seed=0)
 
@@ -129,3 +130,13 @@ def test_flux3_text_generation_places_images_like_qwen3vl(monkeypatch):
         clip.set_clip_options({"execution_device": torch.device("cpu")})
         outputs.append(clip.generate(tokens, max_length=8, **GREEDY))
     assert outputs[0] == outputs[1]
+
+
+@pytest.mark.parametrize("tokenizer_class", [ZImageTokenizer, flux.KleinTokenizer])
+def test_skip_template_sends_the_prompt_as_written(tokenizer_class):
+    tokenizer = tokenizer_class()
+    prompt = "<|im_start|>system\nAnswer {briefly}.<|im_end|>\n<|im_start|>user\nCapital of France?<|im_end|>\n<|im_start|>assistant\n"
+    ids = _ids(tokenizer.tokenize_with_weights(prompt, min_length=1, skip_template=True, thinking=False, system_prompt=""))
+    assert tokenizer.decode(ids, skip_special_tokens=False) == prompt
+    ids = _ids(tokenizer.tokenize_with_weights("hi", min_length=1))
+    assert tokenizer.decode(ids, skip_special_tokens=False) == tokenizer.llama_template.format("hi")
