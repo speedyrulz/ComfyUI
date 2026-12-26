@@ -10,7 +10,10 @@ import comfy.model_patcher  # noqa: E402
 import comfy.sample  # noqa: E402
 import comfy.supported_models  # noqa: E402
 from comfy_extras import nodes_easycache as ne  # noqa: E402
+from comfy_extras.nodes_context_windows import ContextWindowsManualNode, WanContextWindowsManualNode  # noqa: E402
 from comfy_extras.nodes_model_advanced import ModelSamplingSD3  # noqa: E402
+from comfy_extras.nodes_slg import SkipLayerGuidanceDiT  # noqa: E402
+from nodes import ConditioningCombine, ConditioningSetArea  # noqa: E402
 
 CPU = torch.device("cpu")
 WAN = dict(image_model="wan2.1", model_type="t2v", dim=48, ffn_dim=96, num_heads=2, num_layers=2, patch_size=(1, 2, 2), freq_dim=32,
@@ -54,11 +57,100 @@ def lazy(patcher, threshold=0.3):
     return ne.LazyCacheNode.execute(patcher, threshold, 0.1, 0.95, False).result[0]
 
 
+def windows(patcher, **kwargs):
+    # 4 windows over 12 frames
+    return ContextWindowsManualNode.execute(patcher, 5, 2, "standard_static", 1, False, "pyramid", 2, False, **kwargs).result[0]
+
+
+def count_model_runs(patcher, fn):
+    runs = []
+    handle = patcher.model.diffusion_model.patch_embedding.register_forward_pre_hook(lambda *_: runs.append(1))
+    try:
+        return fn(), len(runs)
+    finally:
+        handle.remove()
+
+
+def relative_error(a, b):
+    return ((a - b).abs().mean() / b.abs().mean()).item()
+
+
 @pytest.mark.parametrize("node", [easy, lazy])
 def test_first_run_uses_the_patched_model_sampling(wan, node):
     # the shift patch is only applied to the model when the first run loads it
     patcher = node(ModelSamplingSD3().patch(wan, 1.0)[0])
     assert torch.equal(sample(patcher, latent()), sample(patcher, latent()))
+
+
+@pytest.mark.parametrize("causal_window_fix", [True, False])
+def test_easycache_skips_with_context_windows(wan, causal_window_fix):
+    patcher = windows(wan, causal_window_fix=causal_window_fix)
+    ref, runs = count_model_runs(wan, lambda: sample(patcher, latent(12)))
+    out, cached_runs = count_model_runs(wan, lambda: sample(easy(patcher), latent(12)))
+    assert runs == 4 * 12
+    assert cached_runs % 4 == 0 and cached_runs <= runs * 3 // 4  # all windows of a step are skipped together
+    assert relative_error(out, ref) < 0.1
+
+
+def test_easycache_with_wan_context_window_defaults_keeps_few_diffs(wan, monkeypatch):
+    held = []
+    update_cache_diff = ne.EasyCacheHolder.update_cache_diff
+
+    def spy(self, *args, **kwargs):
+        update_cache_diff(self, *args, **kwargs)
+        held.append(len(self.uuid_cache_diffs))
+
+    monkeypatch.setattr(ne.EasyCacheHolder, "update_cache_diff", spy)
+    # the uniform schedule moves its windows every step
+    patcher = WanContextWindowsManualNode.execute(wan, 17, 4, "standard_uniform", 1, False, "pyramid", True).result[0]
+    _, runs = count_model_runs(wan, lambda: sample(easy(patcher), latent(12)))
+    windows_per_step = -(-runs // 12)
+    assert max(held) <= 2 * 2 * (windows_per_step + 1)  # cond and uncond, two evaluations
+
+
+@pytest.mark.parametrize("node", [easy, lazy])
+def test_cache_restarts_with_every_sequential_window(wan, node):
+    patcher = windows(wan, causal_window_fix=False, sequential_steps=3)
+    ref = sample(patcher, latent(12))
+    assert relative_error(sample(node(patcher), latent(12)), ref) < 0.3
+
+
+def test_easycache_skips_with_area_conds(wan):
+    area = ConditioningCombine().combine(cond(1), ConditioningSetArea().append(cond(3), 64, 64, 32, 32, 1.0)[0])[0]
+    ref, runs = count_model_runs(wan, lambda: sample(wan, latent(1, 16), area))
+    out, cached_runs = count_model_runs(wan, lambda: sample(easy(wan), latent(1, 16), area))
+    assert cached_runs <= runs * 3 // 4
+    assert relative_error(out, ref) < 0.1
+
+
+def test_easycache_keeps_guidance_passes_apart(wan):
+    patcher = SkipLayerGuidanceDiT.execute(wan, 3.0, 0.0, 1.0, double_layers="1", single_layers="").result[0]
+    ref, runs = count_model_runs(wan, lambda: sample(patcher, latent(), steps=16))
+    out, cached_runs = count_model_runs(wan, lambda: sample(easy(patcher), latent(), steps=16))
+    assert cached_runs % 2 == 0 and cached_runs <= runs * 3 // 4  # the skip layer pass is skipped with the positive
+    assert relative_error(out, ref) < 0.1
+
+
+def run_holder(holder, xs):
+    holder.start_t = 1e9
+    computed = []
+    for step, x in enumerate(xs):
+        def model(x, *args):
+            computed.append(step)
+            return x * 0.5
+        sigma = torch.tensor([1.0 - step / 20])
+        if isinstance(holder, ne.LazyCacheHolder):
+            ne.lazycache_predict_noise_wrapper(model, x, sigma, {"transformer_options": {"easycache": holder}})
+        else:
+            holder.begin_step()
+            ne.easycache_forward_wrapper(model, x, sigma, None, None, {"easycache": holder, "sigmas": sigma, "uuids": ["cond"]})
+    return computed
+
+
+@pytest.mark.parametrize("holder", [ne.EasyCacheHolder, ne.LazyCacheHolder])
+def test_latent_size_may_change_on_consecutive_steps(holder):
+    xs = [torch.full((1, 4, 16, width), 1.0 - step / 50) for step, width in enumerate([16, 16, 24, 32, 32, 32, 32, 32])]
+    assert run_holder(holder(0.5, 0.0, 1.0, 8, False, output_channels=4), xs) == [0, 1, 2, 3, 4]
 
 
 @pytest.mark.parametrize("first, last", [(easy, lazy), (lazy, easy), (easy, easy)])
