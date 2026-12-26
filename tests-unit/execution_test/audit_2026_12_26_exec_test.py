@@ -1,10 +1,12 @@
 import asyncio
 import signal
 import sys
+import uuid
 from unittest.mock import MagicMock
 
 import pytest
 import torch
+from aiohttp.test_utils import TestClient, TestServer
 
 from comfy.cli_args import args
 
@@ -15,6 +17,7 @@ import comfy.model_management  # noqa: E402
 import execution  # noqa: E402
 import main  # noqa: E402
 import nodes  # noqa: E402
+import server  # noqa: E402
 from comfy_execution import caching, progress  # noqa: E402
 from comfy_execution.graph import DynamicPrompt  # noqa: E402
 from comfy_execution.jobs import get_job  # noqa: E402
@@ -54,6 +57,18 @@ def make_executor():
 
 def node(class_type, **inputs):
     return {"class_type": class_type, "inputs": inputs}
+
+
+def with_server(use):
+    """Run use(client, prompt_server) against a real PromptServer that has no prompt worker."""
+    async def run():
+        assets = MagicMock(enabled=False)
+        assets.register_upload.return_value = None
+        prompt_server = server.PromptServer(asyncio.get_running_loop(), assets)
+        prompt_server.app.add_routes(prompt_server.routes)
+        async with TestClient(TestServer(prompt_server.app)) as client:
+            return await use(client, prompt_server)
+    return asyncio.run(run())
 
 
 @pytest.fixture(autouse=True)
@@ -200,3 +215,23 @@ def test_expanded_nodes_get_their_cache_key_built_once(register, monkeypatch, ma
 
     assert asyncio.run(expand()) == {"1", "1.0", "1.1", "1.2"}
     assert sorted(built) == ["1", "1.0", "1.1", "1.2"]
+
+
+def test_cancelling_jobs_does_not_copy_the_queued_workflows():
+    copies = []
+
+    class Workflow(dict):
+        def __deepcopy__(self, memo):
+            copies.append(1)
+            return self
+
+    async def use(client, prompt_server):
+        ids = [str(uuid.uuid4()) for _ in range(4)]
+        for number, prompt_id in enumerate(ids):
+            prompt_server.prompt_queue.put((number, prompt_id, Workflow(), {}, [], {}))
+        response = await client.post("/api/jobs/cancel", json={"job_ids": ids[1:3] + [str(uuid.uuid4())]})
+        assert (response.status, await response.json()) == (200, {"cancelled": True})
+        assert [item[1] for item in prompt_server.prompt_queue.queue] == [ids[0], ids[3]]
+
+    with_server(use)
+    assert copies == []

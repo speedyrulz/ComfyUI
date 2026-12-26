@@ -1096,7 +1096,7 @@ class PromptServer():
             Returns True when a cancel was actually dispatched (running or
             pending job), False when the call was a no-op (terminal/unknown id).
             """
-            running, queued = self.prompt_queue.get_current_queue()
+            running, queued = self.prompt_queue.get_current_queue_volatile()
             history = self.prompt_queue.get_history()
 
             def interrupt(prompt_id):
