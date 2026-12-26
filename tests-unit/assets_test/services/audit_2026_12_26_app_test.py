@@ -2,11 +2,14 @@ import os
 from types import SimpleNamespace
 
 import pytest
+import pytest_asyncio
+from aiohttp import web
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 import folder_paths
 from app.assets import mode, scanner, scanner_changes, seeder as seeder_module
+from app.assets.api import routes
 from app.assets.database.models import Asset, AssetContent, AssetTag, Tag
 from app.assets.database.queries.records import RecordPageSpec, create_content, create_record, list_records_page
 from app.assets.database.queries.tags import list_tag_counts_for_filtered_assets, list_tags_with_usage
@@ -245,3 +248,29 @@ def test_output_listed_by_a_scan_before_its_registration_keeps_one_record(file_d
         records = {record.job_id: record for record in session.scalars(select(Asset))}
         assert [records[job].id for job in ("job-1", "job-2", "job-3")] == [registered.id, again.id, last.id]
         assert [records[job].content.is_missing for job in ("job-1", "job-2", "job-3")] == [True, True, False]
+
+
+@pytest_asyncio.fixture
+async def assets_client(aiohttp_client, file_db, monkeypatch):
+    monkeypatch.setattr(routes, "_ASSETS_ENABLED", True)
+    app = web.Application()
+    app.add_routes(routes.ROUTES)
+    return await aiohttp_client(app)
+
+
+@pytest.mark.asyncio
+async def test_names_too_long_for_a_cursor_are_refused(assets_client, monkeypatch):
+    monkeypatch.setattr(mode, "hashing_enabled", lambda: True)
+    with create_session() as session:
+        first, *_ = [add_record(session, f"/in/{name}.txt")[0] for name in "abc"]
+        session.commit()
+
+    too_long = await assets_client.put(f"/api/assets/{first}", json={"name": "n" * 513})
+    longest = await assets_client.put(f"/api/assets/{first}", json={"name": "n" * 512})
+    from_hash = await assets_client.post("/api/assets/from-hash", json={"hash": "blake3:" + "0" * 64, "name": "n" * 513})
+
+    assert [too_long.status, longest.status, from_hash.status] == [400, 200, 400]
+    assert (await from_hash.json())["error"]["code"] == "INVALID_BODY"
+    listed = await assets_client.get("/api/assets?sort=name&order=desc&limit=1")
+    assert listed.status == 200
+    assert (await listed.json())["next_cursor"]
