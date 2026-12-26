@@ -77,3 +77,21 @@ async def test_pack_with_a_disabled_node_stays_deferred_after_use(comfy_ui, monk
         await comfy_ui.load("FirstNode")
         info = await comfy_ui.object_info()
         assert "FirstNode" in info and "Unwanted" not in info
+
+
+@pytest.mark.asyncio
+async def test_pack_that_writes_a_file_at_import_stays_deferred_after_use(comfy_ui):
+    code = "folder = os.path.dirname(__file__)\nwith open(os.path.join(folder, f'{len(os.listdir(folder))}.json'), 'w'):\n    pass\n"
+    pack = comfy_ui.add("first", code, node="FirstNode")
+    await comfy_ui.record_and_restart()
+    for _ in range(2):
+        assert await comfy_ui.deferred() == {"FirstNode": "first"}
+        await comfy_ui.load("FirstNode")
+        await comfy_ui.start()
+    assert await comfy_ui.deferred() == {"FirstNode": "first"}
+
+    # updated while ComfyUI runs: what the record says of it is out of date
+    (pack / "helper.py").write_text("")
+    await comfy_ui.load("FirstNode")
+    await comfy_ui.start()
+    assert await comfy_ui.deferred() == {}

@@ -471,10 +471,13 @@ class LazyCustomNodes:
             self.failed.add(module_path)
             return
         record = self.records[module_path]
+        unchanged = record["fingerprint"] == fingerprint(module_path)
         folders = {folder: copy.deepcopy(folder_paths.folder_names_and_paths[folder]) for folder in record["model_folders"]}
         time_before = time.perf_counter()
         # names that another pack registered stay that pack's
         success = await nodes.load_custom_node(module_path, set(nodes.NODE_CLASS_MAPPINGS), module_parent="custom_nodes")
+        if unchanged:
+            record["fingerprint"] = fingerprint(module_path)  # packs can write files while they are imported
         for folder, (paths, extensions) in folders.items():
             # the pack may have created its model folder again, without what other packs added to it since startup
             entry = folder_paths.folder_names_and_paths[folder]
