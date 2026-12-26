@@ -1,5 +1,8 @@
+import base64
+import json
 import os
 import stat
+import struct
 from urllib.parse import quote
 
 import pytest
@@ -115,3 +118,27 @@ def test_model_list_includes_the_extensions_a_type_registered(tmp_path, monkeypa
         assert names("audit_unet") == ["flux.safetensors"]
         assert names("audit_unet_gguf") == ["flux.gguf", "flux.safetensors"]
         assert names("audit_any") == ["flux.safetensors"]
+
+
+def cover_header(images):
+    header = json.dumps({"__metadata__": {"ssmd_cover_images": images}}).encode()
+    return struct.pack("<Q", len(header)) + header
+
+
+@pytest.mark.parametrize("data, covers", [
+    (b"", []),
+    (b"abc", []),
+    (struct.pack("<Q", 4000) + b'{"cut off', []),
+    (struct.pack("<Q", 100) + b"\xff" * 100, []),
+    (cover_header("not json"), []),
+    (cover_header("null"), []),
+    (cover_header(json.dumps([base64.b64encode(b"cover").decode(), 1])), [b"cover"]),
+], ids=["empty", "short", "cut off", "garbage", "covers not json", "covers null", "one bad cover"])
+def test_unreadable_cover_does_not_hide_the_other_previews(tmp_path, data, covers):
+    (tmp_path / "model.safetensors").write_bytes(data)
+    (tmp_path / "model.png").write_bytes(b"picture")
+
+    picture, *embedded = ModelFileManager().get_model_previews(str(tmp_path / "model.safetensors"))
+
+    assert picture == str(tmp_path / "model.png")
+    assert [cover.read() for cover in embedded] == covers
