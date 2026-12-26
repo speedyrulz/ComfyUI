@@ -276,3 +276,26 @@ def test_checkpoint_loader_uses_metadata_of_diffusion_model_only_files(ltxv_file
     model, *_ = comfy.sd.load_checkpoint_guess_config(path)
     assert model.model.diffusion_model.causal_temporal_positioning
     assert model.model.model_config.unet_config == comfy.sd.load_diffusion_model(path).model.model_config.unet_config
+
+
+@pytest.mark.parametrize("fmt", ["float8_e4m3fn", "int8_tensorwise", None])
+def test_patches_apply_to_quantized_embedding(fmt):
+    g = torch.Generator().manual_seed(0)
+    weight, other = torch.randn(32, 16, generator=g) * 0.1, torch.randn(32, 16, generator=g) * 0.1
+    model = torch.nn.Module()
+    model.emb = comfy.ops.mixed_precision_ops({}, torch.float32).Embedding(32, 16)
+    model.load_state_dict({"emb.weight": weight} if fmt is None else quantize_sd({"emb": weight}, fmt))
+    patcher = comfy.model_patcher.ModelPatcher(model, CPU, CPU)
+    before = patcher.model.emb(torch.arange(32)).detach().clone()
+
+    merged = patcher.clone()
+    merged.add_patches({"emb.weight": (other,)}, 0.5, 0.5)
+    saved = merged.patch_weight_to_device("emb.weight", return_weight=True)
+    assert isinstance(saved, QuantizedTensor) == (fmt is not None)
+    assert (saved - (weight + other) / 2).abs().max() < 0.03
+
+    merged.patch_model(CPU)
+    assert isinstance(model.emb.weight, QuantizedTensor) == (fmt is not None)
+    assert (model.emb(torch.arange(32)) - (weight + other) / 2).abs().max() < 0.03
+    merged.unpatch_model(CPU)
+    assert torch.equal(model.emb(torch.arange(32)), before)

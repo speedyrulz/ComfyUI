@@ -1952,6 +1952,22 @@ def mixed_precision_ops(quant_config={}, compute_dtype=torch.bfloat16, full_prec
                 sd = destination if destination is not None else {}
                 return _quantized_weight_state_dict(self, sd, prefix)
 
+            def convert_weight(self, weight, inplace=False, **kwargs):
+                if isinstance(weight, QuantizedTensor):
+                    return weight.dequantize()
+                return weight
+
+            def set_weight(self, weight, inplace_update=False, seed=None, return_weight=False, **kwargs):
+                if isinstance(self.weight, QuantizedTensor):
+                    weight = self.weight.requantize_from_float(weight, scale="recalculate", stochastic_rounding=seed, inplace_ops=True).to(self.weight.dtype)
+                else:
+                    weight = comfy.float.stochastic_rounding(weight, self.weight.dtype, seed=seed)
+                if return_weight:
+                    return weight
+                # Restoring in place would put the old data under the new scale
+                assert not inplace_update or not isinstance(weight, QuantizedTensor)
+                self.weight = torch.nn.Parameter(weight, requires_grad=False)
+
             def host_rows(self, input, out_dtype=None):
                 weight = self.weight
                 if not isinstance(weight, QuantizedTensor):
