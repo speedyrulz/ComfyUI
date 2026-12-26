@@ -498,10 +498,11 @@ class IndexListContextHandler(ContextHandlerABC):
                 try:
                     cond_item = actual_cond[key]
                     if isinstance(cond_item, torch.Tensor):
+                        dim = max(self.dim - 1, 0) if key == "mask" else self.dim  # masks have no channel dim
                         # check that tensor is the expected length - x.size(0)
-                        if self.dim < cond_item.ndim and cond_item.size(self.dim) == x_in.size(self.dim):
+                        if dim < cond_item.ndim and cond_item.size(dim) == x_in.size(self.dim):
                             # if so, it's subsetting time - tell controls the expected indeces so they can handle them
-                            actual_cond_item = window.get_tensor(cond_item)
+                            actual_cond_item = window.get_tensor(cond_item, dim=dim)
                             resized_actual_cond[key] = actual_cond_item.to(device)
                         else:
                             resized_actual_cond[key] = cond_item.to(device)

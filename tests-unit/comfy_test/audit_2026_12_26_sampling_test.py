@@ -47,3 +47,19 @@ def test_video_area_follows_context_windows(schedule, stride, step, causal, star
     assert len(windows) > 1
     for frames, reached in windows:
         assert reached == frames & area
+
+
+@pytest.mark.parametrize("bounds", [False, True])
+@pytest.mark.parametrize("causal", [False, True])
+def test_mask_per_frame_follows_context_windows(bounds, causal):
+    mask = torch.zeros(20, 20, 6)
+    mask[10:] = 1.0
+    _, _, windows = run_windows({"mask": mask, "set_area_to_bounds": bounds}, causal=causal)
+    for frames, reached in windows:
+        assert reached == frames & set(range(10, 20))
+
+
+def test_still_mask_with_latent_height_equal_to_frame_count():
+    _, _, windows = run_windows({"mask": torch.ones(1, 20, 6)})
+    for frames, reached in windows:
+        assert reached == frames
