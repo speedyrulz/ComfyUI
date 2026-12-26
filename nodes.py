@@ -40,6 +40,7 @@ from comfy.cli_args import args
 import importlib
 
 from app import governance
+from app import lazy_custom_nodes
 import folder_paths
 import latent_preview
 import node_helpers
@@ -2393,9 +2394,14 @@ async def init_external_custom_nodes():
                 logging.warning(refusal)
                 continue
 
+            if lazy_custom_nodes.defer(module_path):
+                continue
+
             time_before = time.perf_counter()
-            success = await load_custom_node(module_path, base_node_names, module_parent="custom_nodes")
+            success = await lazy_custom_nodes.load_at_startup(module_path, base_node_names)
             node_import_times.append((time.perf_counter() - time_before, module_path, success))
+
+    lazy_custom_nodes.finish_startup()
 
     if len(node_import_times) > 0:
         logging.info("\nImport times for custom nodes:")

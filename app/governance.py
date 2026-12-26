@@ -233,8 +233,9 @@ def apply_disabled_nodes(disabled: set[str]) -> None:
         return
 
     import nodes
+    from app import lazy_custom_nodes
 
-    missing = disabled.difference(nodes.NODE_CLASS_MAPPINGS)
+    missing = disabled.difference(nodes.NODE_CLASS_MAPPINGS) - lazy_custom_nodes.remove_nodes(disabled)
     pruned = len(disabled) - len(missing)
     for node_id in disabled:
         nodes.NODE_CLASS_MAPPINGS.pop(node_id, None)

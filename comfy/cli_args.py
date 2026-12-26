@@ -219,6 +219,8 @@ parser.add_argument("--windows-standalone-build", action="store_true", help="Win
 parser.add_argument("--disable-metadata", action="store_true", help="Disable saving prompt metadata in files.")
 parser.add_argument("--disable-all-custom-nodes", action="store_true", help="Disable loading all custom nodes.")
 parser.add_argument("--whitelist-custom-nodes", type=str, nargs='+', default=[], help="Specify custom node folders to load even when --disable-all-custom-nodes is enabled.")
+parser.add_argument("--lazy-custom-nodes", action="store_true", help="Import slow custom node packs when their nodes are first used instead of at startup. A pack is deferred only after it has been imported once and its node list has been loaded in the UI. Packs that patch ComfyUI always load at startup.")
+parser.add_argument("--always-load-custom-nodes", type=str, nargs='+', default=[], help="Specify custom node folders to load at startup even when --lazy-custom-nodes is enabled.")
 parser.add_argument("--disabled-nodes-config", type=str, default=None, metavar="PATH", help="Path to a YAML file listing node IDs to disable.")
 parser.add_argument("--disable-partner-nodes", action="store_true", help="Disable loading partner nodes (the paid API nodes). The frontend keeps its internet access.")
 parser.add_argument("--offline", action="store_true", help="Prevent the frontend from communicating with the internet by setting a restrictive Content-Security-Policy header. Also disables partner nodes.")

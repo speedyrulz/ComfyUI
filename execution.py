@@ -24,6 +24,7 @@ from comfy.internal_logging import detail
 
 from latent_preview import set_preview_method
 import nodes
+from app import lazy_custom_nodes
 from comfy_execution.caching import (
     BasicCache,
     CacheKeySetID,
@@ -611,6 +612,7 @@ async def execute(server: "ExecutionServer", dynprompt, caches, current_item, ex
                 if new_graph is None:
                     cached_outputs.append((False, node_outputs))
                 else:
+                    await lazy_custom_nodes.ensure_loaded([node_info["class_type"] for node_info in new_graph.values()])
                     for node_id, node_info in new_graph.items():
                         new_node_ids.append(node_id)
                         display_id = node_info.get("override_display_id", unique_id)
