@@ -11,10 +11,14 @@ if not torch.cuda.is_available():
 import comfy.conds  # noqa: E402
 import comfy.context_windows as cw  # noqa: E402
 import comfy.controlnet  # noqa: E402
+import comfy.latent_formats  # noqa: E402
+import comfy.model_base  # noqa: E402
 import comfy.model_patcher  # noqa: E402
 import comfy.model_sampling as ms  # noqa: E402
 import comfy.samplers  # noqa: E402
+import comfy.utils  # noqa: E402
 from comfy_extras.nodes_apg import APG  # noqa: E402
+from comfy_extras.nodes_custom_sampler import AddNoise, RandomNoise  # noqa: E402
 from comfy_extras.nodes_perpneg import PerpNeg, perp_neg  # noqa: E402
 
 CPU = torch.device("cpu")
@@ -195,3 +199,52 @@ def test_apg_momentum_does_not_outlive_a_run():
     used.clone().cleanup()  # the sampler does this at the end of a run, also when it was cancelled
     for i, sigma in enumerate((3.0, 1.0)):
         assert torch.equal(step(used, 12, sigma, i), step(fresh, 12, sigma, i))
+
+
+def make_sampling(kind, base=ms.ModelSamplingDiscreteFlow, **settings):
+    return type("ModelSampling", (base, kind), {})(SimpleNamespace(sampling_settings=settings))
+
+
+def add_noise(model, sigmas, latent):
+    patcher = SimpleNamespace(model=model, get_model_object=lambda name: getattr(model, name))
+    return AddNoise.execute(patcher, RandomNoise.execute(3).args[0], torch.tensor(sigmas), {"samples": latent}).args[0]["samples"]
+
+
+def sampler_start(model, sigma, noise, latent):
+    """The state sampling starts from, as CFGGuider.sample builds it."""
+    model.latent_shapes = None
+    if latent.is_nested:
+        latent, model.latent_shapes = comfy.utils.pack_latents(latent.unbind())
+        noise, _ = comfy.utils.pack_latents(noise.unbind())
+    return model.model_sampling.noise_scaling(torch.tensor(sigma), noise, model.process_latent_in(latent))
+
+
+def make_model(model_sampling, cls=comfy.model_base.BaseModel, latent_format=comfy.latent_formats.Flux):
+    model = cls.__new__(cls)
+    torch.nn.Module.__init__(model)
+    model.model_sampling, model.latent_format, model.latent_shapes = model_sampling, latent_format(), None
+    return model
+
+
+@pytest.mark.parametrize("kind, settings", [(ms.EPS, {}), (ms.CONST, {}), (ms.CONST, {"noise_scale": 0.5}), (ms.CONST_NOISY_LATENT, {"noise_scale": 0.5}), (ms.COSMOS_RFLOW, {})])
+@pytest.mark.parametrize("sigmas", [[0.75, 0.3, 0.0], [0.2]])
+def test_add_noise_matches_the_noise_of_the_sampler(kind, settings, sigmas):
+    latent = torch.randn(2, 16, 8, 8, generator=torch.manual_seed(1))
+    model = make_model(make_sampling(kind, **settings))
+    noise = RandomNoise.execute(3).args[0].generate_noise({"samples": latent})
+    expected = sampler_start(model, sigmas[0], noise, latent)
+
+    noisy = add_noise(model, sigmas, latent)
+
+    assert torch.allclose(sampler_start(model, sigmas[0], torch.zeros_like(latent), noisy), expected, atol=1e-5)
+    if kind in (ms.EPS, ms.COSMOS_RFLOW):
+        assert torch.equal(noisy, model.process_latent_out(expected))
+
+
+def test_add_noise_keeps_noise_at_sigma_1_and_image_to_image_latents():
+    latent = torch.randn(1, 16, 8, 8, generator=torch.manual_seed(1))
+    model = make_model(make_sampling(ms.CONST))
+    noise = RandomNoise.execute(3).args[0].generate_noise({"samples": latent})
+    assert torch.equal(add_noise(model, [1.0, 0.5, 0.0], latent), model.process_latent_out(noise))
+    model = make_model(make_sampling(ms.IMG_TO_IMG_FLOW))
+    assert torch.allclose(add_noise(model, [0.75, 0.0], latent), latent, atol=1e-6)

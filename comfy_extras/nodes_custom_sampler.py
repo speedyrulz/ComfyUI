@@ -1117,6 +1117,10 @@ class AddNoise(io.ComfyNode):
         if torch.count_nonzero(latent_image) > 0: #Don't shift the empty latent image.
             latent_image = process_latent_in(latent_image)
         noisy = model_sampling.noise_scaling(scale, noisy, latent_image)
+        # flow samplers scale the latent they get by 1 - sigma, undo that in advance (not at sigma 1, where nothing is left of it)
+        latent_scale = model_sampling.noise_scaling(scale, noisy.new_zeros([1] * noisy.ndim), noisy.new_ones([1] * noisy.ndim))
+        if latent_scale > 0:
+            noisy = noisy / latent_scale
         noisy = process_latent_out(noisy)
         noisy = torch.nan_to_num(noisy, nan=0.0, posinf=0.0, neginf=0.0)
 
