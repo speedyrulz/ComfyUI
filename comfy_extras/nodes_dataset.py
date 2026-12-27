@@ -445,7 +445,7 @@ def save_images_to_folder(image_list, output_dir, prefix="image", overwrite=True
     """Utility function to save a list of image tensors to disk.
 
     Args:
-        image_list: List of image tensors (each [1, H, W, C] or [H, W, C] or [C, H, W])
+        image_list: List of image tensors (each [N, H, W, C] or [H, W, C] or [C, H, W])
         output_dir: Directory to save images to
         prefix: Filename prefix
 
@@ -455,13 +455,13 @@ def save_images_to_folder(image_list, output_dir, prefix="image", overwrite=True
     os.makedirs(output_dir, exist_ok=True)
     saved_files = []
 
-    for idx, img_tensor in enumerate(image_list):
+    images = []
+    for image in image_list:
+        images.extend(image if isinstance(image, torch.Tensor) and image.dim() == 4 else [image])
+
+    for idx, img_tensor in enumerate(images):
         # Handle different tensor shapes
         if isinstance(img_tensor, torch.Tensor):
-            # Remove batch dimension if present [1, H, W, C] -> [H, W, C]
-            if img_tensor.dim() == 4 and img_tensor.shape[0] == 1:
-                img_tensor = img_tensor.squeeze(0)
-
             # If tensor is [C, H, W], permute to [H, W, C]
             if img_tensor.dim() == 3 and img_tensor.shape[0] in [1, 3, 4]:
                 if (
@@ -487,6 +487,7 @@ def save_images_to_folder(image_list, output_dir, prefix="image", overwrite=True
             _, _, counter, _, resolved_prefix = folder_paths.get_save_image_path(prefix, output_dir)
             filename = f"{resolved_prefix}_{counter:05}_{idx:05d}.png"
         filepath = secure_subfolder_path(output_dir, filename)
+        os.makedirs(os.path.dirname(filepath), exist_ok=True)
         img.save(filepath)
         saved_files.append(filename)
 
@@ -589,6 +590,12 @@ class SaveImageTextDataSetToFolderNode(io.ComfyNode):
         folder_name = folder_name[0]
         filename_prefix = filename_prefix[0]
         mode = mode[0]
+
+        num_images = sum(len(image) if image.dim() == 4 else 1 for image in images)
+        if texts and len(texts) == 1:
+            texts = texts * num_images
+        elif texts and len(texts) != num_images:
+            raise ValueError(f"Number of texts ({len(texts)}) does not match number of images ({num_images}). Text list should have length {num_images}, 1, or 0.")
 
         output_dir = secure_subfolder_path(folder_paths.get_output_directory(), folder_name)
         saved_files = save_images_to_folder(images, output_dir, filename_prefix, mode=='overwrite')

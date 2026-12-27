@@ -199,3 +199,22 @@ def test_folder_loaders_notice_changed_files(dataset, node, monkeypatch):
     (dataset / "img1.png").unlink()
     seen.append(node.fingerprint_inputs("set"))
     assert all(a != b for a, b in zip(seen, seen[1:]))
+
+
+@pytest.mark.parametrize("mode", ["overwrite", "increment"])
+def test_save_image_text_takes_batches_and_subfolders(tmp_path, monkeypatch, mode):
+    monkeypatch.setattr(folder_paths, "get_output_directory", lambda: str(tmp_path))
+    images = [torch.full((2, 8, 8, 3), 0.2), torch.full((1, 8, 8, 3), 0.8)]
+
+    def save(name, texts):
+        nodes_dataset.SaveImageTextDataSetToFolderNode.execute(images, [name], ["sub/image"], [mode], texts)
+        folder = tmp_path / name / "sub"
+        assert [Image.open(f).getpixel((0, 0))[0] for f in sorted(folder.glob("*.png"))] == [51, 51, 204]
+        return [f.read_text() for f in sorted(folder.glob("*.txt"))]
+
+    assert save("each", ["a", "b", "c"]) == ["a", "b", "c"]
+    assert save("single", ["a"]) == ["a"] * 3
+    assert save("none", None) == []
+    with pytest.raises(ValueError, match="Number of texts"):
+        save("mismatch", ["a", "b"])
+    assert not (tmp_path / "mismatch").exists()
