@@ -184,7 +184,7 @@ class AudioVAE(torch.nn.Module):
 
         # the tiler needs time last, these latents are [B, C, time, frequency]
         return comfy.utils.tiled_scale_multidim(
-            latents.transpose(2, 3).flatten(1, 2), decode, tile=(tile_x,), overlap=overlap,
+            latents.transpose(2, 3).flatten(1, 2), decode, tile=(tile_x,), overlap=max(1, overlap),  # the first latent of a tile is only one mel frame
             upscale_amount=(length,), index_formulas=(LATENT_DOWNSAMPLE_FACTOR * samples_per_mel,),
             out_channels=self.autoencoder.decoder.out_ch, output_device=comfy.model_management.intermediate_device())
 

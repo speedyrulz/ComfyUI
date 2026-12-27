@@ -175,6 +175,8 @@ def test_ltx_audio_vae_tiles_along_time(monkeypatch):
         tiled = VAEDecodeAudioTiled.execute(vae, latent, tile_size, 32)[0]["waveform"]
         assert tiled.shape == decoded.shape
         assert torch.nn.functional.mse_loss(tiled, decoded) < 0.01 * decoded.var()
+    without_overlap = VAEDecodeAudioTiled.execute(vae, latent, 96, 0)[0]["waveform"]
+    assert without_overlap.shape == decoded.shape and without_overlap.isfinite().all()
     oom_once(monkeypatch, vae, "decode")
     assert VAEDecodeAudio.execute(vae, latent)[0]["waveform"].shape == decoded.shape
 
