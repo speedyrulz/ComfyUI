@@ -69,3 +69,13 @@ def test_sam3_track_masks_are_resized_one_frame_at_a_time(monkeypatch):
     assert sizes == [2] * 5
     assert torch.equal(torch.stack(masks), expected[..., None])
     assert torch.equal(torch.stack(boxes), torch.stack([torch.stack([sam3d_utils._bbox_from_mask(m) for m in f]) for f in expected]))
+
+
+@pytest.mark.parametrize("decimation", (1, 2, 3, 4, 8))
+def test_grid_mesh_cuts_depth_jumps_at_every_decimation(decimation):
+    ys, xs = torch.meshgrid(torch.arange(64.0), torch.arange(80.0), indexing="ij")
+    depth = torch.where((xs - 37) ** 2 + (ys - 30) ** 2 < 19 ** 2, 1.0, 3.0)
+    vertices, faces, _ = geometry.triangulate_grid_mesh(torch.stack([xs, ys, depth], -1), decimation=decimation)
+    z = vertices[faces][..., 2]
+    assert set(z.unique().tolist()) == {1.0, 3.0}
+    assert (z.amax(1) == z.amin(1)).all()

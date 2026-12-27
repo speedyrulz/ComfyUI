@@ -162,6 +162,8 @@ def triangulate_grid_mesh(points: torch.Tensor, mask: Optional[torch.Tensor] = N
         d_finite = torch.where(finite, d, torch.zeros_like(d))
         edge = depth_map_edge(d_finite, rtol=discontinuity_threshold)
         mask = mask & ~edge
+        # Quads with an edge pixel anywhere in their footprint, so jumps between two kept pixels are cut too.
+        cut = F.max_pool2d(edge[None].float(), decimation + 1, stride=decimation)[0] > 0
 
     if decimation > 1:
         points = points[::decimation, ::decimation].contiguous()
@@ -183,6 +185,8 @@ def triangulate_grid_mesh(points: torch.Tensor, mask: Optional[torch.Tensor] = N
 
     a, b, c, d = idx[:-1, :-1], idx[:-1, 1:], idx[1:, 1:], idx[1:, :-1]
     quad_ok = (a >= 0) & (b >= 0) & (c >= 0) & (d >= 0)
+    if decimation > 1 and discontinuity_threshold > 0:
+        quad_ok &= ~cut
     a, b, c, d = a[quad_ok], b[quad_ok], c[quad_ok], d[quad_ok]
     faces = torch.cat([torch.stack([a, b, c], dim=-1), torch.stack([a, c, d], dim=-1)], dim=0).contiguous()
     return vertices, faces, uvs
