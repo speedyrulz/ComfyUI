@@ -403,13 +403,13 @@ class SAM3Detector(nn.Module):
         self.geometry_encoder = GeometryEncoder(d_model=d_model, device=device, dtype=dtype, operations=operations)
         self.dot_prod_scoring = DotProductScoring(d_model=d_model, device=device, dtype=dtype, operations=operations)
 
-    def _get_backbone_features(self, images):
+    def _get_backbone_features(self, images, cached_trunk=None):
         """Run backbone and return (detector_features, detector_positions, tracker_features, tracker_positions)."""
         bb = self.backbone["vision_backbone"]
         if bb.multiplex:
-            all_f, all_p, tf, tp = bb(images, tracker_mode="propagation")
+            all_f, all_p, tf, tp = bb(images, tracker_mode="propagation", cached_trunk=cached_trunk)
         else:
-            all_f, all_p, tf, tp = bb(images, need_tracker=True)
+            all_f, all_p, tf, tp = bb(images, need_tracker=True, cached_trunk=cached_trunk)
         return all_f, all_p, tf, tp
 
     @staticmethod
@@ -469,8 +469,8 @@ class SAM3Detector(nn.Module):
         masks = self.segmentation_head(query_out, seg_features, encoder_hidden_states=memory, prompt=text_embeddings, prompt_mask=text_mask)
         return box_cxcywh_to_xyxy(pred_boxes), scores, masks, dec_out
 
-    def forward(self, images, text_embeddings=None, text_mask=None, points=None, boxes=None, threshold=0.3):
-        features, positions, _, _ = self._get_backbone_features(images)
+    def forward(self, images, text_embeddings=None, text_mask=None, points=None, boxes=None, threshold=0.3, cached_trunk=None):
+        features, positions, _, _ = self._get_backbone_features(images, cached_trunk)
 
         if text_embeddings is not None:
             text_embeddings = self.backbone["language_backbone"]["resizer"](text_embeddings)
@@ -516,7 +516,10 @@ class SAM3Model(nn.Module):
     def forward(self, images, **kwargs):
         return self.detector(images, **kwargs)
 
-    def forward_segment(self, images, point_inputs=None, box_inputs=None, mask_inputs=None):
+    def forward_trunk(self, images):
+        return self.detector.backbone["vision_backbone"].trunk(images)
+
+    def forward_segment(self, images, point_inputs=None, box_inputs=None, mask_inputs=None, cached_trunk=None):
         """Interactive segmentation using SAM decoder with point/box/mask prompts.
 
         Args:
@@ -524,14 +527,15 @@ class SAM3Model(nn.Module):
             point_inputs: {"point_coords": [B, N, 2], "point_labels": [B, N]} in 1008x1008 pixel space
             box_inputs: [B, 2, 2] box corners (top-left, bottom-right) in 1008x1008 pixel space
             mask_inputs: [B, 1, H, W] coarse mask logits to refine
+            cached_trunk: output of forward_trunk for these images, to segment them several times
         Returns:
             [B, 1, image_size, image_size] high-res mask logits
         """
         bb = self.detector.backbone["vision_backbone"]
         if bb.multiplex:
-            _, _, tracker_features, tracker_positions = bb(images, tracker_mode="interactive")
+            _, _, tracker_features, tracker_positions = bb(images, tracker_mode="interactive", cached_trunk=cached_trunk)
         else:
-            _, _, tracker_features, tracker_positions = bb(images, need_tracker=True)
+            _, _, tracker_features, tracker_positions = bb(images, need_tracker=True, cached_trunk=cached_trunk)
             if self.detector.scalp > 0:
                 tracker_features = tracker_features[:-self.detector.scalp]
                 tracker_positions = tracker_positions[:-self.detector.scalp]

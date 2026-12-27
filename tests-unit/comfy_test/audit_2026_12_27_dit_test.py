@@ -10,6 +10,7 @@ if not torch.cuda.is_available():
 
 import comfy.ldm.audio.dit  # noqa: E402
 import comfy.ldm.common_dit  # noqa: E402
+import comfy.ldm.sam3.sam  # noqa: E402
 import comfy.model_management  # noqa: E402
 import comfy.ops  # noqa: E402
 import comfy.supported_models  # noqa: E402
@@ -186,7 +187,10 @@ def test_sam3_detect_uses_presence(monkeypatch):
 
     def detect(presence, threshold=0.5):
         results = {"boxes": torch.tensor([[[0.0, 0.0, 0.5, 0.5], [0.5, 0.5, 1.0, 1.0]]]), "scores": scores, "masks": torch.ones(1, 2, 4, 4), "presence": torch.tensor([[presence]])}
-        model = SimpleNamespace(model=SimpleNamespace(get_dtype=lambda: torch.float32, diffusion_model=lambda *args, **kwargs: results))
+        sam3 = torch.nn.Identity()
+        sam3.forward = lambda *args, **kwargs: results
+        sam3.forward_trunk = lambda images: None
+        model = SimpleNamespace(model=SimpleNamespace(get_dtype=lambda: torch.float32, diffusion_model=sam3))
         cond = [[torch.zeros(1, 5, 64), {}]]
         return nodes_sam3.SAM3_Detect.execute(model, torch.zeros(1, 16, 16, 3), conditioning=cond, threshold=threshold, refine_iterations=0).args[1][0]
 
@@ -195,3 +199,38 @@ def test_sam3_detect_uses_presence(monkeypatch):
     assert [d["score"] for d in detect(20.0)] == pytest.approx([scores[0, 0].sigmoid().item()])
     assert detect(-20.0) == []
     assert [d["score"] for d in detect(0.0, 0.4)] == pytest.approx([scores[0, 0].sigmoid().item() / 2])
+
+
+def test_sam3_detect_runs_backbone_once_per_image(sam31, monkeypatch):
+    trunks = []
+
+    def trunk(self, images):
+        trunks.append(images)
+        return torch.nn.functional.interpolate(images, size=(72, 72), mode="area")
+
+    monkeypatch.setattr(comfy.ldm.sam3.sam.ViTDet, "forward", trunk)
+    # the real feature convolutions and mask decoder are slow on a CPU
+    monkeypatch.setattr(comfy.ldm.sam3.sam.FPNScaleConv, "forward", lambda self, x: torch.nn.functional.interpolate(x.mean(1, keepdim=True), size=(72, 72)).expand(-1, 256, -1, -1))
+    monkeypatch.setattr(sam31.tracker, "_forward_sam_heads", lambda backbone_features, **kwargs: (None, backbone_features.mean(1, keepdim=True), None, None))
+    detections = (torch.tensor([[[0.1, 0.1, 0.6, 0.6]]]), torch.tensor([[5.0]]), torch.ones(1, 1, 72, 72), {"presence": torch.tensor([[5.0]])})
+    monkeypatch.setattr(sam31.detector, "_detect", lambda *args, **kwargs: detections)
+    monkeypatch.setattr(comfy.model_management, "load_model_gpu", lambda model: None)
+    monkeypatch.setattr(comfy.model_management, "get_torch_device", lambda: CPU)
+    model = SimpleNamespace(model=SimpleNamespace(get_dtype=lambda: torch.float32, diffusion_model=sam31))
+    images = torch.rand(2, 32, 32, 3, generator=torch.Generator().manual_seed(0))
+
+    def runs(**kwargs):
+        trunks.clear()
+        nodes_sam3.SAM3_Detect.execute(model, images, **kwargs)
+        return len(trunks)
+
+    cond = [[torch.zeros(1, 5, 64), {"sam3_multi_cond": [{"cond": torch.zeros(1, 5, 64), "attention_mask": None}] * 3}]]
+    assert runs(bboxes=[dict(x=2, y=2, width=9, height=9), dict(x=12, y=12, width=9, height=9)]) == 2
+    assert runs(positive_coords='[{"x": 5, "y": 5}]') == 2
+    assert runs(conditioning=cond, refine_iterations=0) == 2
+    assert runs(conditioning=cond, refine_iterations=2) == 2 + 6  # and once for the crop of each detection
+    assert runs() == 0
+
+    x = rand(1, 3, 1008, 1008)
+    box = torch.tensor([[[100.0, 100.0], [500.0, 500.0]]])
+    assert torch.equal(sam31.forward_segment(x, box_inputs=box, cached_trunk=sam31.forward_trunk(x)), sam31.forward_segment(x, box_inputs=box))

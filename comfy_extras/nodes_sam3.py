@@ -73,9 +73,10 @@ def _refine_mask(sam3_model, orig_image_hwc, coarse_mask, box_xyxy, H, W, device
     if mx2 <= mx1 or my2 <= my1:
         return _coarse_fallback()
     mask_logit = coarse_mask[..., my1:my2, mx1:mx2].unsqueeze(0).unsqueeze(0)
+    trunk = sam3_model.forward_trunk(crop_frame)
     for _ in range(iterations):
         coarse_input = F.interpolate(mask_logit, size=(1008, 1008), mode="bilinear", align_corners=False)
-        mask_logit = sam3_model.forward_segment(crop_frame, mask_inputs=coarse_input)
+        mask_logit = sam3_model.forward_segment(crop_frame, mask_inputs=coarse_input, cached_trunk=trunk)
 
     refined_crop = F.interpolate(mask_logit, size=(crop_h, crop_w), mode="bilinear", align_corners=False)
     full_mask = torch.zeros(1, 1, H, W, device=device, dtype=dtype)
@@ -181,12 +182,13 @@ class SAM3_Detect(io.ComfyNode):
 
             frame_bbox_dicts = []
             frame_masks = []
+            trunk = sam3_model.forward_trunk(frame) if has_points or has_text or b_boxes is not None else None
 
             # Point prompts: tracker SAM decoder path with iterative refinement
             if point_inputs is not None:
-                mask_logit = sam3_model.forward_segment(frame, point_inputs=point_inputs)
+                mask_logit = sam3_model.forward_segment(frame, point_inputs=point_inputs, cached_trunk=trunk)
                 for _ in range(max(0, refine_iterations - 1)):
-                    mask_logit = sam3_model.forward_segment(frame, mask_inputs=mask_logit)
+                    mask_logit = sam3_model.forward_segment(frame, mask_inputs=mask_logit, cached_trunk=trunk)
                 mask = F.interpolate(mask_logit, size=(H, W), mode="bilinear", align_corners=False)
                 frame_masks.append((mask[0] > 0).float())
 
@@ -198,9 +200,9 @@ class SAM3_Detect(io.ComfyNode):
                     sam_box = torch.tensor([[[(cx - bw/2) * 1008, (cy - bh/2) * 1008],
                                              [(cx + bw/2) * 1008, (cy + bh/2) * 1008]]],
                                            device=device, dtype=dtype)
-                    mask_logit = sam3_model.forward_segment(frame, box_inputs=sam_box)
+                    mask_logit = sam3_model.forward_segment(frame, box_inputs=sam_box, cached_trunk=trunk)
                     for _ in range(max(0, refine_iterations - 1)):
-                        mask_logit = sam3_model.forward_segment(frame, mask_inputs=mask_logit)
+                        mask_logit = sam3_model.forward_segment(frame, mask_inputs=mask_logit, cached_trunk=trunk)
                     mask = F.interpolate(mask_logit, size=(H, W), mode="bilinear", align_corners=False)
                     frame_masks.append((mask[0] > 0).float())
 
@@ -208,7 +210,7 @@ class SAM3_Detect(io.ComfyNode):
             for text_embeddings, text_mask, max_det in cond_list:
                 results = sam3_model(
                     frame, text_embeddings=text_embeddings, text_mask=text_mask,
-                    boxes=b_boxes, threshold=threshold)
+                    boxes=b_boxes, threshold=threshold, cached_trunk=trunk)
 
                 pred_boxes = results["boxes"][0]
                 pred_boxes = pred_boxes * torch.tensor([W, H, W, H], device=pred_boxes.device, dtype=pred_boxes.dtype)
