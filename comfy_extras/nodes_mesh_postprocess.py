@@ -2605,6 +2605,7 @@ def _process_mesh_batch(mesh, per_item_fn):
 
     if is_list or is_batched_tensor:
         out_v, out_f, out_c = [], [], []
+        edited = False
         bsz = len(mesh.vertices) if is_list else mesh.vertices.shape[0]
         bar = comfy.utils.ProgressBar(bsz)
 
@@ -2618,12 +2619,17 @@ def _process_mesh_batch(mesh, per_item_fn):
                 if mesh.vertex_colors is not None:
                     c_i = mesh.vertex_colors[i] if isinstance(mesh.vertex_colors, list) else mesh.vertex_colors
 
+            v_in, f_in = v_i, f_i
             v_i, f_i, c_i = process_single(v_i, f_i, c_i, bar)
+            edited = edited or not (torch.equal(v_i.to(v_in.device), v_in) and torch.equal(f_i.to(f_in.device), f_in))
 
             out_v.append(v_i)
             out_f.append(f_i)
             if c_i is not None:
                 out_c.append(c_i)
+
+        if is_batched_tensor and not edited:
+            return IO.NodeOutput(mesh)  # the UVs, normals and tangents still fit
 
         if is_batched_tensor:
             packed = pack_variable_mesh_batch(out_v, out_f, out_c if len(out_c) == bsz else None)

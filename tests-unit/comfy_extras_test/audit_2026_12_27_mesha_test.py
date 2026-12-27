@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 
 import pytest
 import torch
@@ -43,3 +45,25 @@ def test_render_mesh_does_not_depend_on_triangle_size(mode):
 def test_vertex_normals_of_tiny_triangles_have_unit_length():
     v, f, _ = quad_grid(4)
     torch.testing.assert_close(pp._compute_vertex_normals(v * 1e-3, f), torch.tensor([0.0, 0.0, 1.0]).expand_as(v))
+
+
+@pytest.mark.parametrize("execute", [
+    lambda m: pp.DecimateMesh.execute(m, 0, {"placement_mode": "midpoint"}),
+    lambda m: pp.DecimateMesh.execute(m, 1000, {"placement_mode": "midpoint"}),
+    lambda m: pp.FillHoles.execute(m, 0.0, 1e-5, 16, False),
+    lambda m: pp.FillHoles.execute(m, 0.03, 1e-5, 16, False),
+    lambda m: pp.WeldVertices.execute(m, 1e-5, 0.0),
+])
+def test_mesh_edit_that_changes_nothing_keeps_the_uvs(execute, monkeypatch):
+    for node in (pp.DecimateMesh, pp.FillHoles, pp.WeldVertices):
+        monkeypatch.setattr(node, "hidden", SimpleNamespace(unique_id=None), raising=False)
+    mesh = textured_grid(batch=2)
+    out = execute(mesh).result[0]
+    assert torch.equal(out.vertices, mesh.vertices) and torch.equal(out.faces, mesh.faces)
+    assert out.uvs is not None and torch.equal(out.uvs, mesh.uvs)
+
+
+def test_mesh_edit_that_changes_one_item_drops_the_uvs():
+    mesh = textured_grid(batch=2)
+    mesh.vertices[1, 1] = mesh.vertices[1, 0]
+    assert pp.WeldVertices.execute(mesh, 1e-5, 0.0).result[0].uvs is None
