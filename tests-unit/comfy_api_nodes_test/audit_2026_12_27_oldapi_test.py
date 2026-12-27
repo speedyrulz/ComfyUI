@@ -1,7 +1,10 @@
 import asyncio
 import base64
 import dataclasses
+import importlib
+import inspect
 import json
+import pkgutil
 from fractions import Fraction
 from io import BytesIO
 from types import SimpleNamespace
@@ -20,7 +23,8 @@ if not torch.cuda.is_available():
     args.cpu = True
 
 import comfy.model_management as mm  # noqa: E402
-from comfy_api.latest import InputImpl, Types  # noqa: E402
+import comfy_api_nodes  # noqa: E402
+from comfy_api.latest import InputImpl, Types, _io  # noqa: E402
 from comfy_api_nodes import (  # noqa: E402
     nodes_bfl,
     nodes_bytedance,
@@ -309,3 +313,35 @@ def test_flashvsr_encodes_once_and_accepts_mkv(monkeypatch, uploads):
         container.mux(stream.encode())
     assert request_of(monkeypatch, nodes_wavespeed, lambda: execute(InputImpl.VideoFromFile(mkv), "1080p")).video == "url2"
     assert InputImpl.VideoFromFile(BytesIO(uploads[1])).get_container_format().startswith("mov,mp4")
+
+
+DEFAULTS_FROM_SCHEMA = {
+    "ViduTextToVideoNode", "ViduImageToVideoNode", "ViduReferenceVideoNode", "ViduStartEndToVideoNode",
+    "Rodin3D_Regular", "Rodin3D_Detail", "Rodin3D_Smooth", "Rodin3D_Sketch", "Rodin3D_Gen2", "Rodin3D_Gen25_Image",
+    "Rodin3D_Gen25_Text", "TripoConversionNode", "ByteDanceTextToVideoNode", "ByteDanceImageToVideoNode",
+    "ByteDanceFirstLastFrameNode",
+}
+
+
+def test_optional_inputs_can_be_left_out():
+    """validate_prompt accepts a prompt without its optional inputs, so execute() needs defaults for them."""
+    async def node_classes(module):
+        return await (await module.comfy_entrypoint()).get_node_list()
+
+    missing = []
+    for info in pkgutil.iter_modules(comfy_api_nodes.__path__):
+        if not info.name.startswith("nodes_"):
+            continue
+        for node in asyncio.run(node_classes(importlib.import_module(f"comfy_api_nodes.{info.name}"))):
+            parameters = inspect.signature(node.execute).parameters
+            for schema_input in node.GET_SCHEMA().inputs:
+                parameter = parameters.get(schema_input.id)
+                if not schema_input.optional or parameter is None or isinstance(schema_input, _io.DynamicInput):
+                    continue  # an empty Autogrow input is passed as {}
+                if parameter.default is parameter.empty:
+                    missing.append(f"{node.__name__}.{schema_input.id}")
+                elif node.__name__ in DEFAULTS_FROM_SCHEMA:
+                    options = getattr(schema_input, "options", None)
+                    default = schema_input.default if schema_input.default is not None else options[0] if options else ""
+                    assert parameter.default == default, f"{node.__name__}.{schema_input.id}"
+    assert missing == []

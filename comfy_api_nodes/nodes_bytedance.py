@@ -1944,9 +1944,9 @@ class ByteDanceTextToVideoNode(IO.ComfyNode):
         resolution: str,
         aspect_ratio: str,
         duration: int,
-        seed: int,
-        camera_fixed: bool,
-        watermark: bool,
+        seed: int = 0,
+        camera_fixed: bool = False,
+        watermark: bool = False,
         generate_audio: bool = False,
     ) -> IO.NodeOutput:
         if model == "seedance-1-5-pro-251215" and duration < 4:
@@ -2077,9 +2077,9 @@ class ByteDanceImageToVideoNode(IO.ComfyNode):
         resolution: str,
         aspect_ratio: str,
         duration: int,
-        seed: int,
-        camera_fixed: bool,
-        watermark: bool,
+        seed: int = 0,
+        camera_fixed: bool = False,
+        watermark: bool = False,
         generate_audio: bool = False,
     ) -> IO.NodeOutput:
         if model == "seedance-1-5-pro-251215" and duration < 4:
@@ -2215,9 +2215,9 @@ class ByteDanceFirstLastFrameNode(IO.ComfyNode):
         resolution: str,
         aspect_ratio: str,
         duration: int,
-        seed: int,
-        camera_fixed: bool,
-        watermark: bool,
+        seed: int = 0,
+        camera_fixed: bool = False,
+        watermark: bool = False,
         generate_audio: bool = False,
     ) -> IO.NodeOutput:
         if model == "seedance-1-5-pro-251215" and duration < 4:
