@@ -14,6 +14,7 @@ if not torch.cuda.is_available():
 from comfy_api_nodes import (  # noqa: E402
     nodes_bfl,
     nodes_kling,
+    nodes_meshy,
 )
 from comfy_api_nodes.util import upload_helpers  # noqa: E402
 
@@ -79,3 +80,18 @@ def test_kling_try_on_shows_why_the_request_was_rejected(monkeypatch, uploads):
     image = torch.zeros(1, 64, 64, 3)
     with pytest.raises(Exception, match="1102, Message: Account balance not enough"):
         asyncio.run(nodes_kling.KlingTryOnNode.execute(image, image, True, 0))
+
+
+def test_single_image_inputs_upload_one_image_of_a_batch(monkeypatch, uploads):
+    images = torch.zeros(3, 320, 320, 3)
+    texture = {"should_texture": "true", "texture_prompt": "", "texture_image": images}
+    requests = [
+        request_of(monkeypatch, nodes_kling, lambda: nodes_kling.ImageToVideoWithAudio.execute(
+            "kling-v2-6", images, "p", "pro", 5, False), op="sync_op").image,
+        request_of(monkeypatch, nodes_meshy, lambda: nodes_meshy.MeshyTextureNode.execute(
+            "meshy-7", "task", True, False, "", "2k", images)).texture_image_url,
+        request_of(monkeypatch, nodes_meshy, lambda: nodes_meshy.MeshyImageToModelNode.execute(
+            "meshy-7", images, {"should_remesh": "false"}, "auto", texture, "", 0, False)).image_url,
+    ]
+    assert requests == ["url1", "url2", "url4"]
+    assert len(uploads) == 4
