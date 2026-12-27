@@ -165,3 +165,20 @@ def test_printed_lines_reach_the_log_callbacks(tmp_path, monkeypatch, unbuffered
         stream.flush()
         assert received[1:] == ["no newline yet"]
         assert stream._logs_since_flush == []
+
+
+def test_log_callback_that_prints_does_not_recurse(monkeypatch):
+    monkeypatch.setattr(logger, "logs", deque(maxlen=10))
+    original = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+    stream = logger.LogInterceptor(original)
+    received = []
+
+    def callback(entries):
+        print("sending", file=stream)
+        received.append("".join(entry["m"] for entry in entries))
+
+    stream.on_flush(callback)
+    print("first", file=stream)
+    print("second", file=stream)
+
+    assert received == ["first\n", "sending\nsecond\n"]
