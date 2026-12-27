@@ -909,6 +909,7 @@ def wan_sound_to_video(positive, negative, vae, width, height, length, batch_siz
 
         audio_embed_bucket = audio_embed_bucket[:, :, :, frame_offset:frame_offset + batch_frames]
         if audio_embed_bucket.shape[3] > 0:
+            audio_embed_bucket = torch.nn.functional.pad(audio_embed_bucket, (0, batch_frames - audio_embed_bucket.shape[3]))
             positive = node_helpers.conditioning_set_values(positive, {"audio_embed": audio_embed_bucket})
             negative = node_helpers.conditioning_set_values(negative, {"audio_embed": audio_embed_bucket * 0.0})
             frame_offset += batch_frames

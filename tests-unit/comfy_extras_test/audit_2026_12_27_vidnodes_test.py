@@ -102,3 +102,12 @@ def test_track_rows_match_video_length(frames):
     rows = nodes_wan.process_tracks(tracks.numpy(), (2, 2), frames)[:, 0, 1] + 1  # back to the row number
     assert rows.shape[0] == frames + 1
     assert rows[0] == 0 and rows[1] == 1 and rows[-1] == 120
+
+
+def test_s2v_extend_pads_audio_that_ends_inside_the_chunk():
+    audio = {"encoded_audio_all_layers": [torch.ones(1, 100, 32)] * 25}  # 2 seconds
+    video = {"samples": torch.zeros(1, 16, 7, 4, 4)}
+    out = nodes_wan.WanSoundImageToVideoExtend.execute(cond(), cond(), MeanVAE(), 17, video, audio_encoder_output=audio).args
+    embed = out[0][0][1]["audio_embed"]
+    assert embed.shape == (1, 25, 32, 20)
+    assert embed[0, 0, 0, :4].all() and not embed[..., -4:].any()
