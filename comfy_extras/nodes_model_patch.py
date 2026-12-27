@@ -452,6 +452,12 @@ def in_sigma_range(transformer_options, sigma_range):
     return sigma_range[1] <= sigma <= sigma_range[0]
 
 
+def repeat_control_batch(control, batch_size, transformer_options):
+    # the batch holds every latent once per cond, each cond starts over at the first control image
+    control = comfy.utils.repeat_to_batch_size(control, max(batch_size // len(transformer_options.get("cond_or_uncond", [0])), 1))
+    return comfy.utils.repeat_to_batch_size(control, batch_size)
+
+
 class DiffSynthCnetPatch:
     def __init__(self, model_patch, vae, image, strength, mask=None, sigma_range=(float("inf"), 0.0)):
         self.model_patch = model_patch
@@ -491,7 +497,7 @@ class DiffSynthCnetPatch:
 
         encoded_image = self.encoded_image.to(img.dtype)
         if encoded_image.shape[0] > 1:
-            encoded_image = comfy.utils.repeat_to_batch_size(encoded_image, img.shape[0])
+            encoded_image = repeat_control_batch(encoded_image, img.shape[0], kwargs["transformer_options"])
         img[:, :encoded_image.shape[1]] += (self.model_patch.model.control_block(img[:, :encoded_image.shape[1]], encoded_image, block_index) * self.strength)
         kwargs['img'] = img
         return kwargs
@@ -600,7 +606,7 @@ class ZImageControlPatch:
         if self.temp_data is None or self.temp_data[0] > cnet_index:
             encoded_image = self.encoded_image.to(img.dtype)
             if encoded_image.shape[0] > 1:
-                encoded_image = comfy.utils.repeat_to_batch_size(encoded_image, img.shape[0])
+                encoded_image = repeat_control_batch(encoded_image, img.shape[0], kwargs["transformer_options"])
             if block_type == "noise_refiner":
                 self.temp_data = (-3, (None, self.model_patch.model(txt, encoded_image, pe, vec)))
             else:

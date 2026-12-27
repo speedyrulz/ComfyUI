@@ -318,17 +318,20 @@ def test_control_image_batch_is_repeated_for_the_uncond(patch_class):
         def encode(self, pixels):
             return pixels.mean(dim=(1, 2, 3)).view(-1, 1, 1, 1).expand(-1, 16, 4, 4)
 
-    images = torch.stack([torch.zeros(32, 32, 3), torch.ones(32, 32, 3)])
+    images = torch.linspace(0, 1, 3).view(3, 1, 1, 1).expand(-1, 32, 32, 3)
 
     def run(image, batch):
         patch = patch_class(SimpleNamespace(model=ControlModel()), ImageVAE(), image, 1.0)
         img = torch.zeros(batch, 16, 16)
         patch({"x": torch.zeros(batch, 16, 4, 4), "img": img, "img_input": torch.zeros_like(img), "txt": None, "block_index": 0,
-               "transformer_options": {"sigmas": torch.ones(1)}})
+               "transformer_options": {"sigmas": torch.ones(1), "cond_or_uncond": [1, 0] if batch > 1 else [0]}})
         return img
 
-    single = [run(images[i:i + 1], 1) for i in range(2)]
-    assert torch.allclose(run(images, 4), torch.cat(single * 2))  # two conds, two images each
+    single = [run(images[i:i + 1], 1) for i in range(3)]
+    # both conds of a latent get the same control image, whatever the number of images
+    for count, latents in ((2, 2), (2, 1), (3, 2), (2, 3)):
+        expected = [single[i % count] for i in range(latents)]
+        assert torch.allclose(run(images[:count], latents * 2), torch.cat(expected * 2))
 
 
 @pytest.mark.parametrize("options, expected", [({}, [24, 48, 72, 96, 120]), ({"frame_indices": "40, 80"}, [40, 80])])
