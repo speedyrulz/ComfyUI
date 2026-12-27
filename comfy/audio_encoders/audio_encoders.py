@@ -48,8 +48,8 @@ class AudioEncoderModel():
         audio = comfy.audio.resample(audio, sample_rate, self.model_sample_rate)
         out, all_layers = self.model(audio.to(self.load_device))
         outputs = {}
-        outputs["encoded_audio"] = out
-        outputs["encoded_audio_all_layers"] = all_layers
+        outputs["encoded_audio"] = out.to(comfy.model_management.intermediate_device())
+        outputs["encoded_audio_all_layers"] = [x.to(comfy.model_management.intermediate_device()) for x in all_layers]
         outputs["audio_samples"] = audio.shape[2]
         return outputs
 

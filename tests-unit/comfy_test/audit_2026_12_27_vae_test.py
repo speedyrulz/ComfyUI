@@ -9,6 +9,7 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.audio_encoders.audio_encoders  # noqa: E402
 import comfy.bg_removal_model  # noqa: E402
 import comfy.clip_model  # noqa: E402
 import comfy.latent_formats  # noqa: E402
@@ -197,3 +198,17 @@ def test_background_removal_loads_one_frame_at_a_time(monkeypatch):
     pixels = preprocess(image, size=32, mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225], crop=False)
     expected = torch.nn.functional.interpolate(pixels.mean(dim=1, keepdim=True), size=(40, 60), mode="bicubic").sigmoid()[:, 0]
     assert torch.allclose(masks, expected, atol=1e-6)
+
+
+def test_audio_encoder_output_leaves_the_load_device(monkeypatch):
+    class Model(torch.nn.Module):
+        def forward(self, audio):
+            return audio, (audio, audio * 2)
+
+    encoder = object.__new__(comfy.audio_encoders.audio_encoders.AudioEncoderModel)
+    encoder.model, encoder.patcher, encoder.load_device, encoder.model_sample_rate = Model(), None, CPU, 16000
+    monkeypatch.setattr(comfy.model_management, "load_model_gpu", lambda patcher: None)
+    monkeypatch.setattr(comfy.model_management, "intermediate_device", lambda: torch.device("meta"))
+    out = encoder.encode_audio(torch.rand(1, 2, 100), 16000)
+    assert out["encoded_audio"].is_meta
+    assert [x.is_meta for x in out["encoded_audio_all_layers"]] == [True, True]
