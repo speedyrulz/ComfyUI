@@ -6,6 +6,8 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.ldm.audio.dit  # noqa: E402
+import comfy.ops  # noqa: E402
 import comfy.supported_models  # noqa: E402
 
 CPU = torch.device("cpu")
@@ -75,3 +77,15 @@ def test_kandinsky5_block_replace_original_block():
     model = build("Kandinsky5", KANDINSKY5).diffusion_model
     x, t, context, y = rand(1, 33, 2, 8, 8), torch.tensor([700.0]), rand(1, 5, 48, seed=1), rand(1, 32, seed=2)
     assert torch.equal(model(x, t, context, y=y, transformer_options=pass_through(2)), model(x, t, context, y=y, transformer_options={}))
+
+
+def test_stable_audio3_block_replace_original_block():
+    transformer = comfy.ldm.audio.dit.ContinuousTransformer(dim=64, depth=2, dim_heads=32, cross_attend=True, cond_token_dim=64, global_cond_dim=64, local_add_cond_dim=8, operations=comfy.ops.disable_weight_init)
+    for i, p in enumerate(transformer.parameters()):
+        p.data = rand(*p.shape, seed=i) * (0.1 if p.ndim < 2 else (p[0].numel()) ** -0.5)
+    x, context, global_cond, local = rand(1, 10, 64), rand(1, 5, 64, seed=1), rand(1, 64, seed=2), rand(1, 10, 8, seed=3)
+
+    def run(options):
+        return transformer(x, context=context, global_cond=global_cond, local_add_cond=local, transformer_options=options)
+
+    assert torch.equal(run(pass_through(2)), run({}))
