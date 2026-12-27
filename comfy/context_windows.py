@@ -740,6 +740,7 @@ class IndexListContextHandler(ContextHandlerABC):
                     full = pack(clean)[0]
                     callback(wi * steps + i, full, full, total_steps)
 
+            warm_args["model_options"]["transformer_options"] = {**extra_args["model_options"]["transformer_options"], "context_window": window}
             guider.conds = dict(zip(conds.keys(), sub_conds))
             model.latent_shapes = sub_shapes if window_state.is_multimodal else latent_shapes
             try:

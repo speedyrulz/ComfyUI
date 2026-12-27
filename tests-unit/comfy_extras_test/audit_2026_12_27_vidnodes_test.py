@@ -124,3 +124,67 @@ def test_s2v_context_window_gets_its_own_audio(total, anchor):
     out = model.resize_cond_for_context_window("audio_embed", comfy.conds.CONDRegular(audio), window, torch.zeros(1, 16, total, 4, 4), CPU)
     assert out.cond.shape[:3] == (1, 25, 8)
     assert out.cond[0, 0, 0].tolist() == list(range(16 if anchor is None else 12, 28))
+
+
+@pytest.mark.parametrize("anchor, appended, expected", [(None, 0, [4, 5, 6]), (3, 0, [3, 4, 5, 6]), (3, 1, [3, 4, 5, 6, 9])])
+def test_uni3c_window_sees_its_part_of_the_render_video(anchor, appended, expected):
+    video = torch.linspace(0, 1, 37).view(-1, 1, 1, 1).expand(-1, 32, 32, 3)
+    patch = nodes_model_patch.WanUni3CCnetPatch(None, video, MeanVAE(), SimpleNamespace(process_in=lambda x: x), 1.0, 1.0, 0.0)
+    window = cw.IndexListContextWindow([4, 5, 6], dim=2, total_frames=9)
+    if anchor is not None:
+        window.causal_anchor_index = anchor
+    out = patch.build_controlnet_input(torch.zeros(1, 16, len(expected), 4, 4), torch.float32, 1, window)
+    full = MeanVAE().encode(video)
+    assert torch.equal(out[0, 20, :, 0, 0], full[0, 0, expected, 0, 0])
+
+
+def test_h3_fun_control_window_sees_its_part_of_the_control_video():
+    class H3VAE:
+        def spacial_compression_encode(self):
+            return 16
+
+        def encode(self, pixels):
+            count = (pixels.shape[0] - 5) // 17 * 5 + 2
+            return pixels[torch.linspace(0, pixels.shape[0] - 1, count).long()].mean(dim=(1, 2, 3)).view(1, 1, -1, 1, 1).expand(1, 4, -1, 2, 2)
+
+    seen = []
+
+    def init_stream(stream, control, layout, t_emb):
+        seen.append(control)
+        return stream
+
+    model = SimpleNamespace(injection_layers=[0], init_stream=init_stream, step=lambda i, stream, *args, **kwargs: (stream, torch.zeros(2, 4)))
+    video = torch.linspace(0, 1, 73).view(-1, 1, 1, 1).expand(-1, 32, 32, 3)
+    patch = nodes_minimax_h3.MiniMaxH3FunControlPatch(SimpleNamespace(model=model), H3VAE(), video, None, None, 1.0, 1.0, 0.0)
+    layout = SimpleNamespace(audio_pos=torch.zeros(2, dtype=torch.bool))
+    full = H3VAE().encode(video)
+
+    def run(x, transformer_options):
+        def blocks(*args, **kwargs):
+            img = torch.zeros(2, 4)
+            block_args = {"img": img, "layout": layout, "t_emb": None, "mod_segments": None, "rope_freqs": None, "transformer_options": transformer_options}
+            patch.before_block(0, block_args)
+            patch.after_block(0, block_args, {"img": img})
+        patch.diffusion_model_wrapper(blocks, [x], torch.tensor([500.0]), None, transformer_options)
+        return seen.pop()
+
+    for start in (0, 10):
+        window = cw.IndexListContextWindow(list(range(start, start + 12)), dim=2, total_frames=22)
+        control = run(torch.zeros(1, 4, 12, 2, 2), {"sigmas": torch.tensor([0.5]), "context_window": window})
+        assert torch.allclose(control, full[:, :, start:start + 12])
+    assert torch.allclose(run(torch.zeros(1, 4, 22, 2, 2), {"sigmas": torch.tensor([0.5])}), full)
+
+
+def test_sequential_context_windows_tell_the_model_which_window_runs():
+    model = tiny_wan()
+    seen = []
+
+    def record(executor, x, timestep, context, clip_fea, time_dim_concat, transformer_options, **kwargs):
+        seen.append((x.shape[2], transformer_options["context_window"].index_list[0]))
+        return executor(x, timestep, context, clip_fea, time_dim_concat, transformer_options, **kwargs)
+
+    model.add_wrapper(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, record)
+    model = ContextWindowsManualNode.execute(model, 4, 1, "standard_static", 1, False, "pyramid", 2, False, causal_window_fix=False, sequential_steps=1).args[0]
+    samples = torch.zeros(1, 16, 7, 4, 4)
+    comfy.sample.sample(model, comfy.sample.prepare_noise(samples, 1), 2, 1.0, "euler", "simple", cond(1), cond(2), samples, disable_pbar=True, seed=1)
+    assert seen == [(4, 0), (4, 3)] * 2

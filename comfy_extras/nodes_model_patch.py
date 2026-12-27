@@ -859,7 +859,7 @@ class WanUni3CCnetPatch:
         comfy.model_management.load_models_gpu(loaded_models)
         return self.latent_format.process_in(render_latent)
 
-    def build_controlnet_input(self, x, dtype, samples_per_cond):
+    def build_controlnet_input(self, x, dtype, samples_per_cond, window=None):
         # first 20 channels of the model input: noise latent + I2V mask (zero padded for T2V)
         hidden = x[:samples_per_cond, :20].to(dtype)
         if hidden.shape[1] < 20:
@@ -867,11 +867,21 @@ class WanUni3CCnetPatch:
             pad_shape[1] = 20 - hidden.shape[1]
             hidden = torch.cat([hidden, torch.zeros(pad_shape, dtype=hidden.dtype, device=hidden.device)], dim=1)
 
+        shape = list(hidden.shape[2:])
+        frames = slice(None)
+        if window is not None and window.dim == 2:
+            # encode for the full video, plus the frames the model appends to every window (Phantom references)
+            frames = window.get_tensor(torch.arange(window.total_frames), dim=0).tolist()
+            appended = shape[0] - len(frames)
+            frames += range(window.total_frames, window.total_frames + appended)
+            shape[0] = window.total_frames + appended
+
         render = self.prepared_render
-        if render is None or render.shape[2:] != hidden.shape[2:]:
-            render = self.encode_render_video(hidden.shape[2:])
+        if render is None or list(render.shape[2:]) != shape:
+            render = self.encode_render_video(shape)
         render = render.to(device=hidden.device, dtype=dtype)
         self.prepared_render = render
+        render = render[:, :, frames]
         if render.shape[0] != hidden.shape[0]:
             render = render.expand(hidden.shape[0], -1, -1, -1, -1)
         return torch.cat([hidden, render], dim=1)
@@ -900,7 +910,7 @@ class WanUni3CCnetPatch:
                 if temb.ndim == 3:
                     temb = temb[:, 0]
                 model = self.model_patch.model
-                controlnet_input = self.build_controlnet_input(x, img.dtype, samples_per_cond)
+                controlnet_input = self.build_controlnet_input(x, img.dtype, samples_per_cond, transformer_options.get("context_window"))
                 hidden, freqs = model.process_input(controlnet_input)
                 self.temp_data = (hidden, temb.to(img.dtype), freqs)
 
