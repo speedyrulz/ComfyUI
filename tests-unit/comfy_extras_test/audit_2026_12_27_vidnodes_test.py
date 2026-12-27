@@ -81,3 +81,15 @@ def test_hunyuan_sr_start_image_mask_keeps_low_quality_latent():
     concat = out[0][0][1]["concat_latent_image"]
     assert concat[0, 32, :, 0, 0].tolist() == [1, 0, 0, 0, 0]
     assert torch.equal(concat[:, 33:65], latent["samples"])
+
+
+@pytest.mark.parametrize("length, motion", [(17, 0), (17, 5), (20, 0)])
+def test_animate_character_mask_frames_line_up_with_latent_frames(length, motion):
+    mask = torch.arange(1.0, length + 1).view(-1, 1, 1).expand(-1, 32, 32)  # the value is the frame number
+    out = nodes_wan.WanAnimateToVideo.execute(cond(), cond(), MeanVAE(), 32, 32, length, 1, 5, 0, background_video=torch.rand(length, 32, 32, 3),
+                                              character_mask=mask, continue_motion=torch.rand(motion, 32, 32, 3) if motion else None).args
+    slots = out[0][0][1]["concat_mask"][0, :, 1:, 0, 0].T.tolist()
+    expected = [[1] * 4] + [list(range(i, i + 4)) for i in range(2, 18, 4)]
+    if motion:
+        expected[:2] = [[0] * 4] * 2
+    assert slots == expected
