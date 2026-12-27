@@ -9,6 +9,7 @@ if not torch.cuda.is_available():
     cli_args.cpu = True
 
 import comfy.sampler_helpers  # noqa: E402
+import nodes  # noqa: E402
 from comfy_extras import compositor_blend, nodes_dataset, nodes_post_processing  # noqa: E402
 from comfy_extras import nodes_latent  # noqa: E402
 
@@ -83,3 +84,13 @@ def test_latent_cut_to_batch_cuts_the_mask_and_drops_the_batch_index():
     assert torch.equal(out["samples"], torch.cat((s[..., :5], s[..., 5:10], s[..., 10:15])))
     out = nodes_latent.LatentCutToBatch.execute({"samples": s, "batch_index": [3]}, "x", 99).args[0]
     assert torch.equal(out["samples"], s) and out["batch_index"] == [3]
+
+
+def test_crop_latent_crops_the_noise_mask():
+    left = masked_latent(range(0, 4))
+    crop = nodes.LatentCrop().crop
+    assert repainted_columns(crop(left, 64, 64, 0, 0)[0]) == [[*range(4)]]
+    assert repainted_columns(crop(left, 64, 64, 16, 0)[0]) == [[0, 1]]
+    assert repainted_columns(crop(left, 64, 64, 64, 0)[0]) == [[]]
+    video = {"samples": torch.zeros(1, 4, 3, 8, 16), "noise_mask": left["noise_mask"]}
+    assert crop(video, 64, 64, 64, 0)[0]["noise_mask"].shape == (1, 1, 3, 8, 8)

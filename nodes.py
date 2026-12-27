@@ -1571,6 +1571,9 @@ class LatentCrop:
         to_x = new_width + x
         to_y = new_height + y
         s['samples'] = samples[..., y:to_y, x:to_x]
+        if "noise_mask" in s:
+            mask = comfy.utils.reshape_mask(s["noise_mask"], (samples.shape[0], 1) + samples.shape[2:])
+            s["noise_mask"] = mask[..., y:to_y, x:to_x]
         return (s,)
 
 class SetLatentNoiseMask:
