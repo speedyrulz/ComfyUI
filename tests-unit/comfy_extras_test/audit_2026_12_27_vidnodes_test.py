@@ -211,3 +211,13 @@ def test_ltxv_add_guide_with_a_latent_batch(iclora):
             for batch in (1, 2)]
     for key in ("samples", "noise_mask"):
         assert torch.equal(outs[1][key], outs[0][key].repeat(2, 1, 1, 1, 1))
+
+
+@pytest.mark.parametrize("frames", [12, 25, 33, 40])
+def test_ltxv_inplace_trims_long_clips(frames):
+    vae = MeanVAE(128, 32, 8)
+    clip = torch.rand(frames, 64, 64, 3)
+    out = nodes_lt.LTXVImgToVideoInplace.execute(vae, clip, {"samples": torch.zeros(1, 128, 4, 2, 2)}, 1.0).args[0]
+    encoded = vae.encode(clip[:25])
+    assert out["samples"].shape == (1, 128, 4, 2, 2)
+    assert torch.equal(out["samples"][:, :, :encoded.shape[2]], encoded)

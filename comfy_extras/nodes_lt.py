@@ -154,11 +154,12 @@ class LTXVImgToVideoInplace(io.ComfyNode):
             return (latent,)
 
         samples = latent["samples"].clone()
-        _, height_scale_factor, width_scale_factor = video_vae_downscale_factors(vae)
+        time_scale_factor, height_scale_factor, width_scale_factor = video_vae_downscale_factors(vae)
 
-        _, _, _, latent_height, latent_width = samples.shape
+        _, _, latent_frames, latent_height, latent_width = samples.shape
         width = latent_width * width_scale_factor
         height = latent_height * height_scale_factor
+        image = image[:(latent_frames - 1) * time_scale_factor + 1]
 
         if image.shape[1] != height or image.shape[2] != width:
             pixels = comfy.utils.common_upscale(image.movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
