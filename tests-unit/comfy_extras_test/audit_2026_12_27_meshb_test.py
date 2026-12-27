@@ -44,3 +44,14 @@ def test_openpose_3d_hand_bones_use_the_colour_of_their_end_keypoint(monkeypatch
         [{"pred_cam_t": (0, 0, 5)}], {}, include_hands=True, palette="openpose")
     expected = capsules.OPENPOSE_HAND_COLORS_21[[b for _, b in capsules.OPENPOSE_HAND_PAIRS]]
     np.testing.assert_allclose(colors[is_hand][:, :3], expected)
+
+
+def test_sam3d_body_smooth_covers_face_keypoints():
+    noise = np.random.default_rng(0).normal(size=(12, 70, 3)).astype(np.float32)
+    frames = [[{"pred_keypoints_2d": n[:, :2], "pred_face_keypoints_2d": n[:, :2],
+                "pred_keypoints_3d": n, "pred_face_keypoints_3d": n}] for n in noise]
+    out = nodes_sam3d_body.SAM3DBody_Smooth.execute({"frames": frames}, 1.0, "gaussian", 7, 30.0).args[0]["frames"]
+    for (person,), raw in zip(out, noise):
+        assert not np.allclose(person["pred_face_keypoints_3d"], raw)
+        for dim in ("2d", "3d"):
+            np.testing.assert_array_equal(person[f"pred_face_keypoints_{dim}"], person[f"pred_keypoints_{dim}"])

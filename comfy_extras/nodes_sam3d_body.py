@@ -500,12 +500,13 @@ class SAM3DBody_Smooth(io.ComfyNode):
         keys_geom = {
             "pred_vertices", "pred_keypoints_3d", "pred_joint_coords",
             "pred_global_rots", "mhr_model_params", "body_pose_params",
-            "global_rot", "pred_pose_raw",
+            "global_rot", "pred_pose_raw", "pred_face_keypoints_3d",
         }
         # Camera / appearance / 2D keys are safe to smooth linearly.
         keys_cam = {
             "pred_cam_t", "pred_keypoints_2d", "focal_length",
             "shape_params", "scale_params", "hand_pose_params", "expr_params",
+            "pred_face_keypoints_2d",
         }
         all_keys = sorted(keys_geom | keys_cam)
 
