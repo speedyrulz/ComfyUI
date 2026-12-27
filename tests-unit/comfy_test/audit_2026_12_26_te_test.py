@@ -161,15 +161,16 @@ def test_text_encoders_without_a_language_model_head_say_so():
             generate()
 
 
+@pytest.mark.parametrize("metadata", [{}, {"length": 4}])
 @pytest.mark.parametrize("keeps_state", [False, True])
-def test_generate_text_warns_when_the_model_state_is_ignored(monkeypatch, caplog, keeps_state):
+def test_generate_text_warns_when_the_model_state_is_ignored(monkeypatch, caplog, keeps_state, metadata):
     def generate(tokens, state, **kwargs):
         if keeps_state:
-            state.metadata["length"] = 1
+            state.metadata["length"] = state.metadata.get("length", 0) + 1
         return [7]
     monkeypatch.setattr(comfy.model_management, "EPHEMERAL_MODELS", [])
     clip = SimpleNamespace(tokenize=lambda prompt, **kwargs: {"text": [[(1, 1.0)]]}, generate=generate, decode=lambda ids: "answer")
-    TextGenerateV2.execute(clip, "hi", 8, {"sampling_mode": "off"}, model_state=comfy.model_state.ModelState())
+    TextGenerateV2.execute(clip, "hi", 8, {"sampling_mode": "off"}, model_state=comfy.model_state.ModelState(metadata=metadata))
     assert ("model_state is ignored" in caplog.text) == (not keeps_state)
     caplog.clear()
     TextGenerateV2.execute(clip, "hi", 8, {"sampling_mode": "off"})
