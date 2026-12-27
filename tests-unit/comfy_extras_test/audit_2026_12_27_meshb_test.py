@@ -226,3 +226,21 @@ def test_fill_holes_still_welds_an_unwelded_mesh_with_slivers():
     soup = vertices[faces].reshape(-1, 3) + np.random.default_rng(0).normal(size=(faces.size, 3)).astype(np.float32) * 2e-4
     out = nodes_mesh_postprocess.FillHoles.execute(make_mesh(soup, np.arange(faces.size).reshape(-1, 3)), 1e-4, 1e-5, 16, False).args[0]
     assert out.vertices.shape[1] < len(faces) < len(soup)
+
+
+@pytest.mark.parametrize("max_iters", (1, 3, 1024))
+def test_pec_clustering_updates_the_chart_graph_without_a_rebuild(monkeypatch, max_iters):
+    vertices, faces = sphere(40, 24)
+    vertices *= 1 + 0.15 * np.sin(9 * vertices[:, :1]) * np.cos(7 * vertices[:, 1:2])
+    mesh = uv_mesh.build_mesh(torch.from_numpy(vertices), torch.from_numpy(faces[:-7]))
+    full_builds, graphs = [], []
+    build, contract = segment._build_chart_edges, segment._unique_chart_pairs
+    monkeypatch.setattr(segment, "_build_chart_edges", lambda *args: full_builds.append(1) or build(*args))
+    monkeypatch.setattr(segment, "_unique_chart_pairs", lambda *args: graphs.append(contract(*args)) or graphs[-1])
+    charts = segment.cluster_charts_pec(mesh, max_cost=1.0, max_iters=max_iters, min_faces=1)
+    assert full_builds == []
+    assert 1 < charts.max() < len(mesh.faces) - 1
+    # The last graph must equal one built from every face; chart ids are compacted in ascending order at the end.
+    _, pairs = torch.unique(torch.stack(graphs[-1], dim=1), return_inverse=True)
+    lengths = segment.face_edge_lengths(mesh.vertices.float(), mesh.faces.long())
+    assert torch.equal(pairs, build(mesh.face_face.long(), charts, lengths)[0])
