@@ -413,6 +413,8 @@ class LTXVAddGuide(io.ComfyNode):
         if latent_image.shape[1] > guiding_latent.shape[1]:
             pad_len = latent_image.shape[1] - guiding_latent.shape[1]
             guiding_latent = torch.nn.functional.pad(guiding_latent, pad=(0, 0, 0, 0, 0, 0, 0, pad_len), value=0)
+        guiding_latent = comfy.utils.repeat_to_batch_size(guiding_latent, latent_image.shape[0])
+        mask = comfy.utils.repeat_to_batch_size(mask, noise_mask.shape[0])
         latent_image = torch.cat([latent_image, guiding_latent], dim=2)
         noise_mask = torch.cat([noise_mask, mask], dim=2)
         return positive, negative, latent_image, noise_mask

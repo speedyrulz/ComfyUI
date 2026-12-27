@@ -201,3 +201,13 @@ def test_cosmos_end_clip_of_any_length(node, temporal, frames):
     assert out["samples"].shape[2] == 32 // temporal + 1
     assert out["noise_mask"][0, 0, :, 0, 0].sum() == 32 // temporal + 1 - count
     assert torch.allclose(out["samples"][:, :, -count:], encoded, atol=1e-5)
+
+
+@pytest.mark.parametrize("iclora", [None, {"reference_downscale_factor": 2}])
+def test_ltxv_add_guide_with_a_latent_batch(iclora):
+    vae = MeanVAE(128, 32, 8)
+    image = torch.rand(1, 128, 128, 3)
+    outs = [nodes_lt.LTXVAddGuide.execute(cond(), cond(), vae, {"samples": torch.zeros(batch, 128, 3, 4, 4)}, image, 8, 1.0, iclora_parameters=iclora).args[2]
+            for batch in (1, 2)]
+    for key in ("samples", "noise_mask"):
+        assert torch.equal(outs[1][key], outs[0][key].repeat(2, 1, 1, 1, 1))
