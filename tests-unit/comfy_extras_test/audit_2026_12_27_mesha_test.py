@@ -1,5 +1,6 @@
 import json
 import struct
+from pathlib import Path
 from types import SimpleNamespace
 
 
@@ -226,3 +227,24 @@ def test_skeletal_glb_shows_the_render_colors():
     body, bones = displayed_colors(build_glb_skeletal(data, shader="rainbow", bone_vis="octahedrons", bone_vis_color="rainbow_y"))
     np.testing.assert_allclose(body, bake_vertex_colors(data["canonical_colors"], "rainbow", 0.0, 0.0, 0.0), atol=1e-4)
     np.testing.assert_allclose(bones, np.broadcast_to(jet_colormap(np.float32([1.0])), bones.shape), atol=1e-4)
+
+
+def test_saved_gltf_does_not_need_the_files_beside_it(tmp_path):
+    source, secret = tmp_path / "in" / "scene.gltf", tmp_path / "secret.bin"
+    source.parent.mkdir()
+    (source.parent / "my mesh.bin").write_bytes(b"geometry")
+    (source.parent / "color.png").write_bytes(b"pixels")
+    secret.write_bytes(b"secret")
+    gltf = {"asset": {"version": "2.0"}, "buffers": [{"uri": "my%20mesh.bin", "byteLength": 8}, {"uri": "data:;base64,AAAA"}],
+            "images": [{"uri": "color.png"}, {"uri": "../secret.bin"}, {"uri": str(secret)}, {"bufferView": 0}]}
+    source.write_text(json.dumps(gltf))
+    saved = json.loads(Path(Types.File3D(str(source)).save_to(str(tmp_path / "out" / "saved.gltf"))).read_bytes())
+    assert [gltf_read._resolve_uri(b["uri"], None) for b in saved["buffers"]] == [b"geometry", b"\0\0\0"]
+    assert saved["images"][0]["uri"] == "data:image/png;base64,cGl4ZWxz"
+    assert saved["images"][1:] == gltf["images"][1:]
+
+
+def test_saving_a_self_contained_gltf_copies_the_file(tmp_path):
+    source = tmp_path / "scene.gltf"
+    source.write_text('{ "asset": {"version": "2.0"} }')
+    assert Path(Types.File3D(str(source)).save_to(str(tmp_path / "saved.gltf"))).read_bytes() == source.read_bytes()

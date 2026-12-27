@@ -1,7 +1,11 @@
+import base64
+import json
+import mimetypes
 import shutil
 from io import BytesIO
 from pathlib import Path
 from typing import IO
+from urllib.parse import unquote
 
 import torch
 
@@ -96,6 +100,22 @@ class MESH:
         )
 
 
+def _embed_gltf_files(source: Path) -> bytes | None:
+    """The .gltf with the buffers and images beside it as data URIs, or None when it uses none."""
+    gltf = json.loads(source.read_bytes())
+    root = source.parent.resolve()
+    embedded = False
+    for item in gltf.get("buffers", []) + gltf.get("images", []):
+        uri = item.get("uri", "data:")
+        file = root / unquote(uri)
+        # never read outside of the model's own folder
+        if not uri.startswith("data:") and file.resolve().is_relative_to(root) and file.is_file():
+            mime = item.get("mimeType") or mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+            item["uri"] = f"data:{mime};base64,{base64.b64encode(file.read_bytes()).decode()}"
+            embedded = True
+    return json.dumps(gltf).encode() if embedded else None
+
+
 class File3D:
     """Class representing a 3D file from a file path or binary stream.
 
@@ -147,7 +167,11 @@ class File3D:
 
         if isinstance(self._source, str):
             if Path(self._source).resolve() != dest.resolve():
-                shutil.copy2(self._source, dest)
+                embedded = _embed_gltf_files(Path(self._source)) if self._format == "gltf" else None
+                if embedded is not None:
+                    dest.write_bytes(embedded)
+                else:
+                    shutil.copy2(self._source, dest)
         else:
             if hasattr(self._source, "seek"):
                 self._source.seek(0)
