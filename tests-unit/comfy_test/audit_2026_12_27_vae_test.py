@@ -212,3 +212,12 @@ def test_audio_encoder_output_leaves_the_load_device(monkeypatch):
     out = encoder.encode_audio(torch.rand(1, 2, 100), 16000)
     assert out["encoded_audio"].is_meta
     assert [x.is_meta for x in out["encoded_audio_all_layers"]] == [True, True]
+
+
+def test_ltx_audio_encode_keeps_the_whole_waveform(monkeypatch):
+    vae = ltx_audio_vae()
+    waveform = torch.rand(1, 2, 22050 + 123)
+    seen = []
+    monkeypatch.setattr(vae.first_stage_model, "encode", lambda x: seen.append(x.clone()) or torch.zeros(1, 8, 13, 16))
+    VAEEncodeAudio.execute(vae, {"waveform": waveform, "sample_rate": 44100})
+    assert torch.equal(seen[0], waveform)

@@ -1065,6 +1065,7 @@ class VAE:
                 self.working_dtypes = [torch.float32]
                 self.disable_offload = True
                 self.extra_1d_channel = 16
+                self.crop_input = False
                 self.handles_tiling = True
             elif "decoder.layers.3.transformers.0.pre_norm.alpha" in sd:  # Stable Audio 3 VAE
                 if "decoder.layers.3.transformers.11.self_attn.to_out.weight" in sd:
