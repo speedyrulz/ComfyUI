@@ -14,6 +14,7 @@ if not torch.cuda.is_available():
 
 from comfy_api_nodes import (  # noqa: E402
     nodes_bfl,
+    nodes_bytedance,
     nodes_kling,
     nodes_meshy,
     nodes_tripo,
@@ -117,3 +118,22 @@ def test_tripo_texture_keeps_each_view_on_its_side(monkeypatch, uploads):
             model_version=None, style_image=None, reference=reference, part_names="",
         ))
     assert [Image.open(BytesIO(file)).getpixel((0, 0))[0] for file in uploads] == [0, 63, 127, 191]
+
+
+@pytest.mark.parametrize("images, error", [
+    (["rejected"], "Code: Sensitive, message: No such image"),
+    (["rejected"] * 3, "Code: Sensitive, message: No such image"),
+    (["ok", "rejected"], "Only 1 of 2 images were generated before error: .*No such image"),
+])
+def test_seedream_shows_why_images_were_rejected(monkeypatch, images, error):
+    items = {"ok": {"url": "u"}, "rejected": {"error": {"code": "Sensitive", "message": "No such image"}}}
+
+    async def answer(*args, response_model, **kwargs):
+        return response_model(model="m", created=1, data=[items[image] for image in images])
+
+    monkeypatch.setattr(nodes_bytedance, "sync_op", answer)
+    model = next(name for name, model_id in nodes_bytedance.SEEDREAM_MODELS.items() if model_id == "seedream-4-5-251128")
+    with pytest.raises(RuntimeError, match=error):
+        asyncio.run(nodes_bytedance.ByteDanceSeedreamNode.execute(model, "p"))
+    with pytest.raises(RuntimeError, match=error):
+        asyncio.run(nodes_bytedance.ByteDanceSeedreamNodeV3.execute("p", {"model": model, "fail_on_partial": True}))

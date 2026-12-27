@@ -460,8 +460,9 @@ async def _seedance_virtual_library_upload_video_asset(
 
 
 def get_image_url_from_response(response: ImageTaskCreationResponse) -> str:
-    if response.error:
-        error_msg = f"ByteDance request failed. Code: {response.error['code']}, message: {response.error['message']}"
+    error = response.error or response.data[0].get("error")
+    if error:
+        error_msg = f"ByteDance request failed. Code: {error['code']}, message: {error['message']}"
         logging.info(error_msg)
         raise RuntimeError(error_msg)
     logging.info("ByteDance task succeeded, image URL: %s", response.data[0]["url"])
@@ -668,11 +669,14 @@ class ByteDanceSeedreamNode(IO.ComfyNode):
                 output_format="png" if model == "seedream-5-0-260128" else None,
             ),
         )
-        if len(response.data) <= 1:
-            return IO.NodeOutput(await download_url_to_image_tensor(get_image_url_from_response(response)))
         urls = [str(d["url"]) for d in response.data if isinstance(d, dict) and "url" in d]
+        if len(response.data) <= 1 or not urls:
+            return IO.NodeOutput(await download_url_to_image_tensor(get_image_url_from_response(response)))
         if fail_on_partial and len(urls) < len(response.data):
-            raise RuntimeError(f"Only {len(urls)} of {len(response.data)} images were generated before error.")
+            failed = next(d for d in response.data if "url" not in d)
+            raise RuntimeError(
+                f"Only {len(urls)} of {len(response.data)} images were generated before error: {failed.get('error')}"
+            )
         return IO.NodeOutput(torch.cat([await download_url_to_image_tensor(i) for i in urls]))
 
 
@@ -1122,11 +1126,14 @@ class ByteDanceSeedreamNodeV3(IO.ComfyNode):
                 optimize_prompt_options=optimize_prompt_options,
             ),
         )
-        if len(response.data) <= 1:
-            return IO.NodeOutput(await download_url_to_image_tensor(get_image_url_from_response(response)))
         urls = [str(d["url"]) for d in response.data if isinstance(d, dict) and "url" in d]
+        if len(response.data) <= 1 or not urls:
+            return IO.NodeOutput(await download_url_to_image_tensor(get_image_url_from_response(response)))
         if fail_on_partial and len(urls) < len(response.data):
-            raise RuntimeError(f"Only {len(urls)} of {len(response.data)} images were generated before error.")
+            failed = next(d for d in response.data if "url" not in d)
+            raise RuntimeError(
+                f"Only {len(urls)} of {len(response.data)} images were generated before error: {failed.get('error')}"
+            )
         return IO.NodeOutput(torch.cat([await download_url_to_image_tensor(i) for i in urls]))
 
 
