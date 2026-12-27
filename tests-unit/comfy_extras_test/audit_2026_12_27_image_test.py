@@ -74,3 +74,41 @@ def test_animated_avif_loads_all_frames(load, tmp_path):
     frames = torch.linspace(0, 1, 4)[:, None, None, None].expand(-1, 48, 64, 3)
     nodes_images._save_avif(frames, str(tmp_path / "x.avif"), "auto", "sRGB", 18, fps=6.0)
     np.testing.assert_allclose(load("x.avif")[0].mean((1, 2, 3)).numpy(), [0, 1 / 3, 2 / 3, 1], atol=0.02)
+
+
+def test_ico_loads_its_largest_size(load, tmp_path):
+    Image.new("RGB", (64, 64), (255, 0, 0)).save(tmp_path / "x.ico", sizes=[(16, 16), (64, 64)])
+    image = load("x.ico")[0]
+    assert image.shape == (1, 64, 64, 3) and image[0, 0, 0].tolist() == [1, 0, 0]
+
+
+def test_avif_transparency_becomes_the_mask(load, tmp_path):
+    pytest.importorskip("PIL._avif")
+    image = Image.new("RGBA", (64, 48), (200, 200, 200, 255))
+    image.paste((200, 200, 200, 0), (0, 0, 32, 48))
+    image.save(tmp_path / "x.avif", quality=100)
+    mask = load("x.avif")[1]
+    assert mask.shape == (1, 48, 64) and mask[..., :32].min() == 1 and mask[..., 32:].max() == 0
+
+
+def test_tiff_with_jpeg_compression_is_not_black(load, tmp_path):
+    Image.new("RGB", (64, 48), (200, 200, 200)).save(tmp_path / "x.tiff", compression="jpeg")
+    assert load("x.tiff")[0].min() > 0.75
+
+
+def test_heic_photo_made_of_tiles_is_refused(load, tmp_path, monkeypatch):
+    (tmp_path / "IMG_0001.heic").write_bytes(b"no Pillow format")
+    tile = types.SimpleNamespace(disposition=av.stream.Disposition.dependent)
+
+    class Container:
+        streams = types.SimpleNamespace(video=[tile, tile])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr(av, "open", lambda *args, **kwargs: Container())
+    with pytest.raises(ValueError, match="grid of tiles"):
+        load("IMG_0001.heic")

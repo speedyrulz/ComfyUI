@@ -1,3 +1,4 @@
+import av
 import torch
 
 
@@ -1752,6 +1753,30 @@ class PreviewImage(SaveImage):
                 "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"},
                 }
 
+def ffmpeg_misreads_image(image_path):
+    """Whether FFmpeg silently returns a wrong picture for a file that Pillow reads right."""
+    try:
+        with Image.open(image_path) as img:
+            image_format = img.format
+            if (
+                image_format == "ICO"  # FFmpeg returns the first size, not the largest
+                or (image_format == "AVIF" and img.mode == "RGBA")  # the alpha is a separate stream
+                or (image_format == "TIFF" and img.info.get("compression") == "jpeg")  # comes out black
+            ):
+                return True
+            if image_format not in ("AVIF", "HEIF"):
+                return False
+    except Exception:
+        image_format = None
+
+    # The tiles of a HEIC or AVIF grid are separate streams, so FFmpeg returns only the top left one
+    with av.open(image_path) as container:
+        tiled = sum(bool(stream.disposition & av.stream.Disposition.dependent) for stream in container.streams.video) > 1
+    if tiled and image_format is None:
+        raise ValueError(f"'{os.path.basename(image_path)}' is stored as a grid of tiles, like most iPhone HEIC photos, and can't be loaded. Convert it to JPEG or PNG first.")
+    return tiled
+
+
 class LoadImage:
     @classmethod
     def INPUT_TYPES(s):
@@ -1776,11 +1801,11 @@ class LoadImage:
         dtype = comfy.model_management.intermediate_dtype()
         device = comfy.model_management.intermediate_device()
 
-        components = InputImpl.VideoFromFile(image_path).get_components()
-        if components.images.shape[0] > 0:
+        components = None if ffmpeg_misreads_image(image_path) else InputImpl.VideoFromFile(image_path).get_components()
+        if components is not None and components.images.shape[0] > 0:
             return (components.images.to(device=device, dtype=dtype), (1.0 - components.alpha[..., -1]).to(device=device, dtype=dtype) if components.alpha is not None else torch.zeros((components.images.shape[0], 64, 64), dtype=dtype, device=device))
 
-        # This code is left here to handle animated webp which pyav does not support loading
+        # This code is left here to handle animated webp and other files which pyav does not support loading
         img = node_helpers.pillow(Image.open, image_path)
 
         output_images = []
