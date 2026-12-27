@@ -13,6 +13,7 @@ import comfy.audio_encoders.audio_encoders  # noqa: E402
 import comfy.bg_removal_model  # noqa: E402
 import comfy.clip_model  # noqa: E402
 import comfy.latent_formats  # noqa: E402
+import comfy.ldm.cogvideo.vae  # noqa: E402
 import comfy.ldm.lightricks.vae.audio_vae  # noqa: E402
 import comfy.ldm.minimax.audio_vae  # noqa: E402
 import comfy.model_management  # noqa: E402
@@ -221,3 +222,19 @@ def test_ltx_audio_encode_keeps_the_whole_waveform(monkeypatch):
     monkeypatch.setattr(vae.first_stage_model, "encode", lambda x: seen.append(x.clone()) or torch.zeros(1, 8, 13, 16))
     VAEEncodeAudio.execute(vae, {"waveform": waveform, "sample_rate": 44100})
     assert torch.equal(seen[0], waveform)
+
+
+def test_cogvideox_vae_decodes_even_latent_lengths_to_4t_minus_3_frames(monkeypatch):
+    small = functools.partial(comfy.ldm.cogvideo.vae.AutoencoderKLCogVideoX, block_out_channels=(8, 8, 8, 8), layers_per_block=1, groups=4)
+    model = random_weights(small(latent_channels=16), std=0.2)
+    monkeypatch.setattr(comfy.ldm.cogvideo.vae, "AutoencoderKLCogVideoX", small)
+    vae = comfy.sd.VAE(sd=model.state_dict(), dtype=torch.float32, device=CPU)
+
+    samples = torch.randn(1, 16, 12, 2, 2, generator=torch.Generator().manual_seed(0))
+    decoded = vae.decode(samples)[0]
+    assert decoded.shape[0] == 45
+    assert torch.equal(nodes.VAEDecodeTiled().decode(vae, {"samples": samples}, 64, 0, 64, 8)[0], decoded)
+    # tiles of 8 latents, the first one covers the first 29 frames
+    tiled = nodes.VAEDecodeTiled().decode(vae, {"samples": samples}, 64, 0, 32, 8)[0]
+    shifted = (tiled[3:21] - decoded[:18]).abs().mean()
+    assert (tiled[:21] - decoded[:21]).abs().mean() < 0.1 * shifted
