@@ -132,13 +132,13 @@ class HiDreamO1Transformer(nn.Module):
             out_channels=self.in_channels, device=device, dtype=dtype, ops=operations,
         )
 
-        self._visual_cache = None
+        self._visual_cache = []
         self._kv_cache_entries = []
         self.cache_enabled = True
 
     def clear_kv_cache(self):
         self._kv_cache_entries = []
-        self._visual_cache = None
+        self._visual_cache = []
 
     def forward(self, x, timesteps, context=None, transformer_options={}, **kwargs):
         return comfy.patcher_extension.WrapperExecutor.new_class_executor(
@@ -173,10 +173,9 @@ class HiDreamO1Transformer(nn.Module):
             # ViT output is constant across sampling steps within a generation
             # key by content: the conds are cast to new tensors on every step.
             refs = (ref_pixel_values, ref_image_grid_thw)
-            cached = self._visual_cache if cache_enabled else None
-            if cached is not None and comfy.conds.is_equal(cached[0], refs):
-                image_embeds = cached[1]
-            else:
+            cached = self._visual_cache if cache_enabled else []
+            image_embeds = next((v for k, v in cached if comfy.conds.is_equal(k, refs)), None)
+            if image_embeds is None:
                 ref_pv = ref_pixel_values.to(inputs_embeds.device)
                 ref_grid = ref_image_grid_thw.to(inputs_embeds.device).long()
                 # extra_conds wraps with a leading batch dim; refs are model-level so [0] always recovers them.
@@ -186,7 +185,7 @@ class HiDreamO1Transformer(nn.Module):
                     ref_grid = ref_grid[0]
                 image_embeds = self.visual(ref_pv, ref_grid).to(inputs_embeds.dtype)
                 if cache_enabled:
-                    self._visual_cache = (refs, image_embeds)
+                    self._visual_cache = (cached + [(refs, image_embeds)])[-2:]  # cond + uncond can have different refs
             # image_pad positions identical across batch (input_ids shared cond/uncond).
             image_idx = (input_ids[0] == IMAGE_TOKEN_ID).nonzero(as_tuple=True)[0]
             if image_idx.shape[0] != image_embeds.shape[0]:

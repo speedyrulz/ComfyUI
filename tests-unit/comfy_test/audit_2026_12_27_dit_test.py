@@ -304,11 +304,11 @@ def test_hidream_o1_caches_hit_in_bf16_and_end_with_the_run(monkeypatch):
         cond = [[torch.zeros(1, 1, 1), {"pooled_output": None, "text_input_ids": torch.cat((ids, torch.tensor([[comfy.ldm.hidream_o1.model.TMS_TOKEN_ID]])), 1)}]]
         return nodes_hidream_o1.HiDreamO1ReferenceImages.execute(positive=cond, negative=cond, images={"image_1": ref}).args[0]
 
-    def run(batch, negative_tokens, ref=refs[0], **kwargs):
+    def run(batch, negative_tokens, ref=refs[0], negative_ref=None, **kwargs):
         encoded.clear()
         prefixes.clear()
-        out = sample(model, rand(batch, 3, 64, 96), cond(12, 1, ref), cond(negative_tokens, 2, ref), **kwargs)
-        assert dit._visual_cache is None and dit._kv_cache_entries == []
+        out = sample(model, rand(batch, 3, 64, 96), cond(12, 1, ref), cond(negative_tokens, 2, ref if negative_ref is None else negative_ref), **kwargs)
+        assert dit._visual_cache == [] and dit._kv_cache_entries == []
         return out
 
     for batch, negative_tokens, passes in ((1, 9, 2), (2, 9, 2), (1, 12, 1)):
@@ -317,5 +317,10 @@ def test_hidream_o1_caches_hit_in_bf16_and_end_with_the_run(monkeypatch):
         # hooks can change the weights between steps: nothing is reused, with the same result
         torch.testing.assert_close(run(batch, negative_tokens, hook_patches={"hook": {}}), out)
         assert len(encoded) == len(prefixes) == sum(prefixes) == 3 * passes
+
+    # different references in the positive and the negative conditioning
+    out = run(1, 9, negative_ref=refs[1])
+    assert len(encoded) == sum(prefixes) == 2
+    torch.testing.assert_close(run(1, 9, negative_ref=refs[1], hook_patches={"hook": {}}), out)
 
     assert not torch.equal(run(1, 9, refs[1]), run(1, 9))
