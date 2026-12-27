@@ -247,6 +247,24 @@ def test_trim_that_starts_after_the_end_is_refused(tmp_path):
     assert video.as_trimmed(-10.0, 0, strict_duration=False).get_frame_count() == FPS
 
 
+def test_recording_without_a_duration_is_trimmed_past_the_guessed_end(tmp_path):
+    path = str(tmp_path / "recording.webm")
+    with av.open(path, "w", format="webm", options={"live": "1"}) as container:
+        stream = container.add_stream("libvpx", rate=30)
+        stream.width, stream.height, stream.pix_fmt = 64, 64, "yuv420p"
+        # a browser recording that slows down from 30 to 5 frames per second
+        for pts in [*range(0, 1000, 33), *range(1000, 9000, 200)]:
+            frame = av.VideoFrame.from_ndarray(np.zeros((64, 64, 3), np.uint8), format="rgb24")
+            frame.pts = pts
+            frame.time_base = Fraction(1, 1000)
+            container.mux(stream.encode(frame))
+        container.mux(stream.encode(None))
+
+    video = VideoFromFile(path)
+    assert video.get_duration() < 5
+    assert video.as_trimmed(7.0, 0, strict_duration=False).get_components().images.shape[0] == 10
+
+
 @pytest.mark.parametrize("start_time,duration,first,last", [(0.4, 0.2, 10, 15), (0.4, 0, 10, 30), (-0.4, 0, 20, 30), (0, 0.4, 0, 10), (0.4, 9.0, 10, 30)])
 def test_trimming_a_created_video_cuts_its_tensors(start_time, duration, first, last):
     images = torch.rand(30, 8, 8, 3)
