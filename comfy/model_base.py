@@ -1702,6 +1702,7 @@ class WAN21(BaseModel):
     def __init__(self, model_config, model_type=ModelType.FLOW, image_to_video=False, device=None):
         super().__init__(model_config, model_type, device=device, unet_model=comfy.ldm.wan.model.WanModel)
         self.image_to_video = image_to_video
+        self.memory_usage_factor_conds = ("context_latents",)
 
     def concat_cond(self, **kwargs):
         noise = kwargs.get("noise", None)
@@ -1773,6 +1774,13 @@ class WAN21(BaseModel):
         if context_latents is not None:
             out['context_latents'] = comfy.conds.CONDList([self.process_latent_in(l) for l in context_latents])
 
+        return out
+
+    def extra_conds_shapes(self, **kwargs):
+        out = {}
+        context_latents = kwargs.get("context_latents", None)
+        if context_latents is not None:
+            out['context_latents'] = list([1, 16, sum(map(lambda a: math.prod(a.size()), context_latents)) // 16])
         return out
 
     def resize_cond_for_context_window(self, cond_key, cond_value, window, x_in, device, retain_index_list=[]):

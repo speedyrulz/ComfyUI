@@ -138,3 +138,17 @@ def test_ace_step15_timbre_silence_is_30_seconds():
     assert frames(20, audio_codes=codes) == 500
     assert frames(60) == 1500
     assert frames(60, audio_codes=codes, reference_audio_timbre_latents=[torch.zeros(1, 64, 500)]) == 1500
+
+
+def test_wan_memory_estimate_counts_context_latents():
+    model = build("WAN21_T2V", dict(image_model="wan2.1", model_type="t2v", dim=72, out_dim=16, num_heads=2, ffn_dim=96, num_layers=1, patch_size=(1, 2, 2), freq_dim=256, window_size=(-1, -1),
+                                    qk_norm=True, cross_attn_norm=True, eps=1e-6, in_dim=16, text_dim=48, text_len=32))
+    shape = [1, 16, 3, 8, 8]
+    context = [torch.zeros(shape), torch.zeros(shape)]
+    text_only = model.memory_required(shape)
+    # before loading the model, and before batching the conds
+    loading = model.extra_conds_shapes(context_latents=context)["context_latents"]
+    batching = model.extra_conds(noise=torch.zeros(shape), device=CPU, context_latents=context)["context_latents"].size()
+    for size in (loading, batching):
+        assert model.memory_required(shape, cond_shapes={"context_latents": [size]}) == pytest.approx(3 * text_only)
+    assert model.extra_conds_shapes() == {}
