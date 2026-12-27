@@ -1,5 +1,6 @@
 import json
 import math
+from types import SimpleNamespace
 
 import pytest
 import safetensors
@@ -271,6 +272,16 @@ def test_save_checkpoint_keeps_the_metadata_the_model_was_detected_with(monkeypa
     metadata, model = save(None, {"prompt": "new"})
     assert metadata == {"prompt": "new"}
     assert not model.causal_temporal_positioning
+
+
+def test_save_checkpoint_accepts_a_model_config_that_is_not_derived_from_base(monkeypatch, tmp_path):
+    monkeypatch.setattr(comfy.model_management, "load_models_gpu", lambda *args, **kwargs: None)
+    patcher = make_patcher()
+    patcher.model.model_config = SimpleNamespace(unet_config={})  # custom node packs bring their own
+    patcher.model.state_dict_for_saving = lambda unet_state_dict, **kwargs: unet_state_dict
+    path = str(tmp_path / "saved.safetensors")
+    comfy.sd.save_checkpoint(path, patcher, metadata={"prompt": "new"})
+    assert comfy.utils.load_torch_file(path, return_metadata=True)[1] == {"prompt": "new"}
 
 
 def test_checkpoint_loader_uses_metadata_of_diffusion_model_only_files(ltxv_file):

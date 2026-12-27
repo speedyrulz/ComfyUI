@@ -2699,7 +2699,7 @@ def save_checkpoint(output_path, model, clip=None, vae=None, clip_vision=None, m
     if vae is not None:
         vae_sd = vae.get_sd()
 
-    metadata = {**model.model.model_config.detection_metadata, **(metadata or {})}
+    metadata = {**getattr(model.model.model_config, "detection_metadata", {}), **(metadata or {})}
     if clip is not None:
         metadata = {**metadata, **clip.tokenizer_metadata}
 
