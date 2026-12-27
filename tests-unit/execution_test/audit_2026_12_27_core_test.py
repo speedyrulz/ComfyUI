@@ -21,6 +21,10 @@ from comfy.cli_args import args
 if not torch.cuda.is_available():
     args.cpu = True
 
+import comfy.hooks  # noqa: E402
+import comfy.model_management  # noqa: E402
+import comfy.model_patcher  # noqa: E402
+import comfy.ops  # noqa: E402
 import execution  # noqa: E402
 import folder_paths  # noqa: E402
 import main  # noqa: E402
@@ -32,6 +36,8 @@ from comfy.text_encoders import bpe_tokenizer, gemma4, gpt_oss, muse_glimmer  # 
 from comfy_execution.graph import DynamicPrompt  # noqa: E402
 from comfy_execution.graph_utils import ExecutionBlocker  # noqa: E402
 from comfy_execution.progress import ProgressRegistry, WebUIProgressHandler  # noqa: E402
+
+CPU = torch.device("cpu")
 
 
 def run(prompt):
@@ -286,3 +292,19 @@ def test_view_metadata_of_a_broken_file_is_not_found(tmp_path, monkeypatch, cont
     (tmp_path / "x.safetensors").write_bytes(content)
     monkeypatch.setitem(folder_paths.folder_names_and_paths, "loras", ([str(tmp_path)], {".safetensors"}))
     assert get("/view_metadata/loras?filename=x.safetensors") == expected
+
+
+def test_hook_that_patches_every_weight_works_again_from_the_cache():
+    patcher = comfy.model_patcher.ModelPatcher(torch.nn.Linear(4, 4, bias=False), CPU, CPU)
+    before = patcher.model.weight.detach().clone()
+    hook = comfy.hooks.WeightHook()
+    hook.need_weight_init = False
+    group = comfy.hooks.HookGroup()
+    group.add(hook)
+    patcher.add_hook_patches(hook, {"weight": ("diff", (torch.ones(4, 4),))})
+    patcher.register_all_hook_patches(group, comfy.hooks.create_target_dict(comfy.hooks.EnumWeightTarget.Model))
+    for _ in range(3):
+        patcher.patch_hooks(group)
+        torch.testing.assert_close(patcher.model.weight.detach(), before + 1)
+        patcher.patch_hooks(None)
+        torch.testing.assert_close(patcher.model.weight.detach(), before)
