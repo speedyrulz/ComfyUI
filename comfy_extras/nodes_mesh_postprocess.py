@@ -1031,16 +1031,20 @@ def _render_view(tri, bvh, uv, faces, texture_hwc, eye, f, r, u, fov, H, W, ray_
     return img.reshape(H, W, 3), hit_all.reshape(H, W), depth.reshape(H, W)
 
 
+def _position_groups(vertices_np):
+    """Group index per vertex; coincident positions (quantized to ~1e-5 of the bbox) share one."""
+    lo = vertices_np.min(0)
+    inv_tol = 1.0 / (max(float((vertices_np.max(0) - lo).max()), 1e-9) * 1e-5)
+    q = np.round((vertices_np - lo) * inv_tol).astype(np.int64)
+    return np.unique(q, axis=0, return_inverse=True)[1]
+
+
 def _smooth_vertex_normals(vertices_np, faces_np, weld=True):
     """Area-weighted per-vertex normals (unit length), fully smooth, no vertex splitting."""
     tris = vertices_np[faces_np]                                  # (M, 3, 3)
     face_n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
     if weld and vertices_np.shape[0]:
-        # Group coincident positions (quantized to ~1e-5 of the bbox) into one shared normal.
-        lo = vertices_np.min(0)
-        inv_tol = 1.0 / (max(float((vertices_np.max(0) - lo).max()), 1e-9) * 1e-5)
-        q = np.round((vertices_np - lo) * inv_tol).astype(np.int64)
-        _, group = np.unique(q, axis=0, return_inverse=True)
+        group = _position_groups(vertices_np)  # coincident positions share one normal
         acc = np.zeros((int(group.max()) + 1, 3), dtype=np.float64)
         for k in range(3):
             np.add.at(acc, group[faces_np[:, k]], face_n)
@@ -1077,16 +1081,20 @@ def _compute_vertex_face_normals(vertices_np, faces_np, crease_angle=None):
     cos_thresh = math.cos(math.radians(crease_angle))
 
     # Join faces that share an edge whose dihedral angle is below the crease
-    # threshold; each connected component becomes one smoothing group.
+    # threshold; each connected component becomes one smoothing group. Edges match by
+    # index, and by position so UV seams and unwelded (STL) meshes smooth too.
     N = vertices_np.shape[0]
-    edges = np.sort(faces_i[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
-    key = edges[:, 0] * N + edges[:, 1]
-    order = np.argsort(key, kind="stable")
-    _, start, count = np.unique(key[order], return_index=True, return_counts=True)
-    start = start[count == 2]
-    fa, fb = order[start] // 3, order[start + 1] // 3
-    smooth = (face_unit[fa] * face_unit[fb]).sum(axis=1) >= cos_thresh
-    fa, fb = fa[smooth], fb[smooth]
+    position = _position_groups(vertices_np)
+    joined = []
+    for ids in (faces_i, position[faces_i]):
+        edges = np.sort(ids[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+        key = edges[:, 0] * N + edges[:, 1]
+        order = np.argsort(key, kind="stable")
+        _, start, count = np.unique(key[order], return_index=True, return_counts=True)
+        start = start[count == 2]
+        pairs = np.stack([order[start] // 3, order[start + 1] // 3])
+        joined.append(pairs[:, (face_unit[pairs[0]] * face_unit[pairs[1]]).sum(axis=1) >= cos_thresh])
+    fa, fb = np.concatenate(joined, axis=1)
     _, group = connected_components(csr_matrix((np.ones(fa.shape[0], dtype=bool), (fa, fb)), shape=(M, M)), directed=False)
 
     # Emit one output vertex per (original vertex, smoothing group) pair, numbered in order of first use.
@@ -1097,9 +1105,12 @@ def _compute_vertex_face_normals(vertices_np, faces_np, crease_angle=None):
     rank[order] = np.arange(order.shape[0])
     out_faces = rank[inverse].reshape(M, 3)
     remap = corner[first[order]]
-    normals = np.zeros((remap.shape[0], 3), dtype=np.float64)
+    # Sum normals per (position, smoothing group), so both sides of a seam get the same one.
+    shared = np.unique(position[corner] * M + np.repeat(group, 3), return_inverse=True)[1]
+    acc = np.zeros((int(shared.max()) + 1, 3), dtype=np.float64)
     for k in range(3):
-        np.add.at(normals, out_faces[:, k], face_n)
+        np.add.at(acc, shared[k::3], face_n)
+    normals = acc[shared[first[order]]]
     lens = np.linalg.norm(normals, axis=1, keepdims=True)
     normals /= np.where(lens > 1e-12, lens, 1.0)
     return (vertices_np[remap], out_faces.astype(np.uint32), normals.astype(np.float32), remap)

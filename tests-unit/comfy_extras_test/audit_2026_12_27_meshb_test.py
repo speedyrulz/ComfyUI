@@ -172,3 +172,30 @@ def test_crease_split_matches_the_union_find(monkeypatch, crease_angle):
     assert calls == [1]
     for got, expected in zip(out, reference_crease_split(vertices, faces, crease_angle), strict=True):
         np.testing.assert_array_equal(got, expected)
+
+
+def test_crease_angle_smooths_across_coincident_vertices():
+    vertices, faces = sphere()
+    normals = nodes_mesh_postprocess.MeshSmoothNormals.execute(make_mesh(vertices, faces), 60.0).args[0].normals[0]
+    soup = make_mesh(vertices[faces].reshape(-1, 3), np.arange(faces.size).reshape(-1, 3))
+    out = nodes_mesh_postprocess.MeshSmoothNormals.execute(soup, 60.0).args[0]
+    assert out.vertices.shape == soup.vertices.shape
+    welded = nodes_mesh_postprocess.MeshSmoothNormals.execute(make_mesh(vertices, faces), 60.0).args[0]
+    assert torch.equal(out.normals[0][out.faces[0]], normals[welded.faces[0]])
+
+
+def test_crease_angle_keeps_both_sides_of_a_double_sided_mesh_smooth():
+    vertices, faces = sphere()
+    both = make_mesh(np.concatenate([vertices, vertices]), np.concatenate([faces, faces[:, ::-1] + len(vertices)]))
+    out = nodes_mesh_postprocess.MeshSmoothNormals.execute(both, 60.0).args[0]
+    assert out.vertices.shape == both.vertices.shape
+    outward = (out.normals[0] * out.vertices[0]).sum(-1)[out.faces[0]]
+    assert (outward[:len(faces)] > 0.99).all() and (outward[len(faces):] < -0.99).all()
+
+
+def test_crease_angle_keeps_an_unwelded_box_sharp():
+    corners = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], np.float32)
+    quads = np.array([[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]])
+    soup = corners[quads[:, [0, 1, 2, 0, 2, 3]]].reshape(-1, 3)
+    out = nodes_mesh_postprocess.MeshSmoothNormals.execute(make_mesh(soup, np.arange(36).reshape(-1, 3)), 60.0).args[0]
+    assert torch.equal(out.normals[0].abs().max(-1).values, torch.ones(36))
