@@ -1,5 +1,3 @@
-import numpy as np
-import scipy.ndimage
 import torch
 import comfy.utils
 import comfy.model_management
@@ -373,22 +371,29 @@ class GrowMask(IO.ComfyNode):
 
     @classmethod
     def execute(cls, mask, expand, tapered_corners) -> IO.NodeOutput:
-        c = 0 if tapered_corners else 1
-        kernel = np.array([[c, 1, c],
-                           [1, 1, 1],
-                           [c, 1, c]])
         mask = mask.reshape((-1, mask.shape[-2], mask.shape[-1]))
-        out = []
-        for m in mask:
-            output = m.numpy()
-            for _ in range(abs(expand)):
-                if expand < 0:
-                    output = scipy.ndimage.grey_erosion(output, footprint=kernel)
-                else:
-                    output = scipy.ndimage.grey_dilation(output, footprint=kernel)
-            output = torch.from_numpy(output)
-            out.append(output)
-        return IO.NodeOutput(torch.stack(out, dim=0))
+        height, width = mask.shape[-2:]
+        n = min(abs(expand), height + width)
+        pick = torch.minimum if expand < 0 else torch.maximum
+        axes = ((0, 1),) if tapered_corners else ((0,), (1,))  # diamond or square
+        out = torch.empty_like(mask)
+        for i, m in enumerate(mask):
+            x = m.new_full((height + 2 * n, width + 2 * n), m.max() if expand < 0 else m.min())
+            x[n:n + height, n:n + width] = m
+            grown = 0
+            while grown < n:  # growing by up to the current size again doubles it
+                step = min(max(grown, 1), n - grown)
+                for dims in axes:
+                    y = x.clone()
+                    for d in dims:
+                        size = x.shape[d] - step
+                        low, high = y.narrow(d, 0, size), y.narrow(d, step, size)
+                        pick(high, x.narrow(d, 0, size), out=high)
+                        pick(low, x.narrow(d, step, size), out=low)
+                    x = y
+                grown += step
+            out[i] = x[n:n + height, n:n + width]
+        return IO.NodeOutput(out)
 
     expand_mask = execute  # TODO: remove
 

@@ -2,7 +2,9 @@ import math
 import os
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+import scipy.ndimage
 import torch
 from PIL import Image
 
@@ -15,7 +17,7 @@ import comfy.model_management  # noqa: E402
 import comfy.sampler_helpers  # noqa: E402
 import folder_paths  # noqa: E402
 import nodes  # noqa: E402
-from comfy_extras import compositor_blend, nodes_compositing, nodes_dataset, nodes_post_processing, nodes_rebatch, nodes_upscale_model  # noqa: E402
+from comfy_extras import compositor_blend, nodes_compositing, nodes_dataset, nodes_mask, nodes_post_processing, nodes_rebatch, nodes_upscale_model  # noqa: E402
 from comfy_extras import nodes_latent  # noqa: E402
 
 
@@ -218,3 +220,23 @@ def test_save_image_text_takes_batches_and_subfolders(tmp_path, monkeypatch, mod
     with pytest.raises(ValueError, match="Number of texts"):
         save("mismatch", ["a", "b"])
     assert not (tmp_path / "mismatch").exists()
+
+
+@pytest.mark.parametrize("tapered", [True, False])
+@pytest.mark.parametrize("expand", [0, 1, 2, 3, 7, 13, 60, -1, -6, -60])
+def test_grow_mask_equals_one_pixel_steps(expand, tapered):
+    mask = torch.rand(2, 19, 26, generator=torch.Generator().manual_seed(0)) ** 8
+    footprint = np.array([[not tapered, 1, not tapered], [1, 1, 1], [not tapered, 1, not tapered]])
+    step = scipy.ndimage.grey_erosion if expand < 0 else scipy.ndimage.grey_dilation
+    expected = [m.numpy() for m in mask]
+    for _ in range(abs(expand)):
+        expected = [step(m, footprint=footprint) for m in expected]
+    out = nodes_mask.GrowMask.execute(mask, expand, tapered).args[0]
+    assert torch.equal(out, torch.from_numpy(np.stack(expected)))
+
+
+def test_grow_mask_takes_half_precision():
+    mask = torch.eye(9).half()
+    out = nodes_mask.GrowMask.execute(mask, 2, True).args[0]
+    assert out.dtype == torch.float16
+    assert torch.equal(out.float(), nodes_mask.GrowMask.execute(mask.float(), 2, True).args[0])
