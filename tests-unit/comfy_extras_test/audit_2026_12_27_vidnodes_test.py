@@ -282,3 +282,41 @@ def test_train_lora_bucket_mode_repeats_a_single_prompt(monkeypatch):
     assert len(train([cond()], bucket_mode=True, images=(2, 2))[1]["loss"]) == 1
     with pytest.raises(ValueError, match="does not match number of images"):
         train([cond(), cond(1)], bucket_mode=True, images=(2, 2))
+
+
+@pytest.mark.parametrize("patch_class", [nodes_model_patch.ZImageControlPatch, nodes_model_patch.DiffSynthCnetPatch])
+def test_control_image_batch_is_repeated_for_the_uncond(patch_class):
+    class ControlModel:
+        additional_in_dim = 0
+        n_control_layers = 1
+
+        def process_input_latent_image(self, latent):
+            return latent.flatten(2).transpose(1, 2)
+
+        def control_block(self, img, control, block_index):
+            return img + control
+
+        def __call__(self, txt, control, pe, vec):
+            return self.process_input_latent_image(control)
+
+        def forward_control_block(self, layer, control, img, mask, pe, vec):
+            return control + img, control
+
+    class ImageVAE:
+        def spacial_compression_encode(self):
+            return 8
+
+        def encode(self, pixels):
+            return pixels.mean(dim=(1, 2, 3)).view(-1, 1, 1, 1).expand(-1, 16, 4, 4)
+
+    images = torch.stack([torch.zeros(32, 32, 3), torch.ones(32, 32, 3)])
+
+    def run(image, batch):
+        patch = patch_class(SimpleNamespace(model=ControlModel()), ImageVAE(), image, 1.0)
+        img = torch.zeros(batch, 16, 16)
+        patch({"x": torch.zeros(batch, 16, 4, 4), "img": img, "img_input": torch.zeros_like(img), "txt": None, "block_index": 0,
+               "transformer_options": {"sigmas": torch.ones(1)}})
+        return img
+
+    single = [run(images[i:i + 1], 1) for i in range(2)]
+    assert torch.allclose(run(images, 4), torch.cat(single * 2))  # two conds, two images each

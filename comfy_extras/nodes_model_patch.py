@@ -489,7 +489,10 @@ class DiffSynthCnetPatch:
             self.encoded_image_size = (image_scaled.shape[-2], image_scaled.shape[-1])
             comfy.model_management.load_models_gpu(loaded_models)
 
-        img[:, :self.encoded_image.shape[1]] += (self.model_patch.model.control_block(img[:, :self.encoded_image.shape[1]], self.encoded_image.to(img.dtype), block_index) * self.strength)
+        encoded_image = self.encoded_image.to(img.dtype)
+        if encoded_image.shape[0] > 1:
+            encoded_image = comfy.utils.repeat_to_batch_size(encoded_image, img.shape[0])
+        img[:, :encoded_image.shape[1]] += (self.model_patch.model.control_block(img[:, :encoded_image.shape[1]], encoded_image, block_index) * self.strength)
         kwargs['img'] = img
         return kwargs
 
@@ -595,10 +598,13 @@ class ZImageControlPatch:
             return kwargs
 
         if self.temp_data is None or self.temp_data[0] > cnet_index:
+            encoded_image = self.encoded_image.to(img.dtype)
+            if encoded_image.shape[0] > 1:
+                encoded_image = comfy.utils.repeat_to_batch_size(encoded_image, img.shape[0])
             if block_type == "noise_refiner":
-                self.temp_data = (-3, (None, self.model_patch.model(txt, self.encoded_image.to(img.dtype), pe, vec)))
+                self.temp_data = (-3, (None, self.model_patch.model(txt, encoded_image, pe, vec)))
             else:
-                self.temp_data = (-1, (None, self.model_patch.model(txt, self.encoded_image.to(img.dtype), pe, vec)))
+                self.temp_data = (-1, (None, self.model_patch.model(txt, encoded_image, pe, vec)))
 
         if block_type == "noise_refiner":
             next_layer = self.temp_data[0] + 1
