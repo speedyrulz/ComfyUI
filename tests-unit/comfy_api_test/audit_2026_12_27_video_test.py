@@ -165,3 +165,27 @@ def test_a_damaged_audio_packet_is_skipped(tmp_path):
         assert components.images.shape[0] == frames
         assert components.audio["waveform"].shape[-1] / 48000 == pytest.approx(3.0, abs=0.1)
     assert load(path)[0].shape[-1] / 48000 == pytest.approx(3.0, abs=0.1)
+
+
+@pytest.mark.parametrize("rotations", [(90, 270), (90, 0), (0, 180)])
+def test_concatenated_clips_keep_their_own_rotation(tmp_path, rotations):
+    clips = []
+    for rotation in rotations:
+        path = str(tmp_path / f"{rotation}.mp4")
+        with av.open(path, "w") as container:
+            stream = container.add_stream("libx264", rate=FPS)
+            stream.width, stream.height, stream.pix_fmt = 64, 64, "yuv420p"
+            stream.set_display_rotation(rotation)
+            image = np.zeros((64, 64, 3), np.uint8)
+            image[:, :16] = 255
+            for _ in range(5):
+                container.mux(stream.encode(av.VideoFrame.from_ndarray(image, format="rgb24")))
+            container.mux(stream.encode(None))
+        clips.append(VideoFromFile(path))
+
+    joined = VideoFromList(clips)
+    buffer = io.BytesIO()
+    joined.save_to(buffer, format=VideoContainer.MP4)
+    expected = joined.get_components().images
+    assert (expected[0] - expected[-1]).abs().mean() > 0.2
+    assert (VideoFromFile(buffer).get_components().images - expected).abs().mean() < 0.05

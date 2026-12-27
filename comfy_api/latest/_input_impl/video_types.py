@@ -1848,8 +1848,13 @@ class VideoFromList(VideoInput):
         for video in self.videos:
             with av.open(video.get_stream_source()) as container:
                 current_signature = encoded_signature(container)
-                source_signatures.append(current_signature)
                 video_stream = container.streams.video[0]
+                try:
+                    frame = next(container.decode(video_stream), None)
+                except av.error.FFmpegError:
+                    frame = None
+                # a stream copy keeps only the rotation flag of the first clip
+                source_signatures.append((*current_signature, _rotation_quadrant(frame) if frame is not None else 0))
                 shared_encode |= (
                     (requested_codec != VideoCodec.AUTO and current_signature[0] != requested_codec.value)
                     or (bit_depth is not None and current_signature[4] != bit_depth)
