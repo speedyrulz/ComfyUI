@@ -6,11 +6,14 @@ import os
 import subprocess
 import sys
 import uuid
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import torch
+from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
 
 from comfy.cli_args import args
 
@@ -18,6 +21,7 @@ if not torch.cuda.is_available():
     args.cpu = True
 
 import execution  # noqa: E402
+import folder_paths  # noqa: E402
 import main  # noqa: E402
 import nodes  # noqa: E402
 import server  # noqa: E402
@@ -246,3 +250,27 @@ def test_waiting_progress_states_are_sent_once_with_the_newest_state():
         ("executing", {"workflow_id": "w", "node": "2", "prompt_id": "p1"}, "client"),
     ]
     assert second == [("progress_state", {"workflow_id": "w", "prompt_id": "p1", "nodes": {"1": done, "2": state("p1", "2", 1, 2, "running")}}, "client")]
+
+
+def get(path):
+    """The response of the real server app to a GET request."""
+    async def go():
+        prompt_server = server.PromptServer(asyncio.get_running_loop(), NoAssets(args))
+        prompt_server.app.add_routes(prompt_server.routes)
+        async with TestClient(TestServer(prompt_server.app)) as client:
+            response = await client.get(path)
+            return response.status, await response.read()
+    return asyncio.run(go())
+
+
+@pytest.mark.parametrize("mode", ["RGB", "RGBA"])
+def test_view_rgb_channel_is_encoded_fast_and_lossless(tmp_path, monkeypatch, mode):
+    monkeypatch.setattr(folder_paths, "get_directory_by_type", lambda name: str(tmp_path))
+    image = Image.effect_noise((64, 48), 40).convert(mode)
+    image.save(tmp_path / "photo.png")
+    levels = []
+    save = Image.Image.save
+    monkeypatch.setattr(Image.Image, "save", lambda self, *args, **kwargs: (levels.append(kwargs.get("compress_level")), save(self, *args, **kwargs)))
+    status, body = get("/view?filename=photo.png&type=input&channel=rgb")
+    assert status == 200 and levels == [1]
+    assert Image.open(BytesIO(body)).tobytes() == image.convert("RGB").tobytes()

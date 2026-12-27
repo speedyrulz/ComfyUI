@@ -730,7 +730,7 @@ class PromptServer():
                                 new_img = img.convert("RGB")
 
                             buffer = BytesIO()
-                            new_img.save(buffer, format='PNG')
+                            new_img.save(buffer, format='PNG', compress_level=1)
                             buffer.seek(0)
 
                             return web.Response(body=buffer.read(), content_type='image/png',
