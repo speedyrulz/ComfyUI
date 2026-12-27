@@ -555,7 +555,7 @@ def process_tracks(tracks_np: np.ndarray, frame_size: Tuple[int, int], num_frame
     out_l = out_[1:] # 121 => 120 | 1
     a = 120 // math.gcd(120, num_frames)
     b = num_frames // math.gcd(120, num_frames)
-    out_l = torch.repeat_interleave(out_l, b, dim=0)[1::a]  # 120 => 120 * b => 120 * b / a == F
+    out_l = torch.repeat_interleave(out_l, b, dim=0)[min(1, a - 1)::a]  # 120 => 120 * b => 120 * b / a == F
 
     final_result = torch.cat([out_0, out_l], dim=0)
 

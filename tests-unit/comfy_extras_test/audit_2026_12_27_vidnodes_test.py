@@ -93,3 +93,12 @@ def test_animate_character_mask_frames_line_up_with_latent_frames(length, motion
     if motion:
         expected[:2] = [[0] * 4] * 2
     assert slots == expected
+
+
+@pytest.mark.parametrize("frames", [80, 116, 120, 240])
+def test_track_rows_match_video_length(frames):
+    tracks = torch.zeros(121, 1, 1, 3)
+    tracks[:, 0, 0, 0] = torch.arange(121)
+    rows = nodes_wan.process_tracks(tracks.numpy(), (2, 2), frames)[:, 0, 1] + 1  # back to the row number
+    assert rows.shape[0] == frames + 1
+    assert rows[0] == 0 and rows[1] == 1 and rows[-1] == 120
