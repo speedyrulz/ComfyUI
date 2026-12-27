@@ -19,6 +19,7 @@ from typing_extensions import override
 import folder_paths
 
 from comfy.ldm.sam3d_body.model.model import SAM3DBody
+from comfy_extras.nodes_camera import camera_list
 from comfy_extras.sam3d_body.utils import (
         apply_camera_override,
         cam_int_from_fov,
@@ -897,6 +898,7 @@ class SAM3DBody_Render(io.ComfyNode):
                     tooltip=(
                         "Free 6DOF camera override. When wired, the pose is re-projected through this camera "
                         "(position/target/zoom/rotation/FoV) instead of the predicted one. "
+                        "A list from Create Camera Orbit / Batch Cameras gives each frame its own camera."
                     ),
                 ),
                 io.DynamicCombo.Input(
@@ -941,7 +943,17 @@ class SAM3DBody_Render(io.ComfyNode):
             px_scale = min(new_W / native_W, new_H / native_H)
 
         if camera_info is not None:
-            pose_data = apply_camera_override(pose_data, camera_info, H, W)
+            cameras = camera_list(camera_info)
+            poses = pose_data["frames"]
+            if len(cameras) == 1 or not poses:
+                pose_data = apply_camera_override(pose_data, cameras[0], H, W)
+            else:
+                # One camera per frame, the shorter of the two holding its last. All look at the subject of the first pose.
+                first = next((p for p in poses if p), [])
+                pose_data = {**pose_data, "frames": [
+                    apply_camera_override({**pose_data, "frames": [first, poses[min(i, len(poses) - 1)]]},
+                                          cameras[min(i, len(cameras) - 1)], H, W)["frames"][1]
+                    for i in range(max(len(poses), len(cameras)))]}
 
         out_device = comfy.model_management.intermediate_device()
         out_dtype = comfy.model_management.intermediate_dtype()

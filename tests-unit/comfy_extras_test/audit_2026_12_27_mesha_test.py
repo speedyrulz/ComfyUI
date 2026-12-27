@@ -15,6 +15,7 @@ if not torch.cuda.is_available():
 import comfy_extras.nodes_gaussian_splat as splat  # noqa: E402
 import comfy_extras.nodes_mesh_postprocess as pp  # noqa: E402
 from comfy_api.latest import Types  # noqa: E402
+from comfy_extras import nodes_sam3d_body  # noqa: E402
 from comfy_extras.mesh3d.fileio import gltf_read  # noqa: E402
 from comfy_extras.nodes_hunyuan3d import voxel_to_mesh_surfnet  # noqa: E402
 from comfy_extras.nodes_save_3d import mesh_item_to_glb_bytes  # noqa: E402
@@ -162,3 +163,32 @@ def test_splat_ply_is_written_without_a_tuple_per_splat(monkeypatch):
     for name, want in {"y": xyz[:, 1], "nz": 0 * xyz[:, 0], "f_dc_2": sh[:, 0, 2], "f_rest_4": sh[:, 2, 1],
                        "opacity": torch.logit(op[:, 0]), "scale_0": scales[:, 0].log(), "rot_3": rot[:, 3]}.items():
         np.testing.assert_allclose(ply[name], want.numpy(), rtol=1e-4, atol=1e-5)
+
+
+def pose_data(xs):
+    keypoints = np.random.default_rng(0).normal(size=(70, 3)).astype(np.float32) * 0.3
+    frames = []
+    for x in xs:
+        cam_t = np.array([x, 0.0, 4.0], np.float32)
+        points = keypoints + cam_t
+        frames.append([{"pred_keypoints_3d": keypoints, "pred_keypoints_2d": points[:, :2] * 100 / points[:, 2:] + 32,
+                        "pred_cam_t": cam_t, "focal_length": np.float32(100)}])
+    return {"frames": frames, "image_size": (64, 64), "faces": np.zeros((1, 3), int)}
+
+
+def camera(x):
+    return {"position": {"x": x, "y": 0.0, "z": 4.0}, "target": {"x": 0.0, "y": 0.0, "z": 0.0}, "fov": 35, "zoom": 1.0}
+
+
+@pytest.mark.parametrize("xs, cameras, picks", [
+    ([0.0], [0.0, 2.0, 4.0], [(0, 0), (0, 1), (0, 2)]),
+    ([0.0, 0.5, 1.0], [0.0, 2.0], [(0, 0), (1, 1), (2, 1)]),
+])
+def test_body_render_takes_a_camera_list(xs, cameras, picks):
+    def render(camera_info):
+        return nodes_sam3d_body.SAM3DBody_Render.execute(pose_data(xs), camera_info=camera_info,
+                                                         render_style={"render_style": "openpose_2d"}).result[0]
+    single = [render(camera(x)) for x in cameras]
+    images = render([camera(x) for x in cameras])
+    assert not torch.equal(single[0], single[1])
+    assert torch.equal(images, torch.stack([single[cam][frame] for frame, cam in picks]))
