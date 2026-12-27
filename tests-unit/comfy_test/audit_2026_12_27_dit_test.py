@@ -8,11 +8,14 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.ldm.ace.ace_step15  # noqa: E402
 import comfy.ldm.audio.dit  # noqa: E402
 import comfy.ldm.common_dit  # noqa: E402
 import comfy.ldm.sam3.sam  # noqa: E402
 import comfy.model_management  # noqa: E402
+import comfy.model_patcher  # noqa: E402
 import comfy.ops  # noqa: E402
+import comfy.samplers  # noqa: E402
 import comfy.supported_models  # noqa: E402
 from comfy_extras import nodes_sam3  # noqa: E402
 
@@ -234,3 +237,52 @@ def test_sam3_detect_runs_backbone_once_per_image(sam31, monkeypatch):
     x = rand(1, 3, 1008, 1008)
     box = torch.tensor([[[100.0, 100.0], [500.0, 500.0]]])
     assert torch.equal(sam31.forward_segment(x, box_inputs=box, cached_trunk=sam31.forward_trunk(x)), sam31.forward_segment(x, box_inputs=box))
+
+
+def sample(model, x, positive, negative, steps=3, hook_patches=None):
+    patcher = comfy.model_patcher.ModelPatcher(model, load_device=CPU, offload_device=CPU)
+    patcher.hook_patches = hook_patches or {}
+    model.memory_required = lambda *args, **kwargs: 0  # batch cond and uncond whatever memory is free
+    guider = comfy.samplers.CFGGuider(patcher)
+    guider.set_conds(positive, negative)
+    guider.set_cfg(3.0)
+    return guider.sample(x, torch.zeros_like(x), comfy.samplers.ksampler("euler"), torch.linspace(1, 0, steps + 1), disable_pbar=True, seed=0)
+
+
+def test_ace_step15_encodes_conditioning_once_per_run(monkeypatch):
+    model = build("ACEStep15", ACE_STEP15, cast=torch.bfloat16)
+    prepare = comfy.ldm.ace.ace_step15.AceStepConditionGenerationModel.prepare_condition
+    calls = []
+    monkeypatch.setattr(comfy.ldm.ace.ace_step15.AceStepConditionGenerationModel, "prepare_condition", lambda self, *args, **kwargs: calls.append(1) or prepare(self, *args, **kwargs))
+
+    def cond(seed, length=5):
+        return [[rand(1, 4, 48, seed=seed), {"pooled_output": None, "conditioning_lyrics": rand(1, length, 48, seed=seed + 1), "audio_codes": [[seed] * 4]}]]
+
+    x = rand(1, 64, 20)
+    runs = {}
+    for name, positive, negative in (("batched", cond(1), cond(3)), ("separate", cond(1), cond(3, length=7)), ("zeroed", cond(1), [[torch.zeros(1, 4, 48), cond(1)[0][1]]])):
+        calls.clear()
+        runs[name] = sample(model, x, positive, negative)
+        assert len(calls) == (1 if name == "batched" else 2)
+        assert model.diffusion_model.condition_cache is None
+        # hooks can change the weights between steps: nothing is reused, with the same result
+        calls.clear()
+        assert torch.equal(sample(model, x, positive, negative, hook_patches={"hook": {}}), runs[name])
+        assert len(calls) == (3 if name == "batched" else 6)
+
+    model.diffusion_model.encoder.text_projector.weight.data.mul_(2)
+    changed = sample(model, x, cond(1), cond(3))
+    assert not torch.equal(changed, runs["batched"])
+    assert torch.equal(sample(model, x, cond(1), cond(3), hook_patches={"hook": {}}), changed)
+
+
+def test_ace_step15_cache_compares_all_inputs():
+    model = build("ACEStep15", ACE_STEP15).diffusion_model
+    base = dict(x=rand(1, 64, 20), context=rand(1, 4, 48, seed=1), lyric_embed=rand(1, 5, 48, seed=2), refer_audio=rand(1, 64, 20, seed=3))
+    changes = [{}, dict(context=rand(1, 4, 48, seed=4)), dict(lyric_embed=rand(1, 5, 48, seed=5)), dict(refer_audio=rand(1, 64, 20, seed=6)), dict(audio_codes=torch.tensor([[1, 2, 3, 4]])),
+               dict(audio_codes=torch.tensor([[1, 2, 3, 5]])), dict(is_covers=False), dict(replace_with_null_embeds=True), dict(x=rand(1, 64, 15)), {}]
+    plain = [model(timestep=torch.tensor([0.5]), **{**base, **change}) for change in changes]
+    model.condition_cache = []
+    for change, expected in zip(changes, plain):
+        assert torch.equal(model(timestep=torch.tensor([0.5]), **{**base, **change}), expected)
+    assert len(model.condition_cache) == 4

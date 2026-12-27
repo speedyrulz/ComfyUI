@@ -4,6 +4,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import itertools
 from comfy.ldm.modules.attention import AttentionTensorContainer, ComfyAttention, optimized_attention
+import comfy.conds
 import comfy.model_management
 from comfy.ldm.flux.layers import timestep_embedding
 
@@ -1075,6 +1076,7 @@ class AceStepConditionGenerationModel(nn.Module):
             dtype=dtype, device=device, operations=operations
         )
         self.null_condition_emb = nn.Parameter(torch.empty(1, 1, encoder_hidden_size, dtype=dtype, device=device))
+        self.condition_cache = None  # list of (inputs, outputs) of prepare_condition during a sampling run
 
     def prepare_condition(
         self,
@@ -1136,15 +1138,25 @@ class AceStepConditionGenerationModel(nn.Module):
         if chunk_masks is None:
             chunk_masks = torch.ones_like(x)
 
-        enc_hidden, enc_mask, context_latents = self.prepare_condition(
-            text_hidden_states, text_attention_mask,
-            lyric_hidden_states, lyric_attention_mask,
-            refer_audio_acoustic_hidden_states_packed, refer_audio_order_mask,
-            src_latents, chunk_masks, is_covers, precomputed_lm_hints_25Hz=precomputed_lm_hints_25Hz, audio_codes=audio_codes
-        )
+        # does not depend on the timestep, nor on x beyond its shape
+        cache = self.condition_cache if not comfy.model_management.in_training else None
+        inputs = (context, lyric_embed, refer_audio, audio_codes, is_covers, replace_with_null_embeds, x.shape)
+        condition = next((v for k, v in cache if comfy.conds.is_equal(k, inputs)), None) if cache is not None else None
+        if condition is None:
+            condition = self.prepare_condition(
+                text_hidden_states, text_attention_mask,
+                lyric_hidden_states, lyric_attention_mask,
+                refer_audio_acoustic_hidden_states_packed, refer_audio_order_mask,
+                src_latents, chunk_masks, is_covers, precomputed_lm_hints_25Hz=precomputed_lm_hints_25Hz, audio_codes=audio_codes
+            )
 
-        if replace_with_null_embeds:
-            enc_hidden[:] = self.null_condition_emb.to(enc_hidden)
+            if replace_with_null_embeds:
+                condition[0][:] = self.null_condition_emb.to(condition[0])
+
+            if cache is not None:
+                cache.append((inputs, condition))
+                del cache[:-4]
+        enc_hidden, enc_mask, context_latents = condition
 
         out = self.decoder(hidden_states=x,
                            timestep=timestep,
