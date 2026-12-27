@@ -119,7 +119,7 @@ def _build_specs_from_pose(
                     starts.append(sa)
                     ends.append(sb)
                     is_hand.append(True)
-                    color_rgb = _tint(hand_limb_colors[(a + b) % len(hand_limb_colors)])
+                    color_rgb = _tint(hand_limb_colors[b])
                     colors.append(np.array([color_rgb[0], color_rgb[1], color_rgb[2], 1.0],
                                            dtype=np.float32))
 
