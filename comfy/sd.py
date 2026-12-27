@@ -1179,6 +1179,7 @@ class VAE:
                 self.upscale_ratio = 800
                 self.downscale_ratio = 800
                 self.latent_dim = 2  # [B, 32, stereo 2, T]
+                self.extra_1d_channel = 2
                 self.process_output = lambda audio: audio
                 self.process_input = lambda audio: audio
                 self.working_dtypes = [torch.float32]
@@ -1389,8 +1390,8 @@ class VAE:
         else:
             extra_channel_size = self.extra_1d_channel
             out_channels = self.latent_channels * extra_channel_size
-            tile_x = tile_x // extra_channel_size
-            overlap = overlap // extra_channel_size
+            tile_x = tile_x // extra_channel_size // self.downscale_ratio * self.downscale_ratio  # whole latents
+            overlap = overlap // extra_channel_size // self.downscale_ratio * self.downscale_ratio
             upscale_amount = 1 / self.downscale_ratio
             encode_fn = lambda a: self.first_stage_model.encode((self.process_input(a)).to(self.vae_dtype).to(self.device)).reshape(1, out_channels, -1).to(dtype=self.vae_output_dtype())
 

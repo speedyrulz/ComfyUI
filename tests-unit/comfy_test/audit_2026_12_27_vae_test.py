@@ -1,3 +1,5 @@
+import functools
+
 import pytest
 import torch
 
@@ -7,6 +9,7 @@ if not torch.cuda.is_available():
     cli_args.cpu = True
 
 import comfy.latent_formats  # noqa: E402
+import comfy.ldm.minimax.audio_vae  # noqa: E402
 import comfy.model_management  # noqa: E402
 import comfy.sd  # noqa: E402
 import comfy.taesd.taehv  # noqa: E402
@@ -16,6 +19,7 @@ import folder_paths  # noqa: E402
 import latent_preview  # noqa: E402
 import nodes  # noqa: E402
 from comfy.cli_args import LatentPreviewMethod  # noqa: E402
+from comfy_extras.nodes_audio import VAEDecodeAudio, VAEDecodeAudioTiled, VAEEncodeAudio  # noqa: E402
 
 CPU = torch.device("cpu")
 
@@ -105,3 +109,36 @@ def test_decode_oom_fallback_uses_tiles_of_512_pixels(monkeypatch):
         monkeypatch.setattr(vae.first_stage_model, "decode", decode)
         assert vae.decode(torch.zeros(1, vae.latent_channels, 1024 // ratio, 1024 // ratio)).shape[1:3] == (1024, 1024)
     assert set(sizes[8]) == set(sizes[16])
+
+
+def oom_once(monkeypatch, vae, name):
+    real = getattr(vae.first_stage_model, name)
+
+    def fail(*args, **kwargs):
+        monkeypatch.setattr(vae.first_stage_model, name, real)
+        raise comfy.model_management.OOM_EXCEPTION("out of memory")
+    monkeypatch.setattr(vae.first_stage_model, name, fail)
+
+
+def test_minimax_h3_audio_vae_tiles_along_time(monkeypatch):
+    small = functools.partial(comfy.ldm.minimax.audio_vae.MiniMaxH3AudioVAE, encoder_dim=8, latent_dim=64, decoder_dim=128)
+    model = random_weights(small())
+    monkeypatch.setattr(comfy.ldm.minimax.audio_vae, "MiniMaxH3AudioVAE", small)
+    vae = comfy.sd.VAE(sd=model.state_dict(), device=CPU)
+
+    latent = {"samples": torch.randn(1, 32, 2, 40)}
+    decoded = VAEDecodeAudio.execute(vae, latent)[0]["waveform"]
+    assert VAEDecodeAudioTiled.execute(vae, latent, 32, 8)[0]["waveform"].shape == decoded.shape
+    oom_once(monkeypatch, vae, "decode")
+    assert torch.equal(VAEDecodeAudio.execute(vae, latent)[0]["waveform"], decoded)
+
+    audio = {"waveform": torch.randn(1, 2, 24000) * 0.1, "sample_rate": 32000}
+    encoded = VAEEncodeAudio.execute(vae, audio)[0]["samples"]
+    oom_once(monkeypatch, vae, "encode")
+    assert torch.equal(VAEEncodeAudio.execute(vae, audio)[0]["samples"], encoded)
+
+    # the default encode tile is not a whole number of latents of this VAE
+    lengths = []
+    monkeypatch.setattr(vae.first_stage_model, "encode", lambda x: lengths.append(x.shape[-1]) or torch.zeros(1, 32, 2, x.shape[-1] // 800))
+    vae.encode_tiled_1d(torch.zeros(1, 2, 800 * 400))
+    assert len(lengths) == 2 and all(length % 800 == 0 for length in lengths)
