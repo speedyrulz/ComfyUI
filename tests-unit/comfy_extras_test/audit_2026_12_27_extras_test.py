@@ -261,3 +261,26 @@ def test_morphology_equals_kornia(size):
     for operation, name in reference.items():
         expected = getattr(kornia.morphology, name)(image.movedim(-1, 1), torch.ones(size, size)).movedim(1, -1)
         assert torch.equal(nodes_morphology.Morphology.execute(image, operation, size).args[0], expected), operation
+
+
+@pytest.mark.parametrize("radius,sigma", [(1, 1.0), (4, 0.3), (12, 10.0)])
+def test_blur_and_sharpen_equal_the_full_kernel(radius, sigma):
+    image = torch.rand(2, 25, 30, 3, generator=torch.Generator().manual_seed(0)) * 0.1 + 0.4
+    kernel = nodes_post_processing.gaussian_kernel(2 * radius + 1, sigma).repeat(3, 1, 1, 1)
+    padded = torch.nn.functional.pad(image.movedim(-1, 1), (radius,) * 4, "reflect")
+    expected = torch.nn.functional.conv2d(padded, kernel, groups=3).movedim(1, -1)
+    blurred = nodes_post_processing.Blur.execute(image, radius, sigma).args[0]
+    assert torch.allclose(blurred, expected, rtol=0, atol=2e-6)
+    sharpened = nodes_post_processing.Sharpen.execute(image, radius, sigma, 0.5).args[0]
+    assert torch.allclose(sharpened, (image + (image - expected) * 5).clamp(0, 1), rtol=0, atol=1e-5)
+    half = nodes_post_processing.Sharpen.execute(image.half(), radius, sigma, 0.5).args[0]
+    assert half.dtype == torch.float16 and torch.allclose(half.float(), sharpened, rtol=0, atol=4e-3)
+
+
+def test_blur_and_sharpen_filter_rows_and_columns(monkeypatch):
+    kernels = []
+    conv2d = torch.nn.functional.conv2d
+    monkeypatch.setattr(torch.nn.functional, "conv2d", lambda x, kernel, *a, **k: kernels.append(tuple(kernel.shape)) or conv2d(x, kernel, *a, **k))
+    nodes_post_processing.Blur.execute(torch.rand(1, 40, 40, 3), 15, 5.0)
+    nodes_post_processing.Sharpen.execute(torch.rand(1, 40, 40), 15, 5.0, 1.0)
+    assert kernels == [(3, 1, 1, 31), (3, 1, 31, 1), (1, 1, 1, 31), (1, 1, 31, 1)]

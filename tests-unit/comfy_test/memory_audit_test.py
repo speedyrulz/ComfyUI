@@ -267,6 +267,6 @@ def test_blur_and_sharpen_filter_one_frame_at_a_time(node, shape, monkeypatch):
             out = nodes_post_processing.Blur.execute(image, 2, 1.0).result[0]
         else:
             out = nodes_post_processing.Sharpen.execute(image, 2, 1.0, 1.0).result[0]
-    assert torch.equal(out, expected)
+    assert torch.allclose(out, expected, rtol=0, atol=2e-5)
     # the sliced input and the output, plus one frame's temporaries
     assert tracker.peak < 2.5 * _nbytes(image), tracker.peak / _nbytes(image)
