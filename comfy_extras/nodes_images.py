@@ -97,7 +97,8 @@ class ImageCropV2(IO.ComfyNode):
         to_x = width + x
         to_y = height + y
         img = image[:,y:to_y, x:to_x, :]
-        return IO.NodeOutput(img, ui=UI.PreviewImage(img))
+        # The frontend hides the previews of this node, and the editors of the nodes after it only read the first one
+        return IO.NodeOutput(img, ui=UI.PreviewImage(img[:1]))
 
 
 def _crop_image_with_mask(item_image, item_mask, max_image_size=1024, pad_factor=1.1,

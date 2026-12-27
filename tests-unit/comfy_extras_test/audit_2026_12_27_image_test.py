@@ -127,3 +127,12 @@ def test_merged_fp16_tiles_keep_the_corners():
     merged = nodes_images.ImageMergeTileList.execute(tiles, [320], [256], [32]).result[0]
     assert merged.dtype == torch.float16
     assert (merged - image).abs().max() < 1e-3
+
+
+def test_crop_image_previews_only_the_first_frame(monkeypatch):
+    previewed = []
+    monkeypatch.setattr(nodes_images.UI, "PreviewImage", previewed.append)
+    images = torch.rand(5, 32, 32, 3)
+    result = nodes_images.ImageCropV2.execute(images, {"x": 4, "y": 8, "width": 16, "height": 12}).result[0]
+    assert torch.equal(result, images[:, 8:20, 4:20])
+    assert torch.equal(previewed[0], result[:1])
