@@ -238,3 +238,16 @@ def test_cogvideox_vae_decodes_even_latent_lengths_to_4t_minus_3_frames(monkeypa
     tiled = nodes.VAEDecodeTiled().decode(vae, {"samples": samples}, 64, 0, 32, 8)[0]
     shifted = (tiled[3:21] - decoded[:18]).abs().mean()
     assert (tiled[:21] - decoded[:21]).abs().mean() < 0.1 * shifted
+
+
+def test_minimax_h3_tae_is_not_tiled_in_time(monkeypatch):
+    vae = video_tae(24)
+    samples = torch.randn(1, 24, 27, 2, 2, generator=torch.Generator().manual_seed(0))
+    decoded = vae.decode(samples)[0]
+    assert torch.equal(nodes.VAEDecodeTiled().decode(vae, {"samples": samples}, 512, 64, 64, 8)[0], decoded)
+    encoded = vae.encode(decoded)
+    assert torch.equal(nodes.VAEEncodeTiled().encode(vae, decoded, 512, 64, 64, 8)[0]["samples"], encoded)
+
+    oom_once(monkeypatch, vae, "decode")
+    monkeypatch.setattr(vae, "memory_used_decode", lambda shape, dtype: shape[2] * 2**50)
+    assert torch.equal(vae.clone().decode(samples)[0], decoded)

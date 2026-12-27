@@ -519,6 +519,7 @@ SEAMLESS_PAD = 18  # latent cells wrapped around each tiling edge
 class VAE:
     seamless_tiling = (False, False)  # (y, x) edges that wrap around
     detection_metadata = {}  # file metadata the detection used, saved with the VAE
+    temporal_tiling = True
 
     def __init__(self, sd=None, device=None, config=None, dtype=None, metadata=None, no_init=False):
         if no_init:
@@ -1005,6 +1006,7 @@ class VAE:
                 if self.latent_channels == 24 and sd["decoder.22.bias"].shape[0] == 12: # MiniMax H3
                     self.first_stage_model = comfy.taesd.taehv.TAEHV(latent_channels=self.latent_channels, latent_format=None)
                     self.process_input = self.process_output = lambda image: image
+                    self.temporal_tiling = False # 5 latents are 17 frames, a tile can't start in between
                     self.upscale_ratio = (lambda a: max(1, (a - 2) // 5 * 17 + 5), 16, 16)
                     self.downscale_ratio = (lambda a: max(1, (a - 1) // 17 * 5 + 2) if a > 1 else 1, 16, 16)
                     self.memory_used_encode = lambda shape, dtype: (400 * ((shape[-3] + 16) // 17) * shape[-2] * shape[-1] * model_management.dtype_size(dtype))
@@ -1273,6 +1275,7 @@ class VAE:
         n.vae_dtype = self.vae_dtype
         n.output_device = self.output_device
         n.seamless_tiling = self.seamless_tiling
+        n.temporal_tiling = self.temporal_tiling
         if hasattr(self, "conv_out_channels"):
             n.conv_out_channels = self.conv_out_channels
         if hasattr(self, "audio_sample_rate_output"):
@@ -1513,7 +1516,7 @@ class VAE:
                         model_management.load_models_gpu([self.patcher], memory_required=budget, force_full_load=self.disable_offload)
                         tile_t = samples_in.shape[2]
                         est = lambda tt, txy: self.memory_used_decode(self._tile_bounded_shape(samples_in.shape, txy, txy, tt), self.vae_dtype)
-                        while tile_t > 2 and est(tile_t, tile) > budget:
+                        while self.temporal_tiling and tile_t > 2 and est(tile_t, tile) > budget:
                             tile_t = -(-tile_t // 2)
                         while tile * 2 <= max(samples_in.shape[3], samples_in.shape[4]) and est(tile_t, tile * 2) <= budget:
                             tile *= 2
@@ -1556,6 +1559,8 @@ class VAE:
         samples = self.seamless_pad(samples, (-2, -1), 1)
         if self.latent_dim == 2 and samples.ndim == 5:
             samples = samples[:, :, 0]
+        if not self.temporal_tiling:
+            tile_t = samples.shape[2]
         memory_used = self.memory_used_decode(self._tile_bounded_shape(samples.shape, tile_x, tile_y, tile_t), self.vae_dtype)
         model_management.load_models_gpu([self.patcher], memory_required=memory_used, force_full_load=self.disable_offload)
         dims = samples.ndim - 2
@@ -1681,7 +1686,7 @@ class VAE:
                 if self.handles_tiling:
                     samples = self._encode_tiled_owned(pixel_samples, **self._owned_tiled_args(tile_x, tile_y, overlap, tile_t, overlap_t))
                 else:
-                    if tile_t is not None:
+                    if tile_t is not None and self.temporal_tiling:
                         tile_t_latent = max(2, self.downscale_ratio[0](tile_t))
                     else:
                         tile_t_latent = 9999
