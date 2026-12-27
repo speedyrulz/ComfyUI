@@ -136,3 +136,10 @@ def test_crop_image_previews_only_the_first_frame(monkeypatch):
     result = nodes_images.ImageCropV2.execute(images, {"x": 4, "y": 8, "width": 16, "height": 12}).result[0]
     assert torch.equal(result, images[:, 8:20, 4:20])
     assert torch.equal(previewed[0], result[:1])
+
+
+@pytest.mark.parametrize("radius", (1, 5, 40))
+def test_grow_mask_matches_a_square_window(radius):
+    mask = torch.rand(1, 1, 37, 50)
+    expected = torch.nn.functional.max_pool2d(mask, kernel_size=2 * radius + 1, stride=1, padding=radius)
+    assert torch.equal(nodes_images._max_pool(mask, radius), expected)

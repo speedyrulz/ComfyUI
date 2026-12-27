@@ -101,6 +101,12 @@ class ImageCropV2(IO.ComfyNode):
         return IO.NodeOutput(img, ui=UI.PreviewImage(img[:1]))
 
 
+def _max_pool(mask, r):
+    # a row and a column pass give the same result as one square window
+    mask = torch.nn.functional.max_pool2d(mask, kernel_size=(2 * r + 1, 1), stride=1, padding=(r, 0))
+    return torch.nn.functional.max_pool2d(mask, kernel_size=(1, 2 * r + 1), stride=1, padding=(0, r))
+
+
 def _crop_image_with_mask(item_image, item_mask, max_image_size=1024, pad_factor=1.1,
                           mask_offset=0, mask_threshold=0.05, bg_rgb=(0.0, 0.0, 0.0),
                           aspect_ratio=1.0):
@@ -116,11 +122,9 @@ def _crop_image_with_mask(item_image, item_mask, max_image_size=1024, pad_factor
         mask = 1.0 - mask
 
     if mask_offset > 0:
-        r = mask_offset
-        mask = torch.nn.functional.max_pool2d(mask, kernel_size=2 * r + 1, stride=1, padding=r)
+        mask = _max_pool(mask, mask_offset)
     elif mask_offset < 0:
-        r = -mask_offset
-        mask = 1.0 - torch.nn.functional.max_pool2d(1.0 - mask, kernel_size=2 * r + 1, stride=1, padding=r)
+        mask = 1.0 - _max_pool(1.0 - mask, -mask_offset)
 
     if mask_threshold > 0.0:
         mask = torch.where(mask < mask_threshold, torch.zeros_like(mask), mask)
