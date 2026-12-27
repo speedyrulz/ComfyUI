@@ -53,7 +53,8 @@ def _find_homography_weighted_lsq(src_pts: torch.Tensor, dst_pts: torch.Tensor, 
     A2 = torch.cat([zeros, zeros, zeros, -x * w, -y * w, -w, x * v * w, y * v * w, v * w], dim=1)
     A = torch.cat([A1, A2], dim=0)        # (2N, 9)
     # CUDA SVD is not implemented for fp16/bf16; upcast just for this call.
-    _, _, Vh = torch.linalg.svd(A.float())
+    # A full U is (2N, 2N); only fewer than 9 rows need full matrices, for the last row of Vh.
+    _, _, Vh = torch.linalg.svd(A.float(), full_matrices=A.shape[-2] < 9)
     Vh = Vh.to(A.dtype)
     H = Vh[-1].reshape(3, 3)
     return H / H[-1, -1]
@@ -72,7 +73,7 @@ def _find_homography_weighted_lsq_batched(src_pts_batch: torch.Tensor, dst_pts_b
     A2 = torch.cat([zeros, zeros, zeros, -x * w, -y * w, -w, x * v * w, y * v * w, v * w], dim=2)
     A = torch.cat([A1, A2], dim=1)        # (B, 2K, 9)
     # CUDA SVD is not implemented for fp16/bf16; upcast just for this call.
-    _, _, Vh = torch.linalg.svd(A.float())
+    _, _, Vh = torch.linalg.svd(A.float(), full_matrices=A.shape[-2] < 9)
     Vh = Vh.to(A.dtype)
     H = Vh[:, -1].reshape(B, 3, 3)
     return H / H[:, 2:3, 2:3]

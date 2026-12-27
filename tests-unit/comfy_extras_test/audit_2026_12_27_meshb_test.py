@@ -113,3 +113,25 @@ def test_panorama_views_are_sampled_without_copying_the_panorama(monkeypatch):
     assert all(img.shape[0] == 1 and img.data_ptr() == image.data_ptr() for img, _ in calls)
     uvs = torch.cat([uv for _, uv in calls])
     assert torch.equal(views, sample(image.expand(len(uvs), -1, -1, -1).contiguous(), uvs))
+
+
+@pytest.mark.parametrize("points", (4, 5, 3000))
+def test_ray_pose_homography_does_not_build_a_full_u(monkeypatch, points):
+    src = torch.rand(points, 2, generator=torch.Generator().manual_seed(0))
+    H = torch.tensor([[1.1, 0.1, 0.2], [-0.1, 0.9, 0.3], [0.1, -0.2, 1.0]])
+    dst = torch.cat([src, torch.ones(points, 1)], 1) @ H.T
+    dst = dst[:, :2] / dst[:, 2:]
+    shapes = []
+    svd = torch.linalg.svd
+
+    def spy(*args, **kwargs):
+        out = svd(*args, **kwargs)
+        shapes.append(out[0].shape[-1])
+        return out
+
+    monkeypatch.setattr(torch.linalg, "svd", spy)
+    single = ray_pose._find_homography_weighted_lsq(src, dst, torch.ones(points))
+    batched = ray_pose._find_homography_weighted_lsq_batched(src[None], dst[None], torch.ones(1, points))
+    assert max(shapes) <= 9
+    torch.testing.assert_close(single, H, atol=2e-3, rtol=0)
+    torch.testing.assert_close(batched[0], H, atol=2e-3, rtol=0)
