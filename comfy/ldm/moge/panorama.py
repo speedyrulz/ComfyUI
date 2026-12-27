@@ -141,9 +141,9 @@ def split_panorama_image(image: torch.Tensor, extrinsics: np.ndarray, intrinsics
         sample_uvs.append(directions_to_spherical_uv(world))
     sample_uvs = np.stack(sample_uvs, axis=0)
 
-    img_bchw = image.unsqueeze(0).expand(N, -1, -1, -1).contiguous()
     sample_uvs_t = torch.from_numpy(sample_uvs).to(device=device, dtype=image.dtype)
-    return _grid_sample_uv(img_bchw, sample_uvs_t, mode="bilinear")
+    # Per view: a batched grid_sample needs one full copy of the panorama per view.
+    return torch.cat([_grid_sample_uv(image[None], uvs[None], mode="bilinear") for uvs in sample_uvs_t])
 
 
 def _poisson_equation(W: int, H: int, wrap_x: bool = False, wrap_y: bool = False):

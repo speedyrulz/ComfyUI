@@ -100,3 +100,16 @@ def test_moge_inference_moves_results_to_the_intermediate_device(monkeypatch):
     assert out["image"].device.type == "cpu"
     for key in ("points", "depth", "intrinsics", "mask", "normal"):
         assert out[key].device.type == "meta" and out[key].shape[0] == 3
+
+
+def test_panorama_views_are_sampled_without_copying_the_panorama(monkeypatch):
+    image = torch.rand(3, 32, 64, generator=torch.Generator().manual_seed(0))
+    extrinsics, intrinsics = panorama.get_panorama_cameras()
+    calls = []
+    sample = panorama._grid_sample_uv
+    monkeypatch.setattr(panorama, "_grid_sample_uv", lambda img, uv, mode: calls.append((img, uv)) or sample(img, uv, mode))
+    views = panorama.split_panorama_image(image, extrinsics, intrinsics, 16)
+    assert views.shape == (len(extrinsics), 3, 16, 16)
+    assert all(img.shape[0] == 1 and img.data_ptr() == image.data_ptr() for img, _ in calls)
+    uvs = torch.cat([uv for _, uv in calls])
+    assert torch.equal(views, sample(image.expand(len(uvs), -1, -1, -1).contiguous(), uvs))
