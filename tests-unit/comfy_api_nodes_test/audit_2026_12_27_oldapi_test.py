@@ -1,10 +1,14 @@
 import asyncio
 import base64
+import json
 from io import BytesIO
 from types import SimpleNamespace
 
+import aiohttp
 import pytest
 import torch
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from PIL import Image
 
 from comfy.cli_args import args
@@ -12,14 +16,18 @@ from comfy.cli_args import args
 if not torch.cuda.is_available():
     args.cpu = True
 
+import comfy.model_management as mm  # noqa: E402
 from comfy_api_nodes import (  # noqa: E402
     nodes_bfl,
     nodes_bytedance,
     nodes_kling,
     nodes_meshy,
+    nodes_sonilo,
     nodes_tripo,
 )
-from comfy_api_nodes.util import upload_helpers  # noqa: E402
+from comfy_api_nodes.util import ApiEndpoint, upload_helpers  # noqa: E402
+from comfy_api_nodes.util.common_exceptions import ProcessingInterrupted  # noqa: E402
+from server import PromptServer  # noqa: E402
 
 
 class Sent(Exception):
@@ -137,3 +145,49 @@ def test_seedream_shows_why_images_were_rejected(monkeypatch, images, error):
         asyncio.run(nodes_bytedance.ByteDanceSeedreamNode.execute(model, "p"))
     with pytest.raises(RuntimeError, match=error):
         asyncio.run(nodes_bytedance.ByteDanceSeedreamNodeV3.execute("p", {"model": model, "fail_on_partial": True}))
+
+
+def stream_sonilo(monkeypatch, handler):
+    """Read the music that `handler` serves."""
+    monkeypatch.setattr(PromptServer, "instance", SimpleNamespace(send_progress_text=lambda *a, **k: None), raising=False)
+    node = type("Node", (), {"hidden": SimpleNamespace(
+        unique_id="1", auth_token_comfy_org=None, api_key_comfy_org="key", comfy_usage_source=None
+    )})
+
+    async def run():
+        app = web.Application()
+        app.router.add_post("/music", handler)
+        async with TestServer(app, shutdown_timeout=0.1) as server:
+            monkeypatch.setattr(args, "comfy_api_base", str(server.make_url("/")))
+            endpoint = ApiEndpoint(path="/music", method="POST")
+            form = aiohttp.FormData({"prompt": "p"})
+            return await asyncio.wait_for(nodes_sonilo._stream_sonilo_music(node, endpoint, form), 8)
+
+    return asyncio.run(run())
+
+
+@pytest.mark.parametrize("silent", ["before the answer", "during the answer"])
+def test_cancel_stops_a_silent_sonilo_request(monkeypatch, silent):
+    async def handler(request):
+        response = web.StreamResponse()
+        if silent == "during the answer":
+            await response.prepare(request)
+            await response.write(b"{}\n")
+            await asyncio.sleep(0.2)  # lets the node wait for the next line
+        mm.interrupt_current_processing()
+        await asyncio.sleep(60)
+        return response
+
+    try:
+        with pytest.raises(ProcessingInterrupted):
+            stream_sonilo(monkeypatch, handler)
+    finally:
+        mm.interrupt_current_processing(False)
+
+
+def test_sonilo_joins_the_streamed_audio(monkeypatch):
+    async def handler(request):
+        lines = [{"type": "audio_chunk", "data": base64.b64encode(data).decode()} for data in (b"ab", b"cd")]
+        return web.Response(text="\n".join(json.dumps(line) for line in [*lines, {"type": "complete"}]))
+
+    assert stream_sonilo(monkeypatch, handler) == b"abcd"
