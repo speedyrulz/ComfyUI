@@ -12,7 +12,7 @@ if not torch.cuda.is_available():
 import comfy.model_management  # noqa: E402
 import comfy.sampler_helpers  # noqa: E402
 import nodes  # noqa: E402
-from comfy_extras import compositor_blend, nodes_dataset, nodes_post_processing, nodes_rebatch, nodes_upscale_model  # noqa: E402
+from comfy_extras import compositor_blend, nodes_compositing, nodes_dataset, nodes_post_processing, nodes_rebatch, nodes_upscale_model  # noqa: E402
 from comfy_extras import nodes_latent  # noqa: E402
 
 
@@ -131,3 +131,14 @@ def test_upscale_with_model_does_not_copy_the_result(monkeypatch):
     out = nodes_upscale_model.ImageUpscaleWithModel.execute(model, image).args[0]
     assert any(b.data_ptr() == out.data_ptr() for b in buffers)
     assert torch.allclose(out, (image * 3 - 1).clamp(0, 1).repeat_interleave(2, 1).repeat_interleave(2, 2), atol=1e-5)
+
+
+def test_porter_duff_uses_a_single_input_for_every_frame():
+    composite = nodes_compositing.PorterDuffImageComposite.execute
+    video, still = torch.rand(4, 8, 8, 3), torch.rand(1, 8, 8, 3)
+    mask, masks = torch.rand(1, 8, 8), torch.rand(4, 8, 8)
+    for args in ((video, mask, still, mask), (still, mask, video, masks), (still, masks, still, mask)):
+        image, alpha = composite(*args, "SRC_OVER").args
+        expected = composite(*(a.expand(4, *a.shape[1:]) for a in args), "SRC_OVER").args
+        assert torch.equal(image, expected[0]) and torch.equal(alpha, expected[1])
+    assert len(composite(video[:2], mask, video, masks, "SRC_OVER").args[0]) == 2
