@@ -1,4 +1,5 @@
 import functools
+import json
 
 import pytest
 import torch
@@ -9,6 +10,7 @@ if not torch.cuda.is_available():
     cli_args.cpu = True
 
 import comfy.latent_formats  # noqa: E402
+import comfy.ldm.lightricks.vae.audio_vae  # noqa: E402
 import comfy.ldm.minimax.audio_vae  # noqa: E402
 import comfy.model_management  # noqa: E402
 import comfy.sd  # noqa: E402
@@ -142,3 +144,30 @@ def test_minimax_h3_audio_vae_tiles_along_time(monkeypatch):
     monkeypatch.setattr(vae.first_stage_model, "encode", lambda x: lengths.append(x.shape[-1]) or torch.zeros(1, 32, 2, x.shape[-1] // 800))
     vae.encode_tiled_1d(torch.zeros(1, 2, 800 * 400))
     assert len(lengths) == 2 and all(length % 800 == 0 for length in lengths)
+
+
+def ltx_audio_vae():
+    ddconfig = {"double_z": True, "mel_bins": 64, "z_channels": 8, "resolution": 256, "in_channels": 2, "out_ch": 2, "ch": 8, "ch_mult": [1, 2, 4],
+                "num_res_blocks": 1, "attn_resolutions": [], "dropout": 0.0, "mid_block_add_attention": False, "norm_type": "pixel", "causality_axis": "height"}
+    config = {"audio_vae": {"model": {"params": {"ddconfig": ddconfig, "sampling_rate": 16000}}, "preprocessing": {"stft": {"filter_length": 1024, "hop_length": 160}}},
+              "vocoder": {"upsample_rates": [5, 4, 2, 2, 2], "upsample_initial_channel": 32, "output_sample_rate": 16000}}
+    metadata = {"config": json.dumps(config)}
+    model = random_weights(comfy.ldm.lightricks.vae.audio_vae.AudioVAE(metadata))
+    return comfy.sd.VAE(sd=model.state_dict(), metadata=metadata, device=CPU)
+
+
+def test_ltx_audio_vae_tiles_along_time(monkeypatch):
+    vae = ltx_audio_vae()
+    latent = {"samples": torch.randn(1, 8, 200, 16, generator=torch.Generator().manual_seed(0))}
+    decoded = VAEDecodeAudio.execute(vae, latent)[0]["waveform"]
+    decoded = decoded[..., :797 * 160]  # this vocoder adds 32 samples
+    for tile_size in (96, 512):
+        tiled = VAEDecodeAudioTiled.execute(vae, latent, tile_size, 32)[0]["waveform"]
+        assert tiled.shape == decoded.shape
+        assert torch.nn.functional.mse_loss(tiled, decoded) < 0.01 * decoded.var()
+    oom_once(monkeypatch, vae, "decode")
+    assert VAEDecodeAudio.execute(vae, latent)[0]["waveform"].shape == decoded.shape
+
+    oom_once(monkeypatch, vae, "encode")
+    with pytest.raises(RuntimeError, match="Not enough memory"):
+        VAEEncodeAudio.execute(vae, {"waveform": torch.zeros(1, 2, 44100), "sample_rate": 44100})

@@ -1065,6 +1065,7 @@ class VAE:
                 self.working_dtypes = [torch.float32]
                 self.disable_offload = True
                 self.extra_1d_channel = 16
+                self.handles_tiling = True
             elif "decoder.layers.3.transformers.0.pre_norm.alpha" in sd:  # Stable Audio 3 VAE
                 if "decoder.layers.3.transformers.11.self_attn.to_out.weight" in sd:
                     config = {"channels": 256, "transformer_depths": 12, "sinusoidal_blocks": 8,
@@ -1481,7 +1482,9 @@ class VAE:
                 pixel_samples = None
                 comfy.model_management.soft_empty_cache()
                 dims = samples_in.ndim - 2
-                if dims == 1 or self.extra_1d_channel is not None:
+                if self.handles_tiling and self.extra_1d_channel is not None:
+                    pixel_samples = self._decode_tiled_owned(samples_in)
+                elif dims == 1 or self.extra_1d_channel is not None:
                     pixel_samples = self.decode_tiled_1d(samples_in)
                 elif dims == 2:
                     if self.handles_tiling:
@@ -1632,6 +1635,8 @@ class VAE:
                         samples = self._encode_tiled_owned(pixel_samples, tile_x=tile, tile_y=tile, overlap=overlap)
                     else:
                         samples = self.encode_tiled_3d(pixel_samples, tile_x=tile, tile_y=tile, overlap=(1, overlap, overlap))
+                elif self.handles_tiling and self.extra_1d_channel is not None:
+                    samples = self._encode_tiled_owned(pixel_samples)
                 elif self.latent_dim == 1 or self.extra_1d_channel is not None:
                     samples = self.encode_tiled_1d(pixel_samples)
                 else:
