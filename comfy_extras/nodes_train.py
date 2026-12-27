@@ -517,8 +517,8 @@ def patch(m, offloading=False):
     # Branch 1: Linear/Conv* -> offload-compatible checkpoint (single input/output)
     if offloading and isinstance(m, (nn.Linear, nn.Conv1d, nn.Conv2d, nn.Conv3d)):
         def checkpointing_fwd(x):
-            # without an input that requires grad, backward would never reach the weights of this layer
-            return OffloadCheckpointFunction.apply(x if x.requires_grad else x.detach().requires_grad_(True), org_forward)
+            # without an input that requires grad, backward would never reach the weights of this layer. Conds can be inference tensors, only a copy can require grad
+            return OffloadCheckpointFunction.apply(x if x.requires_grad else x.clone().requires_grad_(True), org_forward)
     # Branch 2: Others -> standard checkpoint
     else:
         def fwd(args, kwargs):

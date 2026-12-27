@@ -254,6 +254,15 @@ def test_offload_checkpoint_trains_layers_whose_input_needs_no_grad():
     assert not x.requires_grad
 
 
+def test_offload_checkpoint_accepts_conds_made_in_inference_mode():
+    layer = torch.nn.Linear(4, 3)
+    with torch.inference_mode():  # nodes run in inference mode, so the conditioning they output is an inference tensor
+        x = torch.randn(2, 4)
+    nodes_train.patch(layer, offloading=True)
+    layer(x).square().sum().backward()
+    assert all(p.grad.any() for p in layer.parameters())
+
+
 def train(positive, bucket_mode=False, images=(1,)):
     def make(disable_dynamic=False):
         model = tiny_wan()
