@@ -14,6 +14,7 @@ if not torch.cuda.is_available():
 import comfy.cldm.cldm  # noqa: E402
 import comfy.controlnet  # noqa: E402
 import comfy.ldm.lightricks.model  # noqa: E402
+import comfy.ldm.lightricks.vae.causal_video_autoencoder  # noqa: E402
 import comfy.lora  # noqa: E402
 import comfy.memory_management  # noqa: E402
 import comfy.model_base  # noqa: E402
@@ -276,6 +277,25 @@ def test_save_checkpoint_keeps_the_metadata_the_model_was_detected_with(monkeypa
     metadata, model = save(None, {"prompt": "new"})
     assert metadata == {"prompt": "new"}
     assert not model.causal_temporal_positioning
+
+
+def test_save_checkpoint_keeps_the_metadata_of_the_vae(monkeypatch, tmp_path, ltxv_file):
+    monkeypatch.setattr(comfy.model_management, "load_models_gpu", lambda *args, **kwargs: None)
+    vae_config = {"dims": 3, "latent_channels": 128, "blocks": [["res_x", 1], ["compress_all", 1], ["res_x", 1]], "norm_layer": "pixel_norm", "patch_size": 4,
+                  "latent_log_var": "uniform", "encoder_base_channels": 8, "decoder_base_channels": 8, "decode_timestep": 0.123}
+    model = comfy.sd.load_diffusion_model(ltxv_file({"config": LTXV_CONFIG}))
+    vae_sd = random_state_dict(comfy.ldm.lightricks.vae.causal_video_autoencoder.VideoVAE(config=vae_config), 1)
+    vae = comfy.sd.VAE(sd=vae_sd, metadata={"config": json.dumps({"transformer": {"num_layers": 48}, "vae": vae_config})})
+    saved = str(tmp_path / "saved.safetensors")
+
+    comfy.sd.save_checkpoint(saved, model, vae=vae)
+    metadata = comfy.utils.load_torch_file(saved, return_metadata=True)[1]
+    assert json.loads(metadata["config"]) == {**json.loads(LTXV_CONFIG), "vae": vae_config}
+    assert comfy.sd.load_checkpoint_guess_config(saved, output_clip=False)[2].first_stage_model.decode_timestep == 0.123
+
+    vae.detection_metadata = {"config": "model: v1"}
+    comfy.sd.save_checkpoint(saved, model, vae=vae)
+    assert comfy.utils.load_torch_file(saved, return_metadata=True)[1] == {"config": LTXV_CONFIG}
 
 
 def test_detection_accepts_a_config_that_is_not_json():

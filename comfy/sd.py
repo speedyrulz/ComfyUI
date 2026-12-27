@@ -2722,10 +2722,20 @@ def save_checkpoint(output_path, model, clip=None, vae=None, clip_vision=None, m
         load_models.append(clip.load_model())
         clip_sd = clip.state_dict_for_saving()
     vae_sd = None
+    detection_metadata = getattr(model.model.model_config, "detection_metadata", {})
     if vae is not None:
         vae_sd = vae.get_sd()
+        vae_metadata = getattr(vae, "detection_metadata", {})
+        try:
+            vae_config = json.loads(vae_metadata.get("config", "{}"))
+        except ValueError:  # other tools store text that is not JSON here
+            vae_config = {}
+        detection_metadata = {**{k: v for k, v in vae_metadata.items() if k != "config"}, **detection_metadata}
+        if isinstance(vae_config, dict) and any(k != "transformer" for k in vae_config):  # its "transformer" part may be of another model
+            vae_config.pop("transformer", None)
+            detection_metadata["config"] = json.dumps({**json.loads(detection_metadata.get("config", "{}")), **vae_config})
 
-    metadata = {**getattr(model.model.model_config, "detection_metadata", {}), **(metadata or {})}
+    metadata = {**detection_metadata, **(metadata or {})}
     if clip is not None:
         metadata = {**metadata, **clip.tokenizer_metadata}
 
