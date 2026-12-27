@@ -1,6 +1,7 @@
 import functools
 import asyncio
 import hashlib
+import heapq
 import io
 import json
 import signal
@@ -207,6 +208,15 @@ def test_queue_runs_equal_numbers_in_the_order_sent():
         queue.put((number, prompt_id, {}, {}, [], {}))
     assert queue.delete_queue_item(lambda item: item[1] == "c")
     assert [queue.get()[0][:2] for _ in range(6)] == [(-1, "z"), (1, "d"), (1, "a"), (2, "b"), (2, "a"), (2, "a")]
+
+
+def test_queue_reordered_by_a_custom_node_still_runs_the_lowest_number_first():
+    queue = execution.PromptQueue(FakeServer())
+    numbers = [17, 72, 97, 8, 32, 15, 63, 97, 57, 60, 83, 48]
+    for number in numbers:
+        heapq.heappush(queue.queue, (number, str(uuid.uuid4()), {}, {}, [], {}))
+    queue.put((50, "sent", {}, {}, [], {}))
+    assert [queue.get()[0][0] for _ in range(13)] == sorted(numbers + [50])
 
 
 @pytest.mark.parametrize("make_cache", [caching.LRUCache, caching.RAMPressureCache])

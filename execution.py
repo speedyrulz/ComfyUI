@@ -1488,7 +1488,8 @@ class PromptQueue:
                 self.not_empty.wait(timeout=timeout)
                 if timeout is not None and len(self.queue) == 0:
                     return None
-            item = self.queue.pop(0)
+            # Custom nodes may push to this list with heapq, which does not keep it sorted.
+            item = self.queue.pop(min(range(len(self.queue)), key=lambda i: self.queue[i][0]))
             i = self.task_counter
             self.currently_running[i] = copy.deepcopy(item)
             self.task_counter += 1
