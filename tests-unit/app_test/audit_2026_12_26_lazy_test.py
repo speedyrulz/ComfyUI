@@ -1,4 +1,6 @@
 import asyncio
+import os
+import subprocess
 import sys
 import threading
 import urllib.parse
@@ -270,3 +272,22 @@ def test_extra_model_paths_can_be_empty_or_a_list(tmp_path, monkeypatch, base_pa
     root = tmp_path / (base_path or "")
     assert {name: paths for name, (paths, _) in folder_paths.folder_names_and_paths.items()} == {
         "loras": [str(root / "one"), str(root / "two")], "vae": [str(root / "three"), str(root / "four")]}
+
+
+@pytest.mark.parametrize("flags, block, expected", [
+    ([], "", "True [] False"),
+    (["--enable-assets"], "", "True [] True"),
+    ([], "sys.modules['alembic'] = None", "False ['alembic'] False"),
+    (["--enable-assets"], "sys.modules['alembic'] = None", "False ['alembic'] False"),
+])
+def test_alembic_is_imported_only_with_assets_on_and_still_required(flags, block, expected):
+    code = f"""import sys
+import comfy.options
+comfy.options.enable_args_parsing()
+{block}
+from app.database.db import dependencies_available, missing_dependencies
+loaded = "alembic.command" in sys.modules
+print("result:", dependencies_available(), missing_dependencies(), loaded)"""
+    root = os.path.dirname(os.path.abspath(main.__file__))
+    result = subprocess.run([sys.executable, "-c", code, "--cpu", *flags], cwd=root, capture_output=True, text=True)
+    assert f"result: {expected}" in result.stdout, result.stderr

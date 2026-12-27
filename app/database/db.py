@@ -1,4 +1,4 @@
-import importlib
+import importlib.util
 import logging
 import os
 import shutil
@@ -17,10 +17,10 @@ WriteSession = None
 _DEPENDENCIES = ("sqlalchemy", "alembic", "blake3")
 
 try:
-    from alembic import command
-    from alembic.config import Config
-    from alembic.runtime.migration import MigrationContext
-    from alembic.script import ScriptDirectory
+    if not args.disable_assets:
+        import alembic.command  # noqa: F401 — verify the hard dependency is importable at startup
+    elif importlib.util.find_spec("alembic") is None:  # slow to import, and only init_db uses it
+        raise ImportError("No module named 'alembic'")
     from sqlalchemy import create_engine, event
     from sqlalchemy.engine import URL, make_url
     from sqlalchemy.exc import OperationalError
@@ -64,6 +64,8 @@ def can_create_session():
 
 
 def get_alembic_config():
+    from alembic.config import Config
+
     root_path = os.path.join(os.path.dirname(__file__), "../..")
     config_path = os.path.abspath(os.path.join(root_path, "alembic.ini"))
     scripts_path = os.path.abspath(os.path.join(root_path, "alembic_db"))
@@ -298,6 +300,10 @@ def _upgrade_discards_the_catalog(script, target_rev, current_rev):
 
 
 def _migrate_and_bind(db_url, db_path, db_exists):
+    from alembic import command
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
     config = get_alembic_config()
 
     # Check if we need to upgrade

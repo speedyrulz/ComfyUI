@@ -138,7 +138,7 @@ def test_failed_restore_does_not_mask_the_upgrade_error(stale_db, monkeypatch, c
             raise OSError("restore exploded")
         real_backup(source_path, destination_path)
 
-    monkeypatch.setattr(db_module.command, "upgrade", _upgrade_explodes)
+    monkeypatch.setattr("alembic.command.upgrade", _upgrade_explodes)
     monkeypatch.setattr(db_module, "_backup_database", _restore_explodes)
 
     with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError, match="upgrade exploded"):
