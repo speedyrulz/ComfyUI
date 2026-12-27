@@ -121,3 +121,20 @@ def test_wan_reference_latent_with_timestep_per_frame():
     torch.testing.assert_close(reference, others[0])
     assert (kept == kept[0]).all() and (kept[0] - others[0][0]).abs().max() > 1e-3
     assert all(torch.equal(frame, others[0]) for frame in others)
+
+
+ACE_STEP15 = dict(audio_model="ace1.5", hidden_size=64, encoder_hidden_size=64, fsq_dim=64, num_heads=2, encoder_num_heads=2, num_kv_heads=1, head_dim=32, intermediate_size=96,
+                  encoder_intermediate_size=96, num_dit_layers=1, num_lyric_layers=1, num_timbre_layers=1, num_tokenizer_layers=1, text_hidden_dim=48)
+
+
+def test_ace_step15_timbre_silence_is_30_seconds():
+    model = build("ACEStep15", ACE_STEP15)
+
+    def frames(seconds, **kwargs):
+        return model.extra_conds(noise=torch.zeros(1, 64, 25 * seconds), device=CPU, **kwargs)["refer_audio"].cond.shape[2]
+
+    codes = [[0] * 300]
+    assert frames(60, audio_codes=codes) == 750
+    assert frames(20, audio_codes=codes) == 500
+    assert frames(60) == 1500
+    assert frames(60, audio_codes=codes, reference_audio_timbre_latents=[torch.zeros(1, 64, 500)]) == 1500
