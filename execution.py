@@ -1038,6 +1038,7 @@ async def validate_inputs(prompt_id, prompt, item, validated, visiting=None):
     if issubclass(obj_class, _ComfyNodeInternal):
         obj_class: _io._ComfyNodeBaseInternal
         class_inputs = obj_class.INPUT_TYPES()
+        required = class_inputs["required"]
         try:
             class_inputs, _, v3_data = _io.get_finalized_class_inputs(class_inputs, inputs)
         except _io.DynamicInputError as ex:
@@ -1049,6 +1050,11 @@ async def validate_inputs(prompt_id, prompt, item, validated, visiting=None):
             })
             validated[unique_id] = (False, errors, unique_id)
             return validated[unique_id]
+        # The expanded inputs lack a dynamic combo without a choice. Old prompts may omit one that execute has a default for.
+        params = inspect.signature(obj_class.execute).parameters
+        for x, value in required.items():
+            if value[0] == io.DynamicCombo.io_type and x not in inputs and x in params and params[x].default is inspect.Parameter.empty:
+                class_inputs["required"][x] = value
         validate_function_name = "validate_inputs"
         validate_function = first_real_override(obj_class, validate_function_name)
     else:

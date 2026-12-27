@@ -1286,6 +1286,8 @@ class DynamicCombo(ComfyTypeI):
                 # add self to inputs
                 out_dict[input_type][finalized_id] = value
                 out_dict["dynamic_paths"][finalized_id] = finalize_prefix(curr_prefix, curr_prefix[-1])
+            elif key is not None:
+                raise DynamicInputError(finalized_id, f"{finalized_id}: {key!r} not in {[option['key'] for option in options]}")
 
 @comfytype(io_type="COMFY_DYNAMICSLOT_V3")
 class DynamicSlot(ComfyTypeI):

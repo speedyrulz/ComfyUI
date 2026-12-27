@@ -330,7 +330,7 @@ def test_prompt_validation_includes_end_after_terminated_output(monkeypatch):
     monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, "Body", Body)
     monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, "Output", Output)
     prompt = {
-        "start": node("StartLoop", cache_iterations=False),
+        "start": node("StartLoop", mode="simple", **{"mode.num_iterations": 1}, cache_iterations=False),
         "body": node("Body", left=["start", 0], right=["start", 0]),
         "carry": node("Body", left=["body", 0], right=["start", 0]),
         "output": node("Output", value=["body", 0]),
@@ -359,8 +359,8 @@ def test_prompt_validation_reports_every_ambiguous_boundary(monkeypatch):
     monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, "Body", Body)
     monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, "Output", Output)
     prompt = {
-        "left": node("StartLoop", cache_iterations=False),
-        "right": node("StartLoop", cache_iterations=False),
+        "left": node("StartLoop", mode="simple", **{"mode.num_iterations": 1}, cache_iterations=False),
+        "right": node("StartLoop", mode="simple", **{"mode.num_iterations": 1}, cache_iterations=False),
         "body": node("Body", left=["left", 0], right=["right", 0]),
         "end": node("EndLoop", output_value=["body", 0], accumulate=False),
         "output": node("Output", value=["end", 0]),
@@ -387,8 +387,8 @@ def test_prompt_validation_stacks_loop_and_input_errors(monkeypatch):
     monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, "Body", Body)
     monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, "InvalidOutput", InvalidOutput)
     prompt = {
-        "left": node("StartLoop", cache_iterations=False),
-        "right": node("StartLoop", cache_iterations=False),
+        "left": node("StartLoop", mode="simple", **{"mode.num_iterations": 1}, cache_iterations=False),
+        "right": node("StartLoop", mode="simple", **{"mode.num_iterations": 1}, cache_iterations=False),
         "body": node("Body", left=["left", 0], right=["right", 0]),
         "end": node("EndLoop", output_value=["body", 0], accumulate=False),
         "output": node("InvalidOutput", value=["end", 0]),
@@ -411,7 +411,7 @@ def test_prompt_validation_reports_loop_escape_as_recognized_node_error(monkeypa
     monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, "Body", Body)
     monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, "Output", Output)
     prompt = {
-        "start": node("StartLoop", cache_iterations=False),
+        "start": node("StartLoop", mode="simple", **{"mode.num_iterations": 1}, cache_iterations=False),
         "body": node("Body", left=["start", 0], right=["start", 0]),
         "end": node("EndLoop", output_value=["body", 0], accumulate=False),
         "output": node("Output", value=["end", 0], bypass=["body", 0]),
@@ -436,8 +436,8 @@ def test_loop_error_does_not_reject_independent_output(monkeypatch):
     monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, "Output", Output)
     monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, "Source", Source)
     prompt = {
-        "left": node("StartLoop", cache_iterations=False),
-        "right": node("StartLoop", cache_iterations=False),
+        "left": node("StartLoop", mode="simple", **{"mode.num_iterations": 1}, cache_iterations=False),
+        "right": node("StartLoop", mode="simple", **{"mode.num_iterations": 1}, cache_iterations=False),
         "body": node("Body", left=["left", 0], right=["right", 0]),
         "end": node("EndLoop", output_value=["body", 0], accumulate=False),
         "loop_output": node("Output", value=["end", 0]),

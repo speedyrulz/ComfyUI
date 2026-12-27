@@ -1,0 +1,72 @@
+import asyncio
+import uuid
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+from comfy.cli_args import args
+
+if not torch.cuda.is_available():
+    args.cpu = True
+
+import execution  # noqa: E402
+import nodes  # noqa: E402
+from comfy_api.latest import io  # noqa: E402
+
+
+def run(prompt):
+    """Validate and run a prompt; returns the validation errors, the run and the events."""
+    async def go():
+        prompt_id = str(uuid.uuid4())
+        valid, _, outputs, errors = await execution.validate_prompt(prompt_id, prompt, None)
+        if not valid:
+            return errors, None, []
+        events = []
+        server = SimpleNamespace(client_id=None, last_node_id=None, sockets_metadata={},
+                                 send_sync=lambda event, data, sid=None: events.append((event, data)), queue_updated=lambda: None)
+        executor = execution.PromptExecutor(server, cache_type=execution.CacheType.NONE, cache_args={"ram": 0, "ram_inactive": 0})
+        return errors, await executor.execute_async(prompt, prompt_id, execute_outputs=outputs), events
+    return asyncio.run(go())
+
+
+@pytest.fixture
+def register(monkeypatch):
+    def add(name, inputs, execute, **schema):
+        node = type(name, (io.ComfyNode,), {
+            "define_schema": classmethod(lambda cls: io.Schema(node_id=name, inputs=inputs, **{"outputs": [], **schema})),
+            "execute": classmethod(execute),
+        })
+        monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, name, node)
+    return add
+
+
+def format_input(**kwargs):
+    codec = io.DynamicCombo.Input("codec", options=[io.DynamicCombo.Option("h264", []), io.DynamicCombo.Option("av1", [])])
+    return io.DynamicCombo.Input("format", options=[io.DynamicCombo.Option("mp4", [codec]), io.DynamicCombo.Option("gif", [])], **kwargs)
+
+
+@pytest.mark.parametrize("inputs,error", [
+    ({"format": "avi"}, ("invalid_dynamic_input", "format: 'avi' not in ['mp4', 'gif']")),
+    ({}, ("required_input_missing", "format")),
+    ({"format": "mp4", "format.codec": "vp9"}, ("invalid_dynamic_input", "format.codec: 'vp9' not in ['h264', 'av1']")),
+])
+def test_bad_dynamic_combo_choice_is_rejected_before_running(register, inputs, error):
+    register("Save", [format_input()], lambda cls, format: io.NodeOutput(), is_output_node=True)
+    errors, result, _ = run({"1": {"class_type": "Save", "inputs": inputs}})
+    assert result is None
+    assert [(e["type"], e["details"]) for e in errors["1"]["errors"]] == [error]
+
+
+@pytest.mark.parametrize("inputs,expected", [
+    ({}, None),
+    ({"format": None}, None),
+    ({"format": "mp4"}, {"format": "mp4"}),
+])
+@pytest.mark.parametrize("optional", [False, True])
+def test_prompts_may_omit_a_dynamic_combo_with_a_default(register, optional, inputs, expected):
+    received = []
+    register("Save", [format_input(optional=optional)], lambda cls, format=None: received.append(format), is_output_node=True)
+    errors, result, _ = run({"1": {"class_type": "Save", "inputs": inputs}})
+    assert errors == {} and result.success
+    assert received == [expected]
