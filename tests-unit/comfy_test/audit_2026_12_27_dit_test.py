@@ -65,3 +65,13 @@ def test_noise_mask_gives_one_mask_channel(name, config, channels):
     out = build(name, config).concat_cond(noise=noise, device=CPU, denoise_mask=mask.expand_as(noise))
     assert out.shape[1] == channels + 1
     torch.testing.assert_close(out[:, -1:], 1.0 - mask)
+
+
+def pass_through(blocks):
+    return {"patches_replace": {"dit": {("double_block", i): lambda args, extra: extra["original_block"](args) for i in range(blocks)}}}
+
+
+def test_kandinsky5_block_replace_original_block():
+    model = build("Kandinsky5", KANDINSKY5).diffusion_model
+    x, t, context, y = rand(1, 33, 2, 8, 8), torch.tensor([700.0]), rand(1, 5, 48, seed=1), rand(1, 32, seed=2)
+    assert torch.equal(model(x, t, context, y=y, transformer_options=pass_through(2)), model(x, t, context, y=y, transformer_options={}))
