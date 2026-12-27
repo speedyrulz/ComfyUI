@@ -325,7 +325,7 @@ class HunyuanVideo(nn.Module):
                 vec = (vec + vec_r) if self.params.meanflow_sum else (vec + vec_r) / 2
 
         if ref_latent is not None:
-            ref_latent_ids = self.img_ids(ref_latent)
+            ref_latent_ids = self.img_ids(ref_latent).clone()
             ref_latent = self.img_in(ref_latent)
             img = torch.cat([ref_latent, img], dim=-2)
             ref_latent_ids[..., 0] = -1

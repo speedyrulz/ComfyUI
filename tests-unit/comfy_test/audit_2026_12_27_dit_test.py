@@ -8,6 +8,9 @@ if not torch.cuda.is_available():
 import comfy.supported_models  # noqa: E402
 
 CPU = torch.device("cpu")
+HUNYUAN_VIDEO = dict(image_model="hunyuan_video", in_channels=16, out_channels=16, vec_in_dim=32, context_in_dim=48, hidden_size=64, mlp_ratio=2.0, num_heads=2, depth=1,
+                     depth_single_blocks=1, axes_dim=[8, 12, 12], theta=256, patch_size=[1, 2, 2], qkv_bias=True, guidance_embed=True, byt5=False, meanflow=False,
+                     use_cond_type_embedding=False, vision_in_dim=None, meanflow_sum=False)
 
 
 def rand(*shape, seed=0):
@@ -39,3 +42,13 @@ def test_flux1_index_timestep_zero():
     assert (out - run("index", 0.7)).abs().max() > 1e-3
     torch.testing.assert_close(run("index_timestep_zero", 0.0), run("index", 0.0))
     torch.testing.assert_close(run("index_timestep_zero", 0.7, y=None), run("index_timestep_zero", 0.7, y=torch.zeros_like(y)))
+
+
+def test_hunyuan_video_ref_latent_batch():
+    model = build("HunyuanVideo", HUNYUAN_VIDEO).diffusion_model
+    x, context, y, ref = rand(2, 16, 2, 8, 8), rand(2, 5, 48, seed=1), rand(2, 32, seed=2), rand(2, 16, 1, 8, 8, seed=3)
+
+    def run(items):
+        return model(x[items], torch.full((2,), 0.7)[items], context[items], y=y[items], guidance=torch.full((2,), 6.0)[items], ref_latent=ref[items])
+
+    torch.testing.assert_close(run(slice(None))[1:], run(slice(1, 2)))
