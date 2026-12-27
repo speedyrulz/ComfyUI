@@ -68,6 +68,16 @@ def test_batch_latents_joins_masks_of_video_latents():
     assert mask.shape == (2, 1, 3, 8, 8) and mask[0].max() == 0 and mask[1].min() == 1
 
 
+def test_masks_with_all_channels_join_masks_with_one():
+    # Separate AV Latent returns such a video mask when only the audio had a mask
+    video = {"samples": torch.zeros(1, 4, 3, 8, 8), "noise_mask": torch.zeros(1, 4, 3, 8, 8)}
+    unmasked = {"samples": torch.zeros(1, 4, 3, 8, 8)}
+    for mask in (nodes_post_processing.batch_latents([video, unmasked])["noise_mask"], nodes_latent.LatentBatch.execute(video, unmasked).args[0]["noise_mask"]):
+        assert mask.shape == (2, 4, 3, 8, 8) and mask[0].max() == 0 and mask[1].min() == 1
+    mask = nodes_latent.LatentConcat.execute(unmasked, video, "t").args[0]["noise_mask"]
+    assert mask.shape == (1, 4, 6, 8, 8) and mask[:, :, :3].min() == 1 and mask[:, :, 3:].max() == 0
+
+
 def test_latent_concat_and_cut_follow_with_the_mask():
     left, right = masked_latent(range(0, 4)), masked_latent(range(12, 16))
     unmasked = {"samples": torch.zeros(1, 4, 8, 16)}

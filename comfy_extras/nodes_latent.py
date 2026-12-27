@@ -22,6 +22,11 @@ def latent_noise_mask(latent):
         return torch.ones(shape, device=samples.device, dtype=samples.dtype)
     return comfy.utils.reshape_mask(latent["noise_mask"].to(samples), shape)
 
+def cat_noise_masks(masks, dim):
+    """Masks can have one channel or, as Separate AV Latent makes them, all channels of the latent."""
+    channels = max(mask.shape[1] for mask in masks)
+    return torch.cat([mask.expand((-1, channels) + mask.shape[2:]) for mask in masks], dim=dim)
+
 
 class LatentAdd(io.ComfyNode):
     @classmethod
@@ -178,7 +183,7 @@ class LatentConcat(io.ComfyNode):
 
         samples_out["samples"] = torch.cat([latent["samples"] for latent in latents], dim=dim)
         if dim + s1.ndim > 1 and any("noise_mask" in latent for latent in latents):
-            samples_out["noise_mask"] = torch.cat([latent_noise_mask(latent) for latent in latents], dim=dim)
+            samples_out["noise_mask"] = cat_noise_masks([latent_noise_mask(latent) for latent in latents], dim)
         return io.NodeOutput(samples_out)
 
 class LatentCut(io.ComfyNode):
