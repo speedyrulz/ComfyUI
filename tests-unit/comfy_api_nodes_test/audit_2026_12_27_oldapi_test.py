@@ -20,12 +20,14 @@ import comfy.model_management as mm  # noqa: E402
 from comfy_api_nodes import (  # noqa: E402
     nodes_bfl,
     nodes_bytedance,
+    nodes_hitpaw,
     nodes_kling,
     nodes_meshy,
     nodes_sonilo,
     nodes_tripo,
+    nodes_wan,
 )
-from comfy_api_nodes.util import ApiEndpoint, upload_helpers  # noqa: E402
+from comfy_api_nodes.util import ApiEndpoint, client, upload_helpers  # noqa: E402
 from comfy_api_nodes.util.common_exceptions import ProcessingInterrupted  # noqa: E402
 from server import PromptServer  # noqa: E402
 
@@ -191,3 +193,38 @@ def test_sonilo_joins_the_streamed_audio(monkeypatch):
         return web.Response(text="\n".join(json.dumps(line) for line in [*lines, {"type": "complete"}]))
 
     assert stream_sonilo(monkeypatch, handler) == b"abcd"
+
+
+def test_long_video_jobs_are_polled_for_four_hours(monkeypatch):
+    limits = []
+
+    async def poll(*args, max_poll_attempts, **kwargs):
+        limits.append(max_poll_attempts)
+        raise Sent
+
+    async def submit(*args, **kwargs):
+        return {"request_id": "r"}
+
+    monkeypatch.setattr(client, "poll_op_raw", poll)
+    monkeypatch.setattr(client, "sync_op_raw", submit)
+    model = {"model": "happywan-prime", "resolution": "4K", "audio": True, "watermark": False}
+    with pytest.raises(Sent):
+        asyncio.run(nodes_wan._happywan_generate(None, model, "p", [], task_type="reference", ratio="16:9", duration=5))
+    with pytest.raises(Sent):
+        asyncio.run(client.router_op_raw(None, "m", data={}))
+
+    async def created(*args, response_model, **kwargs):
+        return SimpleNamespace(code=200, data=SimpleNamespace(job_id="j"))
+
+    async def upload(*args, **kwargs):
+        return "url"
+
+    monkeypatch.setattr(nodes_hitpaw, "sync_op", created)
+    monkeypatch.setattr(nodes_hitpaw, "upload_video_to_comfyapi", upload)
+    monkeypatch.setattr(nodes_hitpaw, "poll_op", poll)
+    video = SimpleNamespace(get_duration=lambda: 5.0, get_dimensions=lambda: (64, 64))
+    with pytest.raises(Sent):
+        asyncio.run(nodes_hitpaw.HitPawVideoEnhance.execute(
+            {"model": next(iter(nodes_hitpaw.VIDEO_MODELS_MODELS_MAP)), "resolution": "original"}, video
+        ))
+    assert limits == [1440, 720, 1440]
