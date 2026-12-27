@@ -227,3 +227,10 @@ def test_mp3_audio_is_resampled_to_a_rate_mp3_supports(tmp_path, monkeypatch, sa
     monkeypatch.setattr(folder_paths, "get_output_directory", lambda: str(tmp_path))
     result, = AudioSaveHelper.save_audio(tone(sample_rate), "tone", FolderType.output, None, format="mp3")
     assert_tone(str(tmp_path / result.filename), saved_rate)
+
+
+def test_trim_that_starts_after_the_end_is_refused(tmp_path):
+    video = VideoFromFile(make_clip(str(tmp_path / "clip.mp4"), seconds=1.0))
+    assert video.as_trimmed(10.0, 0, strict_duration=False) is None
+    assert video.as_trimmed(0.5, 0, strict_duration=False).get_frame_count() == pytest.approx(FPS / 2, abs=1)
+    assert video.as_trimmed(-10.0, 0, strict_duration=False).get_frame_count() == FPS

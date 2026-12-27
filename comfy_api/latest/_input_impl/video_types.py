@@ -1459,6 +1459,10 @@ class VideoFromFile(VideoInput):
             # the tolerance keeps a rounding error in `available` from shortening an exact fit
             if outer_duration and (not duration or duration > available + 1e-6):
                 duration = available
+        elif start_time > 0 and start_time >= self._get_raw_duration():
+            # MPEG durations are estimates that can be far too short
+            if self.get_container_format() not in ("mpeg", "mpegts"):
+                return None
         trimmed = VideoFromFile(
             self.get_stream_source(),
             start_time=start_time,
