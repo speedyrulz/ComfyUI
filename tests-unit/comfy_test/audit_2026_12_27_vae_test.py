@@ -17,6 +17,8 @@ import comfy.ldm.audio.vae_sa3  # noqa: E402
 import comfy.ldm.cogvideo.vae  # noqa: E402
 import comfy.ldm.lightricks.vae.audio_vae  # noqa: E402
 import comfy.ldm.minimax.audio_vae  # noqa: E402
+import comfy.ldm.minimax.vae  # noqa: E402
+import comfy.ldm.seedvr.vae  # noqa: E402
 import comfy.model_management  # noqa: E402
 import comfy.model_patcher  # noqa: E402
 import comfy.ops  # noqa: E402
@@ -302,3 +304,26 @@ def test_stable_audio_3_vae_does_not_attend_to_the_whole_clip(monkeypatch):
     monkeypatch.setattr(sa3, "optimized_attention", record)
     assert block(torch.randn(1, 8, 40)).shape == (1, 32, 640)
     assert keys == [102, 102]
+
+
+@pytest.mark.parametrize("key, model_class, method", [
+    ("decoder.transformer_blocks.0.scale1", comfy.ldm.minimax.vae.MiniMaxH3VideoVAE, "encode_temporal"),
+    ("decoder.up_blocks.2.upsamplers.0.upscale_conv.weight", comfy.ldm.seedvr.vae.VideoAutoencoderKLWrapper, "slicing_encode"),
+])
+def test_tiled_encode_leaves_the_clip_on_the_cpu(monkeypatch, key, model_class, method):
+    monkeypatch.setattr(torch.nn.Module, "load_state_dict", lambda self, *args, **kwargs: ([], []))
+    vae = comfy.sd.VAE(sd={key: torch.zeros(1), "encoder.down.5.block.0.nin_shortcut.weight": torch.zeros(1)}, dtype=torch.float32, device=CPU)
+    assert isinstance(vae.first_stage_model, model_class)
+    monkeypatch.setattr(comfy.model_management, "load_models_gpu", lambda *args, **kwargs: None)
+    vae.device = torch.device("meta")
+
+    class Reached(Exception):
+        pass
+
+    def encode(self, x, device=None):
+        assert x.device == CPU
+        assert (device or self.device) == vae.device
+        raise Reached
+    monkeypatch.setattr(model_class, method, encode)
+    with pytest.raises(Reached):
+        nodes.VAEEncodeTiled().encode(vae, torch.rand(5, 32, 32, 3), 512, 64)

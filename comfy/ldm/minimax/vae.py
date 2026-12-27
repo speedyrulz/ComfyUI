@@ -982,9 +982,9 @@ class MiniMaxH3VideoVAE(nn.Module):
         latents_std = self.latents_std.view(1, -1, 1, 1, 1).to(mean)
         return (mean - latents_mean) / latents_std
 
-    def encode_tiled(self, x, **kwargs):
+    def encode_tiled(self, x, device=None, **kwargs):
         # tiling is always on internally with the reference's semantic tile sizes, ignore tiling fallbacks
-        return self.encode(x)
+        return self.encode(x, device)
 
     def decode_tiled(self, z, **kwargs):
         # tiling is always on internally (the Sol decoder cannot tile at all); ignore tiling fallbacks

@@ -93,7 +93,7 @@ def _seedvr2_clamped_spatial_overlap(overlap, tile_size):
     return min(overlap, tile_size - 1)
 
 
-def tiled_vae(x, vae_model, tile_size=(512, 512), tile_overlap=(64, 64), encode=True):
+def tiled_vae(x, vae_model, tile_size=(512, 512), tile_overlap=(64, 64), encode=True, device=None):
     """Spatial tiles, each through the model's own temporally sliced encode or decode, blended with
     cosine ramps over the overlaps in fp32 on the intermediate device, as comfy.utils.tiled_scale does:
     kept on the GPU, the full-size blend buffer was 12 bytes per output pixel per frame (6 GiB at 4K/61f)."""
@@ -119,7 +119,7 @@ def tiled_vae(x, vae_model, tile_size=(512, 512), tile_overlap=(64, 64), encode=
     def run(tile):
         tile = tile.contiguous()
         if encode:
-            out = vae_model.encode(tile)
+            out = vae_model.encode(tile, device=device)
         else:
             out = vae_model.slicing_decode(tile, torch.empty(vae_model.decode_output_shape(tile.shape), device=storage_device, dtype=tile.dtype))
         if out.ndim == 4:   # encode drops the time axis of a single-frame latent
@@ -1489,14 +1489,13 @@ class VideoAutoencoderKLWrapper(nn.Module):
         return tiled_vae(latent, self, tile_size=(tile_h, tile_w),
                          tile_overlap=(min(ov, max(0, tile_h - 8)), min(ov, max(0, tile_w - 8))), encode=False)
 
-    def encode_tiled(self, x, tile_x=None, tile_y=None, overlap=None, tile_t=None, overlap_t=None):
+    def encode_tiled(self, x, tile_x=None, tile_y=None, overlap=None, tile_t=None, overlap_t=None, device=None):
         # External temporal tiling knobs are discarded; the causal VAE keeps its
         # own internal MemoryState slicing.
         tile_y = 512 if tile_y is None else tile_y
         tile_x = 512 if tile_x is None else tile_x
         overlap = 64 if overlap is None else overlap
-        self.device = x.device
-        return tiled_vae(x, self, tile_size=(tile_y, tile_x),
+        return tiled_vae(x, self, tile_size=(tile_y, tile_x), device=device,
                          tile_overlap=(min(overlap, max(0, tile_y - 8)), min(overlap, max(0, tile_x - 8))), encode=True)
 
     def comfy_format_encoded(self, samples):

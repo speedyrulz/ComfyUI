@@ -1411,7 +1411,11 @@ class VAE:
         return comfy.utils.tiled_scale_multidim(samples, encode_fn, tile=(tile_t, tile_x, tile_y), overlap=overlap, upscale_amount=self.downscale_ratio, out_channels=self.latent_channels, downscale=True, index_formulas=self.downscale_index_formula, output_device=self.output_device)
 
     def _encode_tiled_owned(self, pixel_samples, **kwargs):
-        x = self.process_input(pixel_samples).to(self.vae_dtype).to(self.device)
+        x = self.process_input(pixel_samples).to(self.vae_dtype)
+        if getattr(self.first_stage_model, 'comfy_has_chunked_io', False):
+            kwargs["device"] = self.device
+        else:
+            x = x.to(self.device)
         out = self.first_stage_model.encode_tiled(x, **kwargs)
         return out.to(device=self.output_device, dtype=self.vae_output_dtype())
 
