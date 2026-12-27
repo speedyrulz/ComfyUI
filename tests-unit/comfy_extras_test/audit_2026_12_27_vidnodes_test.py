@@ -320,3 +320,17 @@ def test_control_image_batch_is_repeated_for_the_uncond(patch_class):
 
     single = [run(images[i:i + 1], 1) for i in range(2)]
     assert torch.allclose(run(images, 4), torch.cat(single * 2))  # two conds, two images each
+
+
+@pytest.mark.parametrize("options, expected", [({}, [24, 48, 72, 96, 120]), ({"frame_indices": "40, 80"}, [40, 80])])
+def test_generated_keyframes_on_a_finished_video_without_mask(options, expected):
+    video = {"samples": torch.randn(1, 128, 16, 2, 2)}
+    out = nodes_lt_keyframes.LTXVAddGeneratedKeyframes.execute(cond(), cond(), MeanVAE(128, 32, 8), video, **options).args
+    assert nodes_lt_keyframes.get_generated_keyframes(out[0])["frame_indices"] == expected
+    assert out[2]["samples"].shape[2] == 16 + len(expected)
+
+
+def test_images_in_an_empty_latent_still_occupy_their_frames():
+    samples = torch.zeros(1, 128, 16, 2, 2)
+    samples[:, :, [0, 3]] = 1.0
+    assert nodes_lt_keyframes.occupied_pixel_frames({"samples": samples}, 8, 121) == {0, 24}
