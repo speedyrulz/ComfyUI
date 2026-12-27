@@ -141,7 +141,7 @@ def slice_cond(cond_value, window: IndexListContextWindow, x_in: torch.Tensor, d
         indices = [i - temporal_offset for i in window.index_list[skip_count:]]
         indices = [i for i in indices if 0 <= i]
     else:
-        indices = list(window.index_list)
+        indices = window.get_tensor(torch.arange(x_in.size(window.dim)), dim=0).tolist()  # includes the causal anchor
 
     if not indices:
         return None

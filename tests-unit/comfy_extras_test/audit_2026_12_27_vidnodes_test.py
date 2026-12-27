@@ -111,3 +111,16 @@ def test_s2v_extend_pads_audio_that_ends_inside_the_chunk():
     embed = out[0][0][1]["audio_embed"]
     assert embed.shape == (1, 25, 32, 20)
     assert embed[0, 0, 0, :4].all() and not embed[..., -4:].any()
+
+
+@pytest.mark.parametrize("total", [13, 25])
+@pytest.mark.parametrize("anchor", [None, 3])
+def test_s2v_context_window_gets_its_own_audio(total, anchor):
+    audio = torch.arange(total * 4.0).expand(1, 25, 8, -1)
+    window = cw.IndexListContextWindow([4, 5, 6], dim=2, total_frames=total)
+    if anchor is not None:
+        window.causal_anchor_index = anchor
+    model = object.__new__(comfy.model_base.WAN22_S2V)
+    out = model.resize_cond_for_context_window("audio_embed", comfy.conds.CONDRegular(audio), window, torch.zeros(1, 16, total, 4, 4), CPU)
+    assert out.cond.shape[:3] == (1, 25, 8)
+    assert out.cond[0, 0, 0].tolist() == list(range(16 if anchor is None else 12, 28))
