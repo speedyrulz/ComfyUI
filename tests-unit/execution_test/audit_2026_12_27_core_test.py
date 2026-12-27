@@ -70,3 +70,15 @@ def test_prompts_may_omit_a_dynamic_combo_with_a_default(register, optional, inp
     errors, result, _ = run({"1": {"class_type": "Save", "inputs": inputs}})
     assert errors == {} and result.success
     assert received == [expected]
+
+
+def test_prompt_with_a_list_widget_can_be_queued_again(register):
+    received = []
+    register("Boxes", [io.BoundingBoxes.Input("boxes")], lambda cls, boxes: received.append(boxes), is_output_node=True)
+    boxes = [{"x": 0, "y": 0, "width": 8, "height": 8}] * 3
+    prompt = {"1": {"class_type": "Boxes", "inputs": {"boxes": {"__value__": boxes}}}}
+    for _ in range(2):
+        errors, result, _ = run(prompt)
+        assert errors == {} and result.success
+    assert received == [boxes, boxes]
+    assert prompt["1"]["inputs"] == {"boxes": {"__value__": boxes}}

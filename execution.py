@@ -194,6 +194,8 @@ def get_input_data(inputs, class_def, unique_id, execution_list=None, dynprompt=
             obj = cached.outputs[output_index]
             input_data_all[x] = obj
         elif input_category is not None or (is_v3 and class_def.ACCEPT_ALL_INPUTS):
+            if isinstance(input_data, dict) and "__value__" in input_data:
+                input_data = input_data["__value__"]
             input_data_all[x] = [input_data]
 
     if is_v3:
@@ -1157,11 +1159,11 @@ async def validate_inputs(prompt_id, prompt, item, validated, visiting=None):
                 # Unwraps values wrapped in __value__ key or typed wrapper.
                 # This is used to pass list widget values to execution,
                 # as by default list value is reserved to represent the
-                # connection between nodes.
+                # connection between nodes. The prompt keeps the wrapper,
+                # so that it can be queued again from metadata or history.
                 if isinstance(val, dict):
                     if "__value__" in val:
                         val = val["__value__"]
-                        inputs[x] = val
 
                 if input_type == "INT":
                     val = int(val)
