@@ -876,7 +876,7 @@ class VideoFromFile(VideoInput):
                         break
 
                     if not has_first_audio_frame:
-                        offset_seconds = start_time - frame.pts * audio_stream.time_base
+                        offset_seconds = start_time - frame.pts * frame.time_base
                         to_skip = max(0, int(offset_seconds * audio_stream.sample_rate))
                         if to_skip < frame.samples:
                             has_first_audio_frame = True
