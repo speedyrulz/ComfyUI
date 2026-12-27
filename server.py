@@ -117,7 +117,8 @@ def workflow_metadata_from_prompt(extra_data: dict) -> Optional[dict]:
 def upright_image(img: Image.Image) -> Image.Image:
     """Apply the EXIF orientation, and scale 16-bit grayscale to 8 bits, which convert() would clip to white."""
     img = ImageOps.exif_transpose(img)
-    if img.mode in ("I", "I;16"):
+    # Mode I holds 32 bits, and values that already fit into 8 bits are right as they are
+    if img.mode == "I;16" or img.mode == "I" and img.getextrema()[1] > 255:
         img = img.point(lambda i: i * (1 / 256)).convert("L")
     return img
 

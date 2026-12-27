@@ -447,6 +447,17 @@ def test_16_bit_grayscale_is_not_shown_or_saved_white(input_dir):
     assert masked.getchannel("A").getextrema() == (128, 128)
 
 
+@pytest.mark.parametrize("step", [1, 257], ids=["8-bit values", "16-bit values"])
+def test_32_bit_grayscale_is_scaled_only_when_it_exceeds_8_bits(input_dir, step):
+    Image.fromarray(np.arange(256, dtype=np.int32)[None].repeat(16, 0) * step).save(input_dir / "depth.tiff")
+
+    async def use(client, prompt_server):
+        response = await client.get("/view", params={"filename": "depth.tiff", "type": "input", "channel": "rgb"})
+        return Image.open(io.BytesIO(await response.read()))
+
+    assert np.array_equal(np.asarray(with_server(use).convert("L"))[8], np.arange(256))
+
+
 @pytest.mark.parametrize("value", [np.float32(0.5), {1, 2}, float("inf"), float("nan")], ids=["numpy", "set", "inf", "nan"])
 def test_node_with_a_value_json_cannot_hold_does_not_hide_the_others(register, value):
     register("Good", lambda self: ())
