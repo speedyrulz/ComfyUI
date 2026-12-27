@@ -37,6 +37,7 @@ from comfy_api_nodes.util import (
     download_url_to_image_tensor,
     downscale_video_to_max_pixels,
     download_url_to_video_output,
+    downscale_image_tensor,
     get_number_of_images,
     resize_mask_to_image,
     router_op,
@@ -373,6 +374,9 @@ class FluxProExpandNode(IO.ComfyNode):
         seed=0,
     ) -> IO.NodeOutput:
         validate_image_dimensions(image, min_width=256, min_height=256)
+        height, width = image.shape[1:3]
+        image = downscale_image_tensor(image[:1], total_pixels=2048 * 2048)
+        scale_y, scale_x = image.shape[1] / height, image.shape[2] / width
         response = await router_op(
             cls,
             "bfl/flux-pro-1.0-expand",
@@ -380,10 +384,10 @@ class FluxProExpandNode(IO.ComfyNode):
             data=BFLFluxExpandImageRequest(
                 prompt=prompt,
                 prompt_upsampling=prompt_upsampling,
-                top=top,
-                bottom=bottom,
-                left=left,
-                right=right,
+                top=round(top * scale_y),
+                bottom=round(bottom * scale_y),
+                left=round(left * scale_x),
+                right=round(right * scale_x),
                 steps=steps,
                 guidance=guidance,
                 seed=seed,
