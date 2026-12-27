@@ -1,6 +1,8 @@
 import asyncio
 import base64
+import dataclasses
 import json
+from fractions import Fraction
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -17,12 +19,14 @@ if not torch.cuda.is_available():
     args.cpu = True
 
 import comfy.model_management as mm  # noqa: E402
+from comfy_api.latest import InputImpl, Types  # noqa: E402
 from comfy_api_nodes import (  # noqa: E402
     nodes_bfl,
     nodes_bytedance,
     nodes_hitpaw,
     nodes_kling,
     nodes_meshy,
+    nodes_openrouter,
     nodes_sonilo,
     nodes_tripo,
     nodes_wan,
@@ -80,7 +84,7 @@ def uploads(monkeypatch):
         files.append(file.getvalue())
         return f"url{len(files)}"
 
-    for module in (upload_helpers,):
+    for module in (upload_helpers, nodes_openrouter):
         monkeypatch.setattr(module, "upload_file_to_comfyapi", upload, raising=False)
     return files
 
@@ -228,3 +232,30 @@ def test_long_video_jobs_are_polled_for_four_hours(monkeypatch):
             {"model": next(iter(nodes_hitpaw.VIDEO_MODELS_MODELS_MAP)), "resolution": "original"}, video
         ))
     assert limits == [1440, 720, 1440]
+
+
+def clip(frames=24, audio=True):
+    generator = torch.Generator().manual_seed(0)
+    return Types.VideoComponents(
+        images=torch.rand(frames, 64, 64, 3, generator=generator), frame_rate=Fraction(4),
+        audio={"waveform": torch.zeros(1, 1, 8000 * frames // 4), "sample_rate": 8000} if audio else None,
+    )
+
+
+def test_openrouter_measures_the_video_it_uploads(monkeypatch, uploads):
+    source = BytesIO()
+    InputImpl.VideoFromComponents(clip()).save_to(source)
+    video = InputImpl.VideoFromFile(source)
+    slug = "meta/muse-ember"
+    spec = dataclasses.replace(nodes_openrouter._MODELS_BY_SLUG[slug], max_video_bytes=len(source.getvalue()) // 2)
+    monkeypatch.setitem(nodes_openrouter._MODELS_BY_SLUG, slug, spec)
+
+    def execute(video):
+        return nodes_openrouter.OpenRouterLLMNode.execute("p", {"model": slug, "videos": {"video_1": video}}, 0)
+
+    request = request_of(monkeypatch, nodes_openrouter, lambda: execute(video.as_trimmed(0, 1)))
+    assert request.messages[-1].content[0].video_url.url == "url1"
+    assert len(uploads) == 1 and InputImpl.VideoFromFile(BytesIO(uploads[0])).get_duration() == pytest.approx(1, abs=0.3)
+    with pytest.raises(ValueError, match="exceeds the"):
+        asyncio.run(execute(video))
+    assert len(uploads) == 1

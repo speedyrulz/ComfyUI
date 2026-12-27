@@ -1,6 +1,7 @@
 """API Nodes for OpenRouter chat completions: LLM text generation and image generation."""
 
 import base64
+import uuid
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Literal
@@ -8,7 +9,7 @@ from typing import Literal
 import torch
 from typing_extensions import override
 
-from comfy_api.latest import IO, ComfyExtension, Input
+from comfy_api.latest import IO, ComfyExtension, Input, Types
 from comfy_api_nodes.apis.openrouter import (
     OpenRouterChatRequest,
     OpenRouterChatResponse,
@@ -34,8 +35,8 @@ from comfy_api_nodes.util import (
     get_number_of_images,
     pad_images_to_common_channels,
     router_op,
+    upload_file_to_comfyapi,
     upload_images_to_comfyapi,
-    upload_video_to_comfyapi,
     validate_image_aspect_ratio,
     validate_image_dimensions,
     validate_string,
@@ -229,14 +230,14 @@ async def _build_image_blocks(
     return [OpenRouterImageContent(image_url=OpenRouterImageUrl(url=url)) for url in urls]
 
 
-async def _build_video_blocks(cls: type[IO.ComfyNode], videos: list[Input.Video]) -> list[OpenRouterVideoContent]:
+async def _build_video_blocks(cls: type[IO.ComfyNode], videos: list[BytesIO]) -> list[OpenRouterVideoContent]:
     blocks: list[OpenRouterVideoContent] = []
     total = len(videos)
     for idx, video in enumerate(videos):
         label = "Uploading reference video"
         if total > 1:
             label = f"{label} ({idx + 1}/{total})"
-        url = await upload_video_to_comfyapi(cls, video, wait_label=label)
+        url = await upload_file_to_comfyapi(cls, video, f"{uuid.uuid4()}.mp4", "video/mp4", label)
         blocks.append(OpenRouterVideoContent(video_url=OpenRouterVideoUrl(url=url)))
     return blocks
 
@@ -416,11 +417,15 @@ class OpenRouterLLMNode(IO.ComfyNode):
                 validate_image_aspect_ratio(
                     image, min_ratio=(1, spec.max_image_aspect), max_ratio=(spec.max_image_aspect, 1), strict=False
                 )
+        video_files: list[BytesIO] = []
         for video in video_inputs:
             if spec.min_video_duration:
                 validate_video_duration(video, min_duration=spec.min_video_duration)
+            data = BytesIO()
+            video.save_to(data, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
+            video_files.append(data)
             if spec.max_video_bytes:
-                video_size = get_fs_object_size(video.get_stream_source())
+                video_size = get_fs_object_size(data)
                 if video_size > spec.max_video_bytes:
                     raise ValueError(
                         f"Video size ({video_size / 1024 / 1024:.1f}MB) exceeds the "
@@ -430,8 +435,8 @@ class OpenRouterLLMNode(IO.ComfyNode):
         media_blocks: list[OpenRouterContentBlock] = []
         if image_tensors:
             media_blocks.extend(await _build_image_blocks(cls, spec, image_tensors))
-        if video_inputs:
-            media_blocks.extend(await _build_video_blocks(cls, video_inputs))
+        if video_files:
+            media_blocks.extend(await _build_video_blocks(cls, video_files))
 
         request = _build_request(
             slug,
