@@ -130,3 +130,19 @@ def test_surface_net_does_not_loop_over_cells(monkeypatch):
     assert len(f) > 500 and len(calls) < 50
     radius = (v - v.mean(0)).norm(dim=1)
     torch.testing.assert_close(radius, torch.full((len(v),), 0.71 * 11 / 12), atol=0.03, rtol=0)
+
+
+def gyroid(n):
+    z, y, x = torch.meshgrid(*[torch.linspace(-9, 9, n)] * 3, indexing="ij")
+    return torch.sin(x) * torch.cos(y) + torch.sin(y) * torch.cos(z) + torch.sin(z) * torch.cos(x)
+
+
+@pytest.mark.parametrize("voxels", [signed_ball(12), gyroid(24)], ids=["ball", "gyroid"])
+def test_surface_net_is_closed_and_consistently_wound(voxels):
+    v, f = voxel_to_mesh_surfnet(voxels, threshold=0.0)
+    edges = torch.cat([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    directed = edges[:, 0] * len(v) + edges[:, 1]
+    assert len(directed.unique()) == len(directed)  # no edge is walked twice in one direction
+    assert torch.equal(directed.unique(), (edges[:, 1] * len(v) + edges[:, 0]).unique())  # and each has its opposite
+    tri = v[f]
+    assert (tri[:, 0] * torch.linalg.cross(tri[:, 1], tri[:, 2])).sum() > 0  # faces point outwards

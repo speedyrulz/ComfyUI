@@ -264,24 +264,20 @@ def voxel_to_mesh_surfnet(voxels, threshold=0.5, device=None):
         crossing_count += crossing
     vertices = crossing_sum / crossing_count + active_cells
 
-    vertex_index = torch.full((D + 2, H + 2, W + 2), -1, dtype=torch.long, device=device)
+    vertex_index = torch.zeros((D + 1, H + 1, W + 1), dtype=torch.long, device=device)
     vertex_index[active_cells.unbind(-1)] = torch.arange(active_cells.shape[0], device=device)
 
-    inside_corners = corner_signs.float()
-    outside_corners = 1.0 - inside_corners
-    offsets = corner_offsets.float()
-    gradients = (inside_corners @ offsets / inside_corners.sum(1, keepdim=True)
-                 - outside_corners @ offsets / outside_corners.sum(1, keepdim=True))
-
+    # Each voxel edge the surface crosses gets one quad, between the four cells around it (all of them active and in the grid).
+    # The edge runs along k from corner di + dj of the first cell to its last corner.
     faces = []
     directions = torch.eye(3, dtype=torch.long, device=device)
     for i, j, k in ((0, 1, 2), (0, 2, 1), (1, 2, 0)):
         di, dj = directions[i], directions[j]
-        quads = torch.stack([vertex_index[(active_cells + d).unbind(-1)] for d in (0 * di, di, dj, di + dj)], dim=1)
-        complete = (quads >= 0).all(dim=1)
-        quads = quads[complete]
-        towards_inside = gradients[complete, k] * (-1 if k == 1 else 1) > 0
-        faces.append(torch.where(towards_inside.unsqueeze(1), quads[:, [0, 1, 3, 0, 3, 2]], quads[:, [0, 3, 1, 0, 2, 3]]).reshape(-1, 3))
+        crossing = corner_signs[:, 7 - (1 << k)] != corner_signs[:, 7]
+        cells = active_cells[crossing]
+        quads = torch.stack([vertex_index[(cells + d).unbind(-1)] for d in (0 * di, di, dj, di + dj)], dim=1)
+        forward = corner_signs[crossing, 7] != (k == 1)
+        faces.append(torch.where(forward.unsqueeze(1), quads[:, [0, 1, 3, 0, 3, 2]], quads[:, [0, 3, 1, 0, 2, 3]]).reshape(-1, 3))
     faces = torch.cat(faces)
 
     v_min = 0
