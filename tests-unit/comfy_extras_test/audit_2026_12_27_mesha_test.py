@@ -1,0 +1,45 @@
+
+import pytest
+import torch
+
+from comfy.cli_args import args as cli_args
+
+if not torch.cuda.is_available():
+    cli_args.cpu = True
+
+import comfy_extras.nodes_mesh_postprocess as pp  # noqa: E402
+from comfy_api.latest import Types  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def on_cpu(monkeypatch):
+    cpu = torch.device("cpu")
+    monkeypatch.setattr("comfy.model_management.get_torch_device", lambda: cpu)
+    monkeypatch.setattr("comfy.model_management.intermediate_device", lambda: cpu)
+
+
+def quad_grid(n, height=lambda x, y: 0 * x):
+    """n x n quads over [-0.5, 0.5]^2 facing +Z, with glTF UVs: the image's top row is at +Y."""
+    y, x = torch.meshgrid(torch.linspace(0, 1, n + 1), torch.linspace(0, 1, n + 1), indexing="ij")
+    x, y = x.reshape(-1), y.reshape(-1)
+    i = (torch.arange(n)[:, None] * (n + 1) + torch.arange(n)).reshape(-1)
+    faces = torch.cat([torch.stack([i, i + 1, i + n + 2], 1), torch.stack([i, i + n + 2, i + n + 1], 1)])
+    return torch.stack([x - 0.5, y - 0.5, height(x, y)], 1), faces, torch.stack([x, 1 - y], 1)
+
+
+def textured_grid(batch=1):
+    v, f, uv = quad_grid(2)
+    return Types.MESH(v.repeat(batch, 1, 1), f.repeat(batch, 1, 1), uvs=uv.repeat(batch, 1, 1), texture=torch.rand(batch, 8, 8, 3))
+
+
+@pytest.mark.parametrize("mode", ["solid", "normal"])
+def test_render_mesh_does_not_depend_on_triangle_size(mode):
+    v, f, _ = quad_grid(4, height=lambda x, y: 0.3 * x)
+    colors = [pp.RenderMesh.execute(Types.MESH((v * s)[None], f[None]), mode, 64, 64, "#000000").result[0][:, 20:44, 20:44].reshape(-1, 3).median(0).values
+              for s in (1.0, 1e-3)]
+    torch.testing.assert_close(colors[1], colors[0], atol=1e-3, rtol=0)
+
+
+def test_vertex_normals_of_tiny_triangles_have_unit_length():
+    v, f, _ = quad_grid(4)
+    torch.testing.assert_close(pp._compute_vertex_normals(v * 1e-3, f), torch.tensor([0.0, 0.0, 1.0]).expand_as(v))

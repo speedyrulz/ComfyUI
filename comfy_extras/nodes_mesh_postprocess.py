@@ -1008,7 +1008,7 @@ def _render_view(tri, bvh, uv, faces, texture_hwc, eye, f, r, u, fov, H, W, ray_
                 else:                                              # face normal, oriented toward camera
                     nrm = torch.nn.functional.normalize(
                         torch.cross(tri[fh][:, 1] - tri[fh][:, 0], tri[fh][:, 2] - tri[fh][:, 0], dim=-1),
-                        dim=-1, eps=1e-6)
+                        dim=-1, eps=1e-20)
                     nrm = torch.where((nrm * -d[s:e][hit]).sum(-1, keepdim=True) < 0, -nrm, nrm)
                 local[hit] = (nrm @ render_normal.T * 0.5 + 0.5).clamp(0.0, 1.0)
             elif texture_hwc is not None and uv is not None:
@@ -1020,7 +1020,7 @@ def _render_view(tri, bvh, uv, faces, texture_hwc, eye, f, r, u, fov, H, W, ray_
                 # Neutral clay, headlight-shaded (|n·view|) so silhouette-plus-form reads, not a flat blob.
                 fn = torch.nn.functional.normalize(
                     torch.cross(tri[fh][:, 1] - tri[fh][:, 0], tri[fh][:, 2] - tri[fh][:, 0], dim=-1),
-                    dim=-1, eps=1e-6)
+                    dim=-1, eps=1e-20)
                 ndl = (fn * -d[s:e][hit]).sum(-1).abs().clamp(0.15, 1.0)
                 local[hit] = torch.tensor([0.72, 0.72, 0.72], device=dev) * ndl[:, None]
             img[s:e] = local
