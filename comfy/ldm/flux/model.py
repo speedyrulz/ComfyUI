@@ -197,7 +197,7 @@ class Flux(nn.Module):
 
         if self.vector_in is not None:
             if y is None:
-                y = torch.zeros((img.shape[0], self.params.vec_in_dim), device=img.device, dtype=img.dtype)
+                y = torch.zeros((timesteps.shape[0], self.params.vec_in_dim), device=img.device, dtype=img.dtype)
             vec = vec + self.vector_in(y[:, :self.params.vec_in_dim])
 
         if self.txt_norm is not None:
@@ -235,6 +235,9 @@ class Flux(nn.Module):
 
         if self.params.global_modulation:
             vec = (self.double_stream_modulation_img(vec_orig), self.double_stream_modulation_txt(txt_vec))
+        elif timestep_zero_index is not None:
+            vec = vec_orig
+            extra_kwargs["modulation_dims_txt"] = [(0, None, 0)]
 
         blocks_replace = patches_replace.get("dit", {})
         transformer_options["total_blocks"] = len(self.double_blocks)
@@ -468,6 +471,8 @@ class Flux(nn.Module):
                     timestep = torch.cat([timestep, timestep * 0], dim=0)
                     if guidance is not None:
                         guidance = guidance.repeat(2)
+                    if y is not None:
+                        y = y.repeat(2, 1)
                     timestep_zero_index = [[img_tokens, img_ids.shape[1]]]
             transformer_options = transformer_options.copy()
             transformer_options["reference_image_num_tokens"] = ref_num_tokens

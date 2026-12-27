@@ -52,10 +52,11 @@ class LogInterceptor(io.TextIOWrapper):
     def __init__(self, stream,  *args, **kwargs):
         buffer = stream.buffer
         encoding = stream.encoding
-        super().__init__(buffer, *args, **kwargs, encoding=encoding, line_buffering=stream.line_buffering)
+        super().__init__(buffer, *args, **kwargs, encoding=encoding, line_buffering=stream.line_buffering, write_through=stream.write_through)
         self._lock = threading.Lock()
         self._flush_callbacks = []
         self._logs_since_flush = []
+        self._in_callbacks = threading.local()
 
     def write(self, data):
         entry = {"t": datetime.now().isoformat(), "m": data}
@@ -68,12 +69,26 @@ class LogInterceptor(io.TextIOWrapper):
                 logs.pop()
             logs.append(entry)
         super().write(data)
+        # print() does not flush, so its lines would never reach the callbacks and pile up here.
+        if "\n" in data:
+            self._run_flush_callbacks()
 
     def flush(self):
         super().flush()
-        for cb in self._flush_callbacks:
-            cb(self._logs_since_flush)
-            self._logs_since_flush = []
+        self._run_flush_callbacks()
+
+    def _run_flush_callbacks(self):
+        # What a callback prints itself waits for the next line, or it would call the callback again without end.
+        if getattr(self._in_callbacks, "active", False):
+            return
+        with self._lock:
+            entries, self._logs_since_flush = self._logs_since_flush, []
+        self._in_callbacks.active = True
+        try:
+            for cb in self._flush_callbacks:
+                cb(entries)
+        finally:
+            self._in_callbacks.active = False
 
     def on_flush(self, callback):
         self._flush_callbacks.append(callback)

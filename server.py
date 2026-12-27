@@ -114,6 +114,15 @@ def workflow_metadata_from_prompt(extra_data: dict) -> Optional[dict]:
     return None
 
 
+def upright_image(img: Image.Image) -> Image.Image:
+    """Apply the EXIF orientation, and scale 16-bit grayscale to 8 bits, which convert() would clip to white."""
+    img = ImageOps.exif_transpose(img)
+    # Mode I holds 32 bits, and values that already fit into 8 bits are right as they are
+    if img.mode == "I;16" or img.mode == "I" and img.getextrema()[1] > 255:
+        img = img.point(lambda i: i * (1 / 256)).convert("L")
+    return img
+
+
 def _remove_sensitive_from_queue(queue: list) -> list:
     """Remove sensitive data (index 5) from queue item tuples."""
     return [item[:5] for item in queue]
@@ -289,6 +298,7 @@ class PromptServer():
         self.prompt_queue = execution.PromptQueue(self)
         self.loop = loop
         self.messages = asyncio.Queue()
+        self.latest_progress_state = {} # (sid, prompt_id) -> newest progress_state that was not sent yet
         self.client_session:Optional[aiohttp.ClientSession] = None
         self.number = 0
 
@@ -466,11 +476,11 @@ class PromptServer():
 
             return type_dir, dir_type
 
-        def compare_image_hash(filepath, image_hash):
+        def compare_image_hash(filepath, image_hash, image_size):
             hasher = node_helpers.hasher()
 
             # function to compare hashes of two images to see if it already exists, fix to #3465
-            if os.path.exists(filepath):
+            if os.path.exists(filepath) and os.path.getsize(filepath) == image_size:
                 a = hasher()
                 with open(filepath, "rb") as f:
                     a.update(f.read())
@@ -515,8 +525,9 @@ class PromptServer():
                     while os.path.exists(filepath):
                         if image_hash is None:
                             image_hash = node_helpers.hasher()(image.file.read()).hexdigest()
+                            image_size = image.file.tell()
                             image.file.seek(0)
-                        if compare_image_hash(filepath, image_hash): #compare hash to prevent saving of duplicates with same name, fix for #3465
+                        if compare_image_hash(filepath, image_hash, image_size): #compare hash to prevent saving of duplicates with same name, fix for #3465
                             image_is_duplicate = True
                             break
                         filename = f"{split[0]} ({i}){split[1]}"
@@ -625,7 +636,7 @@ class PromptServer():
                     if hasattr(original_pil,'text'):
                         for key in original_pil.text:
                             metadata.add_text(key, original_pil.text[key])
-                    original_pil = ImageOps.exif_transpose(original_pil).convert('RGBA')
+                    original_pil = upright_image(original_pil).convert('RGBA')
                     mask_pil = Image.open(image.file).convert('RGBA')
 
                     # alpha copy
@@ -685,7 +696,7 @@ class PromptServer():
                 if os.path.isfile(file):
                     if 'preview' in request.rel_url.query:
                         with Image.open(file) as img:
-                            img = ImageOps.exif_transpose(img)
+                            img = upright_image(img)
                             preview_info = request.rel_url.query['preview'].split(';')
                             image_format = preview_info[0]
                             if image_format not in ['webp', 'jpeg'] or 'a' in request.rel_url.query.get('channel', ''):
@@ -711,7 +722,7 @@ class PromptServer():
 
                     if channel == 'rgb':
                         with Image.open(file) as img:
-                            img = ImageOps.exif_transpose(img)
+                            img = upright_image(img)
                             if img.mode == "RGBA":
                                 r, g, b, a = img.split()
                                 new_img = Image.merge('RGB', (r, g, b))
@@ -719,7 +730,7 @@ class PromptServer():
                                 new_img = img.convert("RGB")
 
                             buffer = BytesIO()
-                            new_img.save(buffer, format='PNG')
+                            new_img.save(buffer, format='PNG', compress_level=1)
                             buffer.seek(0)
 
                             return web.Response(body=buffer.read(), content_type='image/png',
@@ -805,10 +816,13 @@ class PromptServer():
             safetensors_path = folder_paths.get_full_path(folder_name, filename)
             if safetensors_path is None:
                 return web.Response(status=404)
-            out = comfy.utils.safetensors_header(safetensors_path, max_size=1024*1024)
-            if out is None:
+            try:
+                out = comfy.utils.safetensors_header(safetensors_path, max_size=1024*1024)
+                if out is None:
+                    return web.Response(status=404)
+                dt = json.loads(out)
+            except (struct.error, ValueError):  # an empty or cut off file
                 return web.Response(status=404)
-            dt = json.loads(out)
             if "__metadata__" not in dt:
                 return web.Response(status=404)
             return web.json_response(dt["__metadata__"])
@@ -952,7 +966,17 @@ class PromptServer():
                         logging.error(f"[ERROR] An error occurred while retrieving information for the '{x}' node.")
                         logging.error(traceback.format_exc())
                 lazy_custom_nodes.update_object_info(out)
-                return web.json_response(out)
+                try:
+                    return web.json_response(text=json.dumps(out, allow_nan=False))
+                except (TypeError, ValueError):
+                    # One node with a value that JSON has no form for would hide all the others
+                    for x in list(out):
+                        try:
+                            json.dumps(out[x], allow_nan=False)
+                        except (TypeError, ValueError) as e:
+                            logging.error(f"[ERROR] The '{x}' node is left out, its definition is not valid JSON: {e}")
+                            del out[x]
+                    return web.json_response(out)
 
         @routes.get("/object_info/{node_class}")
         async def get_object_info_node(request):
@@ -1096,7 +1120,7 @@ class PromptServer():
             Returns True when a cancel was actually dispatched (running or
             pending job), False when the call was a no-op (terminal/unknown id).
             """
-            running, queued = self.prompt_queue.get_current_queue()
+            running, queued = self.prompt_queue.get_current_queue_volatile()
             history = self.prompt_queue.get_history()
 
             def interrupt(prompt_id):
@@ -1252,6 +1276,18 @@ class PromptServer():
                 if "partial_execution_targets" in json_data:
                     partial_execution_targets = json_data["partial_execution_targets"]
 
+                if not isinstance(prompt, dict) or not all(
+                    isinstance(node, dict) and isinstance(node.get("class_type"), (str, type(None))) and isinstance(node.get("inputs", {}), dict)
+                    for node in prompt.values()
+                ):
+                    error = {
+                        "type": "invalid_prompt",
+                        "message": "The prompt is not in API format. Save the workflow with Export (API) and send that file.",
+                        "details": "prompt must map each node id to an object with class_type and inputs",
+                        "extra_info": {}
+                    }
+                    return web.json_response({"error": error, "node_errors": {}}, status=400)
+
                 await lazy_custom_nodes.ensure_prompt_loaded(prompt, self.node_replace_manager)
                 self.node_replace_manager.apply_replacements(prompt)
 
@@ -1275,6 +1311,17 @@ class PromptServer():
                     if usage_source:
                         extra_data["comfy_usage_source"] = usage_source
                 if valid[0]:
+                    # Everything in flight is looked up by prompt id. One prompt at a time can use an id again.
+                    if args.max_concurrent_workflows > 1:
+                        running, queued = self.prompt_queue.get_current_queue_volatile()
+                        if any(item[1] == prompt_id for item in running + queued):
+                            error = {
+                                "type": "duplicate_prompt_id",
+                                "message": "A prompt with this prompt_id is already queued or running",
+                                "details": prompt_id,
+                                "extra_info": {}
+                            }
+                            return web.json_response({"error": error, "node_errors": {}}, status=400)
                     outputs_to_execute = valid[2]
                     sensitive = {}
                     for sensitive_val in execution.SENSITIVE_EXTRA_DATA_KEYS:
@@ -1402,7 +1449,13 @@ class PromptServer():
 
         # Add routes from web extensions.
         for name, dir in nodes.EXTENSION_WEB_DIRS.items():
-            self.app.add_routes([web.static('/extensions/' + name, dir)])
+            if name.isascii() and urllib.parse.quote(name) == name:
+                self.app.add_routes([web.static('/extensions/' + name, dir)])
+            else:
+                # aiohttp compares the percent-encoded prefix of web.static with the decoded path of a request, add_prefix encodes nothing
+                static = web.StaticResource('', dir)
+                static.add_prefix('/extensions/' + name.replace('%', '%25'))
+                self.app.router.register_resource(static)
 
         installed_templates_version = FrontendManager.get_installed_templates_version()
         use_legacy_templates = True
@@ -1591,6 +1644,9 @@ class PromptServer():
                 # prompt may already have finished and dropped its metadata.
                 data = (data[0], {**self.workflow_metadata.get(data[1]["prompt_id"], {}), **data[1]})
 
+        if event == "progress_state":
+            self.latest_progress_state[sid, data.get("prompt_id")] = data
+
         self.loop.call_soon_threadsafe(
             self.messages.put_nowait, (event, data, sid))
 
@@ -1599,11 +1655,16 @@ class PromptServer():
 
     async def publish_loop(self):
         while True:
-            msg = await self.messages.get()
+            event, data, sid = await self.messages.get()
+            if event == "progress_state":
+                # Each one holds the state of all nodes: send the newest and skip the others that wait
+                data = self.latest_progress_state.pop((sid, data.get("prompt_id")), None)
+                if data is None:
+                    continue
             try:
-                await self.send(*msg)
+                await self.send(event, data, sid)
             except Exception:
-                logging.exception(f"Failed to send websocket message {msg[0]}")
+                logging.exception(f"Failed to send websocket message {event}")
 
     async def start(self, address, port, verbose=True, call_on_start=None):
         await self.start_multi_address([(address, port)], call_on_start=call_on_start)

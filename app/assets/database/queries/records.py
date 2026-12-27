@@ -280,7 +280,6 @@ def list_records_page(
         total = session.scalar(
             sa.select(sa.func.count())
             .select_from(Asset)
-            .join(AssetContent, Asset.content_id == AssetContent.id)
             .where(*filters)
         )
 
@@ -289,8 +288,6 @@ def list_records_page(
     if record_ids:
         rows = session.execute(
             sa.select(AssetTag.asset_id, AssetTag.tag_name)
-            .join(Asset, AssetTag.asset_id == Asset.id)
-            .join(AssetContent, Asset.content_id == AssetContent.id)
             .where(AssetTag.asset_id.in_(record_ids))
             .order_by(AssetTag.tag_name.asc())
         )

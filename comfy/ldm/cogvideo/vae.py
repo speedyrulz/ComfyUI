@@ -202,13 +202,11 @@ class Upsample3D(nn.Module):
 
     def forward(self, x):
         if self.compress_time:
-            if x.shape[2] > 1 and x.shape[2] % 2 == 1:
+            if x.shape[2] > 1:  # the first frame stays single for even lengths too: T latents are 4T - 3 frames
                 x_first, x_rest = x[:, :, 0], x[:, :, 1:]
                 x_first = F.interpolate(x_first, scale_factor=2.0)
                 x_rest = F.interpolate(x_rest, scale_factor=2.0)
                 x = torch.cat([x_first[:, :, None, :, :], x_rest], dim=2)
-            elif x.shape[2] > 1:
-                x = F.interpolate(x, scale_factor=2.0)
             else:
                 x = x.squeeze(2)
                 x = F.interpolate(x, scale_factor=2.0)

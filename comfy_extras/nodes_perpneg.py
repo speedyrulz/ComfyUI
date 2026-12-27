@@ -59,7 +59,7 @@ class PerpNeg(io.ComfyNode):
             cfg_result = x - perp_neg(x, noise_pred_pos, noise_pred_neg, noise_pred_nocond, neg_scale, cond_scale)
             return cfg_result
 
-        m.set_model_sampler_cfg_function(cfg_function)
+        m.set_model_sampler_cfg_function(cfg_function, disable_cfg1_optimization=True)
 
         return io.NodeOutput(m)
 

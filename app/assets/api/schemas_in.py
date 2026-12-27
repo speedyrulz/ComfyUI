@@ -99,7 +99,7 @@ class ListAssetsQuery(BaseModel):
         return v
 
 class UpdateAssetBody(BaseModel):
-    name: str | None = None
+    name: str | None = Field(default=None, max_length=512)
     user_metadata: dict[str, Any] | None = None
     preview_id: str | None = None  # references an asset_reference id, not an asset id
 
@@ -119,7 +119,7 @@ class CreateFromHashBody(BaseModel):
     model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
 
     hash: str
-    name: str | None = None
+    name: str | None = Field(default=None, max_length=512)
     tags: list[str] = Field(default_factory=list)
     user_metadata: dict[str, Any] = Field(default_factory=dict)
     mime_type: str | None = None

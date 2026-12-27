@@ -191,10 +191,15 @@ def execute_prestartup_script():
         try:
             spec = governance.pack_module_spec(module_name, script_path)
             module = importlib.util.module_from_spec(spec)
+            sys.modules[module_name] = module
             spec.loader.exec_module(module)
             return True
+        except SystemExit as e:
+            # ComfyUI-Manager's script exits on purpose, to restart after it has installed something
+            logging.warning(f"The startup-script {script_path} ends ComfyUI (exit code: {e.code})")
+            raise
         except Exception as e:
-            logging.error(f"Failed to execute startup-script: {script_path} / {e}")
+            logging.error(f"Failed to execute startup-script: {script_path} / {e}", exc_info=True)
         return False
 
     node_paths = folder_paths.get_folder_paths("custom_nodes")
@@ -261,6 +266,11 @@ execute_prestartup_script()
 import asyncio
 import threading
 import gc
+
+gc_threshold = gc.get_threshold()
+if __name__ == "__main__":
+    # The imports create a million objects that stay, so do not scan them again and again
+    gc.set_threshold(100_000, 20, 1_000)
 
 if 'torch' in sys.modules:
     logging.warning("WARNING: Potential Error in code: Torch already imported, torch should never be imported before this point.")
@@ -388,7 +398,13 @@ async def prompt_worker_loop(q, server_instance, asset_manager, e):
             extra_data[k] = sensitive[k]
 
         try:
-            run = await e.execute_async(item[2], prompt_id, extra_data, item[4])
+            try:
+                run = await e.execute_async(item[2], prompt_id, extra_data, item[4])
+            except (Exception, asyncio.CancelledError):
+                # The executor reports what goes wrong in a prompt. If it fails itself, the next prompts must still run.
+                logging.exception("Prompt %s could not be finished", prompt_id)
+                run = execution.PromptRun(prompt_id, extra_data.get("client_id"))
+                run.success = False
 
             remove_sensitive = lambda prompt: prompt[:5] + prompt[6:]
             q.task_done(item_id,
@@ -653,6 +669,10 @@ def start_comfyui(asyncio_loop=None):
     hook_breaker_ac10a0.save_functions()
     if args.lazy_custom_nodes:
         lazy_custom_nodes.enable(prompt_server)
+    # Later collections skip the core modules. Nodes are not frozen, as custom ones may drop what they create here.
+    gc.collect()
+    gc.freeze()
+    gc.set_threshold(*gc_threshold)
     asyncio_loop.run_until_complete(nodes.init_extra_nodes(
         init_custom_nodes=(not args.disable_all_custom_nodes) or len(args.whitelist_custom_nodes) > 0,
         init_api_nodes=not args.disable_partner_nodes

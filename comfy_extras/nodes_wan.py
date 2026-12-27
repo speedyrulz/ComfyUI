@@ -555,7 +555,7 @@ def process_tracks(tracks_np: np.ndarray, frame_size: Tuple[int, int], num_frame
     out_l = out_[1:] # 121 => 120 | 1
     a = 120 // math.gcd(120, num_frames)
     b = num_frames // math.gcd(120, num_frames)
-    out_l = torch.repeat_interleave(out_l, b, dim=0)[1::a]  # 120 => 120 * b => 120 * b / a == F
+    out_l = torch.repeat_interleave(out_l, b, dim=0)[min(1, a - 1)::a]  # 120 => 120 * b => 120 * b / a == F
 
     final_result = torch.cat([out_0, out_l], dim=0)
 
@@ -909,6 +909,7 @@ def wan_sound_to_video(positive, negative, vae, width, height, length, batch_siz
 
         audio_embed_bucket = audio_embed_bucket[:, :, :, frame_offset:frame_offset + batch_frames]
         if audio_embed_bucket.shape[3] > 0:
+            audio_embed_bucket = torch.nn.functional.pad(audio_embed_bucket, (0, batch_frames - audio_embed_bucket.shape[3]))
             positive = node_helpers.conditioning_set_values(positive, {"audio_embed": audio_embed_bucket})
             negative = node_helpers.conditioning_set_values(negative, {"audio_embed": audio_embed_bucket * 0.0})
             frame_offset += batch_frames
@@ -1107,7 +1108,7 @@ class WanHuMoImageToVideo(io.ComfyNode):
             positive = node_helpers.conditioning_set_values(positive, {"audio_embed": audio_emb})
             negative = node_helpers.conditioning_set_values(negative, {"audio_embed": audio_emb_neg})
         else:
-            zero_audio = torch.zeros([batch_size, latent_t + 1, 8, 5, 1280], device=comfy.model_management.intermediate_device())
+            zero_audio = torch.zeros([batch_size, latent_t, 8, 5, 1280], device=comfy.model_management.intermediate_device())
             positive = node_helpers.conditioning_set_values(positive, {"audio_embed": zero_audio})
             negative = node_helpers.conditioning_set_values(negative, {"audio_embed": zero_audio})
 
@@ -1239,8 +1240,11 @@ class WanAnimateToVideo(io.ComfyNode):
                 if character_mask.ndim == 4:
                     character_mask = character_mask.unsqueeze(1)
                 character_mask = comfy.utils.common_upscale(character_mask[:, :, :length], concat_latent_image.shape[-1], concat_latent_image.shape[-2], "nearest-exact", "center")
-                if character_mask.shape[2] > ref_images_num:
-                    mask_refmotion[:, :, ref_images_num:character_mask.shape[2]] = character_mask[:, :, ref_images_num:]
+                # 4 mask slots per latent frame, the first video frame fills the first 4
+                character_mask = torch.cat((character_mask[:, :, :1].repeat(1, 1, 3, 1, 1), character_mask), dim=2)[:, :, :latent_length * 4]
+                ref_mask_length = ref_motion_latent_length * 4
+                if character_mask.shape[2] > ref_mask_length:
+                    mask_refmotion[:, :, ref_mask_length:character_mask.shape[2]] = character_mask[:, :, ref_mask_length:]
 
         concat_latent_image = torch.cat((concat_latent_image, vae.encode(image[:, :, :, :3])), dim=2)
 

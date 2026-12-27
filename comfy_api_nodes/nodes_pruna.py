@@ -26,6 +26,7 @@ from comfy_api_nodes.util import (
     upload_video_to_comfyapi,
     validate_audio_duration,
     validate_images_aspect_ratio_closeness,
+    validate_single_images,
     validate_string,
     validate_video_duration,
 )
@@ -599,6 +600,7 @@ class PrunaReferenceToVideoNode(IO.ComfyNode):
     @classmethod
     async def execute(cls, model: dict):
         validate_string(model["prompt"], strip_whitespace=True, min_length=1, max_length=MAX_PROMPT_LENGTH)
+        validate_single_images(model["images"])
         images = list(model["images"].values())
         videos = list(model["videos"].values())
         audios = list(model["audios"].values())
@@ -896,6 +898,7 @@ class PrunaReplaceNode(IO.ComfyNode):
         seed: int,
     ) -> IO.NodeOutput:
         validate_string(prompt, max_length=MAX_PROMPT_LENGTH)
+        validate_single_images(images)
         photos = [image for image in images.values() if image is not None]
         if not photos:
             raise ValueError("Connect at least one photo of the new person.")

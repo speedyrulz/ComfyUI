@@ -33,6 +33,7 @@ from .glb_shared import (
     unflip,
 )
 
+from comfy_extras.compositor_blend import srgb_to_linear
 from comfy_extras.sam3d_body.utils import jet_colormap
 
 def _bone_colors_rgb(bind_pos_m: np.ndarray, scheme: str) -> Optional[np.ndarray]:
@@ -307,7 +308,7 @@ def build_glb_skeletal(
                 canonical_colors, shader,
                 rainbow_tilt_x_deg, rainbow_tilt_z_deg, pastel_mix,
             )
-            color_acc = w.add_vec3_f32(vcolor) if vcolor is not None else None
+            color_acc = w.add_vec3_f32(srgb_to_linear(vcolor)) if vcolor is not None else None
 
             attributes = {
                 "POSITION": positions_acc, "NORMAL": normals_acc,
@@ -376,7 +377,7 @@ def build_glb_skeletal(
                     bv_attrs["NORMAL"] = w.add_vec3_f32(bv_n)
                 if bone_palette is not None and color_idx_per_vert is not None:
                     bv_color = bone_palette[color_idx_per_vert].astype(np.float32)
-                    bv_attrs["COLOR_0"] = w.add_vec3_f32(bv_color)
+                    bv_attrs["COLOR_0"] = w.add_vec3_f32(srgb_to_linear(bv_color))
                 bv_primitive = {
                     "attributes": bv_attrs,
                     "indices": bv_idx_acc,

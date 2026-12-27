@@ -11,7 +11,7 @@ import kornia
 import comfy.utils
 import comfy.model_management
 from comfy.ldm.seedvr.color_fix import wavelet_reconstruction
-from comfy_extras.nodes_latent import reshape_latent_to
+from comfy_extras.nodes_latent import cat_noise_masks, latent_noise_mask, reshape_latent_to
 import node_helpers
 from comfy_api.latest import ComfyExtension, io
 from nodes import MAX_RESOLUTION
@@ -78,6 +78,14 @@ def gaussian_kernel(kernel_size: int, sigma: float, device=None, dtype=torch.flo
     g = torch.exp(-(d * d) / (2.0 * sigma * sigma))
     return (g / g.sum()).to(dtype)
 
+def gaussian_blur(image: torch.Tensor, radius: int, sigma: float) -> torch.Tensor:
+    """Blur [b, c, h, w] with gaussian_kernel, split into a row pass and a column pass."""
+    kernel = gaussian_kernel(radius * 2 + 1, sigma, device=image.device).sum(dim=0).repeat(image.shape[1], 1, 1, 1)
+    pad_mode = 'reflect' if radius < min(image.shape[-2:]) else 'replicate'
+    image = F.pad(image, (radius,) * 4, pad_mode)
+    image = F.conv2d(image, kernel, groups=image.shape[1])
+    return F.conv2d(image, kernel.movedim(-1, -2), groups=image.shape[1])
+
 class Blur(io.ComfyNode):
     @classmethod
     def define_schema(cls):
@@ -106,15 +114,9 @@ class Blur(io.ComfyNode):
         out = torch.empty_like(image, device=comfy.model_management.intermediate_device())
         image = init_image_mask_input(image, is_type_image)
         device = comfy.model_management.get_torch_device()
-        channels = image.shape[1]
 
-        kernel_size = blur_radius * 2 + 1
-        kernel = gaussian_kernel(kernel_size, sigma, device=device, dtype=image.dtype).repeat(channels, 1, 1).unsqueeze(1)
-
-        pad_mode = 'reflect' if blur_radius < min(image.shape[-2:]) else 'replicate'
         for i in range(image.shape[0]):
-            padded_image = F.pad(image[i:i + 1].to(device), (blur_radius,blur_radius,blur_radius,blur_radius), pad_mode)
-            blurred = F.conv2d(padded_image, kernel, padding=kernel_size // 2, groups=channels)[:,:,blur_radius:-blur_radius, blur_radius:-blur_radius]
+            blurred = gaussian_blur(image[i:i + 1].to(device, torch.float32), blur_radius, sigma)
             out[i:i + 1] = finalize_image_mask_input(blurred, is_type_image)
 
         return io.NodeOutput(out)
@@ -218,19 +220,10 @@ class Sharpen(io.ComfyNode):
         out = torch.empty_like(image, device=comfy.model_management.intermediate_device())
         image = init_image_mask_input(image, is_type_image)
         device = comfy.model_management.get_torch_device()
-        channels = image.shape[1]
 
-        kernel_size = sharpen_radius * 2 + 1
-        kernel = gaussian_kernel(kernel_size, sigma, device=device, dtype=image.dtype) * -(alpha*10)
-        kernel = kernel.to(dtype=image.dtype)
-        center = kernel_size // 2
-        kernel[center, center] = kernel[center, center] - kernel.sum() + 1.0
-        kernel = kernel.repeat(channels, 1, 1).unsqueeze(1)
-
-        pad_mode = 'reflect' if sharpen_radius < min(image.shape[-2:]) else 'replicate'
         for i in range(image.shape[0]):
-            padded_image = F.pad(image[i:i + 1].to(device), (sharpen_radius,) * 4, pad_mode)
-            sharpened = F.conv2d(padded_image, kernel, padding=center, groups=channels)[:,:,sharpen_radius:-sharpen_radius, sharpen_radius:-sharpen_radius]
+            frame = image[i:i + 1].to(device, torch.float32)
+            sharpened = frame + (frame - gaussian_blur(frame, sharpen_radius, sigma)) * (alpha * 10)
             out[i:i + 1] = finalize_image_mask_input(sharpened, is_type_image).clamp_(0, 1)
 
         return io.NodeOutput(out)
@@ -599,6 +592,8 @@ def batch_latents(latents: list[dict[str, torch.Tensor]]) -> dict[str, torch.Ten
         # next, deal with batch_index
         samples_out["batch_index"].extend(latent.get("batch_index", [x for x in range(0, latent["samples"].shape[0])]))
     samples_out["samples"] = torch.cat(tensors, dim=0)
+    if any("noise_mask" in latent for latent in latents):
+        samples_out["noise_mask"] = cat_noise_masks([reshape_latent_to((1, 1) + first_samples.shape[2:], latent_noise_mask(latent), repeat_batch=False) for latent in latents], 0)
     return samples_out
 
 class BatchImagesNode(io.ComfyNode):

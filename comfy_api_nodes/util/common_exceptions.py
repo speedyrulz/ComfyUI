@@ -1,3 +1,6 @@
+from comfy.model_management import InterruptProcessingException
+
+
 class NetworkError(Exception):
     """Base exception for network-related errors with diagnostic information."""
 
@@ -10,5 +13,5 @@ class ApiServerError(NetworkError):
     """Exception raised when the API server is unreachable but internet is working."""
 
 
-class ProcessingInterrupted(Exception):
+class ProcessingInterrupted(InterruptProcessingException):
     """Operation was interrupted by user/runtime via processing_interrupted()."""

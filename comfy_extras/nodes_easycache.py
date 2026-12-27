@@ -28,7 +28,7 @@ def easycache_forward_wrapper(executor, *args, **kwargs):
     easycache: EasyCacheHolder = transformer_options["easycache"]
     x, ax = _extract_tensor(args[0], easycache.output_channels)
     sigmas = transformer_options["sigmas"]
-    uuids = transformer_options["uuids"]
+    uuids = easycache.pass_keys(transformer_options)
     if sigmas is not None and easycache.is_past_end_timestep(sigmas):
         return executor(*args, **kwargs)
     # prepare next x_prev
@@ -37,7 +37,9 @@ def easycache_forward_wrapper(executor, *args, **kwargs):
     input_change = None
     do_easycache = easycache.should_do_easycache(sigmas)
     if do_easycache:
-        easycache.check_metadata(x)
+        # context windows and areas differ in size, only the first cond's input is compared with a stored one
+        if easycache.initial_step or has_first_cond_uuid:
+            easycache.check_metadata(x)
         # if there isn't a cache diff for current conds, we cannot skip this step
         can_apply_cache_diff = easycache.can_apply_cache_diff(uuids)
         # if first cond marked this step for skipping, skip it and use appropriate cached values
@@ -107,6 +109,7 @@ def lazycache_predict_noise_wrapper(executor, *args, **kwargs):
     timestep: float = args[1]
     model_options: dict[str] = args[2]
     easycache: LazyCacheHolder = model_options["transformer_options"]["easycache"]
+    easycache.total_steps += 1
     if easycache.is_past_end_timestep(timestep):
         return executor(*args, **kwargs)
     x: torch.Tensor = args[0][:, :easycache.output_channels]
@@ -157,11 +160,22 @@ def lazycache_predict_noise_wrapper(executor, *args, **kwargs):
     return output
 
 def easycache_calc_cond_batch_wrapper(executor, *args, **kwargs):
+    # no longer used here, kept for custom nodes that register the EasyCache wrappers themselves
     model_options = args[-1]
     easycache: EasyCacheHolder = model_options["transformer_options"]["easycache"]
-    easycache.skip_current_step = False
+    easycache.begin_step()
+    return executor(*args, **kwargs)
+
+def easycache_predict_noise_wrapper(executor, *args, **kwargs):
+    easycache: EasyCacheHolder = executor.class_obj.model_options["transformer_options"]["easycache"]
+    easycache.begin_step()
     # TODO: check if first_cond_uuid is active at this timestep; otherwise, EasyCache needs to be partially reset
     return executor(*args, **kwargs)
+
+def easycache_sampler_wrapper(executor, guider, *args, **kwargs):
+    # once per sampler run, sequential context windows make one for each window
+    guider.model_options["transformer_options"]["easycache"].reset()
+    return executor(guider, *args, **kwargs)
 
 def easycache_sample_wrapper(executor, *args, **kwargs):
     """
@@ -172,8 +186,10 @@ def easycache_sample_wrapper(executor, *args, **kwargs):
         orig_model_options = guider.model_options
         guider.model_options = comfy.model_patcher.create_model_options_clone(orig_model_options)
         # clone and prepare timesteps
-        guider.model_options["transformer_options"]["easycache"] = guider.model_options["transformer_options"]["easycache"].clone().prepare_timesteps(guider.model_patcher.model.model_sampling)
+        guider.model_options["transformer_options"]["easycache"] = guider.model_options["transformer_options"]["easycache"].clone().prepare_timesteps(guider.model_patcher.get_model_object("model_sampling"))
         easycache: Union[EasyCacheHolder, LazyCacheHolder] = guider.model_options['transformer_options']['easycache']
+        # added here to run inside the context window wrapper, like the ForecastCache one
+        comfy.patcher_extension.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.SAMPLER_SAMPLE, "easycache", easycache_sampler_wrapper, guider.model_options, is_model_options=True)
         logging.info(f"{easycache.name} enabled - threshold: {easycache.reuse_threshold}, start_percent: {easycache.start_percent}, end_percent: {easycache.end_percent}")
         return executor(*args, **kwargs)
     finally:
@@ -183,7 +199,7 @@ def easycache_sample_wrapper(executor, *args, **kwargs):
         if easycache.verbose:
             logging.info(f"{easycache.name} [verbose] - output_change_rates {len(output_change_rates)}: {output_change_rates}")
             logging.info(f"{easycache.name} [verbose] - approx_output_change_rates {len(approx_output_change_rates)}: {approx_output_change_rates}")
-        total_steps = len(args[3])-1
+        total_steps = easycache.total_steps
         # catch division by zero for log statement; sucks to crash after all sampling is done
         try:
             speedup = total_steps/(total_steps-easycache.total_steps_skipped)
@@ -192,6 +208,13 @@ def easycache_sample_wrapper(executor, *args, **kwargs):
         logging.info(f"{easycache.name} - skipped {easycache.total_steps_skipped}/{total_steps} steps ({speedup:.2f}x speedup).")
         easycache.reset()
         guider.model_options = orig_model_options
+
+
+def remove_easycache(model):
+    # EasyCache and LazyCache share transformer_options["easycache"], so the last node replaces an earlier one
+    for wrapper_type in model.wrappers:
+        model.remove_wrappers_with_key(wrapper_type, "easycache")
+        model.remove_wrappers_with_key(wrapper_type, "lazycache")
 
 
 class EasyCacheHolder:
@@ -216,10 +239,14 @@ class EasyCacheHolder:
         self.x_prev_subsampled: torch.Tensor = None
         self.output_prev_subsampled: torch.Tensor = None
         self.output_prev_norm: torch.Tensor = None
-        self.uuid_cache_diffs: dict[UUID, torch.Tensor] = {}
-        self.uuid_cache_diffs_audio: dict[UUID, torch.Tensor] = {}
+        # keyed by (uuid, context window, pass), as in ForecastCacheHolder
+        self.uuid_cache_diffs: dict[tuple, torch.Tensor] = {}
+        self.uuid_cache_diffs_audio: dict[tuple, torch.Tensor] = {}
+        self.passes = {}
         self.output_change_rates = []
         self.approx_output_change_rates = []
+        # model evaluations, some samplers make more than one per sigma
+        self.total_steps = 0
         self.total_steps_skipped = 0
         # how to deal with mismatched dims
         self.allow_mismatch = True
@@ -262,6 +289,25 @@ class EasyCacheHolder:
         if clone:
             return to_return.clone()
         return to_return
+
+    def pass_keys(self, transformer_options: dict[str]) -> list[tuple]:
+        window = transformer_options.get("context_window")
+        window = None if window is None else tuple(window.index_list)
+        keys = []
+        for uuid in transformer_options["uuids"]:
+            # guidance passes (SLG, PAG, SAG) run a cond again within the same model evaluation
+            n = self.passes.get((uuid, window), 0)
+            self.passes[(uuid, window)] = n + 1
+            keys.append((uuid, window, n))
+        return keys
+
+    def begin_step(self):
+        self.total_steps += 1
+        self.skip_current_step = False
+        # keys missing from the last model evaluation (shifting context windows, dropped conds) are not reused again
+        self.uuid_cache_diffs = {k: d for k, d in self.uuid_cache_diffs.items() if k[2] < self.passes.get(k[:2], 0)}
+        self.uuid_cache_diffs_audio = {k: d for k, d in self.uuid_cache_diffs_audio.items() if k in self.uuid_cache_diffs}
+        self.passes = {}
 
     def can_apply_cache_diff(self, uuids: list[UUID]) -> bool:
         return all(uuid in self.uuid_cache_diffs for uuid in uuids)
@@ -331,6 +377,7 @@ class EasyCacheHolder:
             return True
         logging.warn(f"{self.name} - Tensor shape, dtype or device changed, resetting state")
         self.reset()
+        self.state_metadata = metadata
         return False
 
     def reset(self):
@@ -350,7 +397,6 @@ class EasyCacheHolder:
         self.uuid_cache_diffs = {}
         del self.uuid_cache_diffs_audio
         self.uuid_cache_diffs_audio = {}
-        self.total_steps_skipped = 0
         self.state_metadata = None
         return self
 
@@ -382,9 +428,10 @@ class EasyCacheNode(io.ComfyNode):
     @classmethod
     def execute(cls, model: io.Model.Type, reuse_threshold: float, start_percent: float, end_percent: float, verbose: bool) -> io.NodeOutput:
         model = model.clone()
+        remove_easycache(model)
         model.model_options["transformer_options"]["easycache"] = EasyCacheHolder(reuse_threshold, start_percent, end_percent, subsample_factor=8, offload_cache_diff=False, verbose=verbose, output_channels=model.model.latent_format.latent_channels)
         model.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.OUTER_SAMPLE, "easycache", easycache_sample_wrapper)
-        model.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.CALC_COND_BATCH, "easycache", easycache_calc_cond_batch_wrapper)
+        model.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.PREDICT_NOISE, "easycache", easycache_predict_noise_wrapper)
         model.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, "easycache", easycache_forward_wrapper)
         return io.NodeOutput(model)
 
@@ -412,6 +459,8 @@ class LazyCacheHolder:
         self.cache_diff: torch.Tensor = None
         self.output_change_rates = []
         self.approx_output_change_rates = []
+        # model evaluations, some samplers make more than one per sigma
+        self.total_steps = 0
         self.total_steps_skipped = 0
         self.state_metadata = None
         self.output_channels = output_channels
@@ -468,6 +517,7 @@ class LazyCacheHolder:
             return True
         logging.warn(f"{self.name} - Tensor shape, dtype or device changed, resetting state")
         self.reset()
+        self.state_metadata = metadata
         return False
 
     def reset(self):
@@ -484,7 +534,6 @@ class LazyCacheHolder:
         self.output_prev_subsampled = None
         del self.output_prev_norm
         self.output_prev_norm = None
-        self.total_steps_skipped = 0
         self.state_metadata = None
         return self
 
@@ -515,6 +564,7 @@ class LazyCacheNode(io.ComfyNode):
     @classmethod
     def execute(cls, model: io.Model.Type, reuse_threshold: float, start_percent: float, end_percent: float, verbose: bool) -> io.NodeOutput:
         model = model.clone()
+        remove_easycache(model)
         model.model_options["transformer_options"]["easycache"] = LazyCacheHolder(reuse_threshold, start_percent, end_percent, subsample_factor=8, offload_cache_diff=False, verbose=verbose, output_channels=model.model.latent_format.latent_channels)
         model.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.OUTER_SAMPLE, "lazycache", easycache_sample_wrapper)
         model.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.PREDICT_NOISE, "lazycache", lazycache_predict_noise_wrapper)
@@ -631,8 +681,9 @@ class ForecastCacheHolder:
         return self.decided[i]
 
     def update_rate(self, keys):
-        if self.ref_key is None:
+        if self.ref_key not in self.history:  # not picked yet, or its cond is gone (timestep range)
             self.ref_key = keys[0]
+            self.rate = None
         hist = self.history.get(self.ref_key, [])
         if self.ref_key in keys and len(hist) >= 2:
             (_, d1, x1), (_, d2, x2) = hist[-2:]

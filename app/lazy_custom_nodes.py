@@ -6,6 +6,7 @@ Packs that patch ComfyUI or otherwise have to run at startup are detected and al
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import functools
 import hashlib
@@ -32,7 +33,7 @@ from app import governance
 from comfy.cli_args import args
 
 SLOW_SECONDS = 0.5
-CACHE_FORMAT = 1
+CACHE_FORMAT = 2
 IMPORT_FAILED = "failed to import"
 FINGERPRINT_EXTENSIONS = (".py", ".pyd", ".so", ".toml", ".json", ".yaml", ".yml", ".ini", ".cfg")
 FINGERPRINT_SKIPPED_DIRS = {".git", "__pycache__", "node_modules"}
@@ -179,8 +180,26 @@ def hook_counts(prompt_server):
         "adds app middlewares or signals": sum(map(len, (app.middlewares, app.on_startup, app.on_shutdown, app.on_cleanup,
                                                          app.on_response_prepare, app.cleanup_ctx))),
         "adds routes to app.router": len(app.router.routes()),
-        "starts background work": threading.active_count() + len(asyncio.all_tasks()),
+        "starts background work": len(asyncio.all_tasks()),
     }
+
+
+@contextlib.contextmanager
+def record_threads(started):
+    """Notes the threads that the main thread starts and those that these start: threads of other packs come and go at any time."""
+    original = threading.Thread.start
+
+    def start(thread):
+        if threading.current_thread() in (threading.main_thread(), *started):
+            started.append(thread)
+        original(thread)
+
+    threading.Thread.start = start
+    try:
+        yield
+    finally:
+        if threading.Thread.start is start:  # some libraries wrap it for good
+            threading.Thread.start = original
 
 
 class StartupState:
@@ -232,6 +251,7 @@ class LazyCustomNodes:
         self.nodes = {}  # node type -> module path of the deferred pack that provides it
         self.provided = {}  # the same for every pack deferred at startup, loaded since or not
         self.pending = {}  # module paths of deferred packs, in load order
+        self.started_threads = []  # by the pack that is imported at startup
         self.loading = set()
         self.failed = set()
         self.infos = {}  # node type -> its recorded /object_info entry
@@ -318,6 +338,11 @@ class LazyCustomNodes:
             # it may need a deferred pack: try again with all of them loaded, without what the first try registered
             del routes._items[route_count:]
             del handlers[handler_count:]
+            # its submodules have to run again too, as they can hold its routes. Compiled ones can refuse a second import.
+            prefix = module_path.replace(".", "_x_") + "."
+            for name, module in list(sys.modules.items()):
+                if name.startswith(prefix) and (getattr(module, "__file__", None) or "").endswith(".py"):
+                    del sys.modules[name]
             deferred = list(self.pending)
             await self.load_packs(deferred)
             success = await nodes.load_custom_node(module_path, ignore, module_parent="custom_nodes")
@@ -342,7 +367,7 @@ class LazyCustomNodes:
         return success
 
     def has_recorded_names(self, record):
-        return record is None or all(dict.__contains__(nodes.NODE_CLASS_MAPPINGS, name) for name in record["names"])
+        return record is None or all(dict.__contains__(nodes.NODE_CLASS_MAPPINGS, name) for name in record["names"] if name not in self.disabled)
 
     def matches_record(self, module_path, record):
         return self.has_recorded_names(record) and registered_names(module_path) <= set(record["names"])
@@ -387,6 +412,8 @@ class LazyCustomNodes:
         for reason, count in hook_counts(self.prompt_server).items():
             if count > before.hooks[reason]:
                 return reason
+        if any(thread.is_alive() for thread in self.started_threads):
+            return "starts background work"
         if any(not isinstance(route, web.RouteDef) or route.kwargs for route in routes):
             return "adds static or custom routes"
         for key, value in vars(self.prompt_server).items():
@@ -399,7 +426,7 @@ class LazyCustomNodes:
         return find_patch(before.attributes)
 
     def finish_startup(self):
-        self.records = {path: record for path, record in self.records.items() if os.path.exists(path)}
+        self.records = {path: record for path, record in self.records.items() if os.path.lexists(path)}
         if self.pending:
             logging.info("Custom node packs that load when first used: {}".format(", ".join(map(os.path.basename, self.pending))))
         self.save()
@@ -465,9 +492,19 @@ class LazyCustomNodes:
             logging.warning(refusal)
             self.failed.add(module_path)
             return
+        record = self.records[module_path]
+        unchanged = record["fingerprint"] == fingerprint(module_path)
+        folders = {folder: copy.deepcopy(folder_paths.folder_names_and_paths[folder]) for folder in record["model_folders"]}
         time_before = time.perf_counter()
         # names that another pack registered stay that pack's
         success = await nodes.load_custom_node(module_path, set(nodes.NODE_CLASS_MAPPINGS), module_parent="custom_nodes")
+        if unchanged:
+            record["fingerprint"] = fingerprint(module_path)  # packs can write files while they are imported
+        for folder, (paths, extensions) in folders.items():
+            # the pack may have created its model folder again, without what other packs added to it since startup
+            entry = folder_paths.folder_names_and_paths[folder]
+            if not (set(paths) <= set(entry[0]) and set(extensions) <= set(entry[1])):
+                folder_paths.folder_names_and_paths[folder] = (list(dict.fromkeys([*paths, *entry[0]])), {*extensions, *entry[1]})
         comfy.model_management.set_cudnn_benchmark()
         hook_breaker_ac10a0.restore_functions()
         if not success:
@@ -475,7 +512,6 @@ class LazyCustomNodes:
             return
         logging.info("Loaded {} in {:.1f} seconds".format(name, time.perf_counter() - time_before))
 
-        record = self.records[module_path]
         recorded = {tuple(route) for route in record["routes"]}
         handlers = self.handlers[module_path] = {}
         added = list(routes)[route_count:]
@@ -538,7 +574,9 @@ def defer(module_path):
 async def load_at_startup(module_path, ignore):
     if _lazy is None:
         return await nodes.load_custom_node(module_path, ignore, module_parent="custom_nodes")
-    return await _lazy.load_at_startup(module_path, ignore)
+    _lazy.started_threads = []
+    with record_threads(_lazy.started_threads):
+        return await _lazy.load_at_startup(module_path, ignore)
 
 
 def finish_startup():

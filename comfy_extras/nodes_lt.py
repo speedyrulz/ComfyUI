@@ -154,11 +154,12 @@ class LTXVImgToVideoInplace(io.ComfyNode):
             return (latent,)
 
         samples = latent["samples"].clone()
-        _, height_scale_factor, width_scale_factor = video_vae_downscale_factors(vae)
+        time_scale_factor, height_scale_factor, width_scale_factor = video_vae_downscale_factors(vae)
 
-        _, _, _, latent_height, latent_width = samples.shape
+        _, _, latent_frames, latent_height, latent_width = samples.shape
         width = latent_width * width_scale_factor
         height = latent_height * height_scale_factor
+        image = image[:(latent_frames - 1) * time_scale_factor + 1]
 
         if image.shape[1] != height or image.shape[2] != width:
             pixels = comfy.utils.common_upscale(image.movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
@@ -413,6 +414,8 @@ class LTXVAddGuide(io.ComfyNode):
         if latent_image.shape[1] > guiding_latent.shape[1]:
             pad_len = latent_image.shape[1] - guiding_latent.shape[1]
             guiding_latent = torch.nn.functional.pad(guiding_latent, pad=(0, 0, 0, 0, 0, 0, 0, pad_len), value=0)
+        guiding_latent = comfy.utils.repeat_to_batch_size(guiding_latent, latent_image.shape[0])
+        mask = comfy.utils.repeat_to_batch_size(mask, noise_mask.shape[0])
         latent_image = torch.cat([latent_image, guiding_latent], dim=2)
         noise_mask = torch.cat([noise_mask, mask], dim=2)
         return positive, negative, latent_image, noise_mask
@@ -803,7 +806,7 @@ class LTXVScheduler(io.ComfyNode):
         else:
             tokens = math.prod(latent["samples"].shape[2:])
 
-        sigmas = torch.linspace(1.0, 0.0, steps + 1)
+        timesteps = torch.linspace(1.0, 0.0, steps + 1)
 
         x1 = 1024
         x2 = 4096
@@ -813,16 +816,17 @@ class LTXVScheduler(io.ComfyNode):
 
         power = 1
         sigmas = torch.where(
-            sigmas != 0,
-            math.exp(sigma_shift) / (math.exp(sigma_shift) + (1 / sigmas - 1) ** power),
+            timesteps != 0,
+            math.exp(sigma_shift) / (math.exp(sigma_shift) + (1 / timesteps - 1) ** power),
             0,
         )
 
         # Stretch sigmas so that its final value matches the given terminal value.
         if stretch and steps > 1:
-            non_zero_mask = sigmas != 0
-            non_zero_sigmas = sigmas[non_zero_mask]
-            one_minus_z = 1.0 - non_zero_sigmas
+            non_zero_mask = timesteps != 0
+            # 1 - sigma times exp(sigma_shift), which cancels below. Subtracting from 1 loses all precision at large shifts
+            odds = (1 / timesteps[non_zero_mask] - 1) ** power
+            one_minus_z = odds / (1.0 + odds * math.exp(-sigma_shift))
             scale_factor = one_minus_z[-1] / (1.0 - terminal)
             stretched = 1.0 - (one_minus_z / scale_factor)
             sigmas[non_zero_mask] = stretched

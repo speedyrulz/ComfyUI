@@ -20,6 +20,7 @@ from comfy_api_nodes.util import (
     router_op,
     upload_image_to_comfyapi,
     upload_video_to_comfyapi,
+    validate_single_images,
     validate_string,
 )
 
@@ -59,6 +60,7 @@ async def _luma2_upload_image_refs(
 ) -> list[Luma2ImageRef] | None:
     if not refs:
         return None
+    validate_single_images(refs)
     out: list[Luma2ImageRef] = []
     for key in refs:
         url = await upload_image_to_comfyapi(cls, refs[key])

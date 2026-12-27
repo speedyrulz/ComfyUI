@@ -330,4 +330,4 @@ class LatentSeqMMFlowModel(nn.Module):
         h_x = torch.addcmul(shift, h_x, scale)
         h_cam = torch.addcmul(shift, h_cam, scale)
 
-        return self.out_layer(h_x), self.cam_out_layer(h_cam)
+        return [self.out_layer(h_x), self.cam_out_layer(h_cam)]

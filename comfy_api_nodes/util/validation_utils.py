@@ -156,6 +156,16 @@ def get_number_of_images(images):
     return len(images)
 
 
+def validate_single_images(images: dict) -> None:
+    """Reject batches in the named inputs of `images` when each input stands for one image."""
+    for name, image in images.items():
+        if image is not None and get_number_of_images(image) != 1:
+            raise ValueError(
+                f"Input '{name}' takes one image, got a batch of {get_number_of_images(image)}. "
+                "Connect each image to its own input."
+            )
+
+
 def validate_audio_duration(
     audio: Input.Audio,
     min_duration: float | None = None,

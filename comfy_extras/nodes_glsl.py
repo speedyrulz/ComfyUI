@@ -619,11 +619,6 @@ def _render_shader_batch(
                 gl.glReadPixels(0, 0, width, height, gl.GL_RGBA, gl.GL_FLOAT, buf)
                 batch_outputs.append(buf[::-1, :, :].copy())
 
-            # Pad with black images for unused outputs
-            black_img = np.zeros((height, width, 4), dtype=np.float32)
-            for _ in range(num_outputs, MAX_OUTPUTS):
-                batch_outputs.append(black_img)
-
             all_batch_outputs.append(batch_outputs)
 
         elapsed = (time.perf_counter() - start_time) * 1000
@@ -784,7 +779,7 @@ class GLSLShader(io.ComfyNode):
         # Prepare batches
         image_batches = []
         for batch_idx in range(batch_size):
-            batch_images = [img_tensor[min(batch_idx, len(img_tensor) - 1)].cpu().numpy().astype(np.float32) for img_tensor in image_list]
+            batch_images = [img_tensor[min(batch_idx, len(img_tensor) - 1)].cpu().numpy().astype(np.float32, copy=False) for img_tensor in image_list]
             image_batches.append(batch_images)
 
         all_batch_outputs = _render_shader_batch(
@@ -804,7 +799,9 @@ class GLSLShader(io.ComfyNode):
             for i, out_img in enumerate(batch_outputs):
                 all_outputs[i].append(torch.from_numpy(out_img))
 
-        output_tensors = [torch.stack(all_outputs[i], dim=0) for i in range(MAX_OUTPUTS)]
+        # Unused outputs are black, without memory for every frame
+        black = torch.zeros((1, out_height, out_width, 4)).expand(batch_size, -1, -1, -1)
+        output_tensors = [torch.stack(out, dim=0) if out else black for out in all_outputs]
         return io.NodeOutput(
             *output_tensors,
             ui=cls._build_ui_output(image_list, output_tensors[0]),

@@ -10,7 +10,6 @@ from comfy_api_nodes.util import (
     download_url_to_video_output,
     router_op,
     upload_video_to_comfyapi,
-    validate_container_format_is_mp4,
     validate_video_duration,
     upload_images_to_comfyapi,
     get_number_of_images,
@@ -61,7 +60,6 @@ class WavespeedFlashVSRNode(IO.ComfyNode):
         video: Input.Video,
         target_resolution: str,
     ) -> IO.NodeOutput:
-        validate_container_format_is_mp4(video)
         validate_video_duration(video, min_duration=5, max_duration=60 * 10)
         response = await router_op(
             cls,

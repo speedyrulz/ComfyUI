@@ -297,6 +297,8 @@ class ControlNet(ControlBase):
                 self.cond_hint = torch.cat([self.cond_hint] + to_concat, dim=1)
 
             self.cond_hint = self.cond_hint.to(device=x_noisy.device, dtype=dtype)
+            # also when the batch sizes match: the images belong to the latents, not to the cond passes
+            self.cond_hint = broadcast_image_to(self.cond_hint, x_noisy.shape[0], batched_number)
         if x_noisy.shape[0] != self.cond_hint.shape[0]:
             self.cond_hint = broadcast_image_to(self.cond_hint, x_noisy.shape[0], batched_number)
 
@@ -456,12 +458,11 @@ class ControlLora(ControlNet):
         self.control_model = comfy.cldm.cldm.ControlNet(**controlnet_config)
         self.control_model.to(comfy.model_management.get_torch_device())
         diffusion_model = model.diffusion_model
-        sd = diffusion_model.state_dict()
 
-        for k in sd:
-            weight = sd[k]
+        for k in diffusion_model.state_dict():
             try:
-                comfy.utils.set_attr_param(self.control_model, k, weight)
+                # Not the state dict value: for a quantized layer that is the raw data without its scale.
+                comfy.utils.set_attr_param(self.control_model, k, comfy.utils.get_attr(diffusion_model, k))
             except:
                 pass
 
@@ -923,15 +924,16 @@ class T2IAdapter(ControlBase):
                 else:
                     return None
 
-        if self.cond_hint is None or x_noisy.shape[2] * self.compression_ratio != self.cond_hint.shape[2] or x_noisy.shape[3] * self.compression_ratio != self.cond_hint.shape[3]:
+        width, height = self.scale_image_to(x_noisy.shape[3] * self.compression_ratio, x_noisy.shape[2] * self.compression_ratio)
+        if self.cond_hint is None or height != self.cond_hint.shape[2] or width != self.cond_hint.shape[3]:
             if self.cond_hint is not None:
                 del self.cond_hint
             self.control_input = None
             self.cond_hint = None
-            width, height = self.scale_image_to(x_noisy.shape[3] * self.compression_ratio, x_noisy.shape[2] * self.compression_ratio)
             self.cond_hint = comfy.utils.common_upscale(self.cond_hint_original, width, height, self.upscale_algorithm, "center").float().to(self.device)
             if self.channels_in == 1 and self.cond_hint.shape[1] > 1:
                 self.cond_hint = torch.mean(self.cond_hint, 1, keepdim=True)
+            self.cond_hint = broadcast_image_to(self.cond_hint, x_noisy.shape[0], batched_number)
         if x_noisy.shape[0] != self.cond_hint.shape[0]:
             hint_batch = self.cond_hint.shape[0]
             self.cond_hint = broadcast_image_to(self.cond_hint, x_noisy.shape[0], batched_number)

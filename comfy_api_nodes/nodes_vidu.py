@@ -153,11 +153,11 @@ class ViduTextToVideoNode(IO.ComfyNode):
         cls,
         model: str,
         prompt: str,
-        duration: int,
-        seed: int,
-        aspect_ratio: str,
-        resolution: str,
-        movement_amplitude: str,
+        duration: int = 5,
+        seed: int = 0,
+        aspect_ratio: str = "16:9",
+        resolution: str = "1080p",
+        movement_amplitude: str = "auto",
     ) -> IO.NodeOutput:
         if not prompt:
             raise ValueError("The prompt field is required and cannot be empty.")
@@ -251,11 +251,11 @@ class ViduImageToVideoNode(IO.ComfyNode):
         cls,
         model: str,
         image: Input.Image,
-        prompt: str,
-        duration: int,
-        seed: int,
-        resolution: str,
-        movement_amplitude: str,
+        prompt: str = "",
+        duration: int = 5,
+        seed: int = 0,
+        resolution: str = "1080p",
+        movement_amplitude: str = "auto",
     ) -> IO.NodeOutput:
         if get_number_of_images(image) > 1:
             raise ValueError("Only one input image is allowed.")
@@ -360,11 +360,11 @@ class ViduReferenceVideoNode(IO.ComfyNode):
         model: str,
         images: Input.Image,
         prompt: str,
-        duration: int,
-        seed: int,
-        aspect_ratio: str,
-        resolution: str,
-        movement_amplitude: str,
+        duration: int = 5,
+        seed: int = 0,
+        aspect_ratio: str = "16:9",
+        resolution: str = "1080p",
+        movement_amplitude: str = "auto",
     ) -> IO.NodeOutput:
         if not prompt:
             raise ValueError("The prompt field is required and cannot be empty.")
@@ -474,11 +474,11 @@ class ViduStartEndToVideoNode(IO.ComfyNode):
         model: str,
         first_frame: Input.Image,
         end_frame: Input.Image,
-        prompt: str,
-        duration: int,
-        seed: int,
-        resolution: str,
-        movement_amplitude: str,
+        prompt: str = "",
+        duration: int = 5,
+        seed: int = 0,
+        resolution: str = "1080p",
+        movement_amplitude: str = "auto",
     ) -> IO.NodeOutput:
         validate_images_aspect_ratio_closeness(first_frame, end_frame, min_rel=0.8, max_rel=1.25, strict=False)
         payload = TaskCreationRequest(

@@ -195,7 +195,8 @@ def occupied_pixel_frames(latent, temporal_scale: int, num_frames: int, video_la
     """Pixel frames that already hold an in-place image keyframe.
 
     Prefers ``noise_mask`` (0 means frozen / guided). Falls back to
-    non-zero latent frames when no mask is present. Each occupied latent
+    non-zero latent frames when no mask is present, unless all of them are:
+    that is a finished video, not images in an empty latent. Each occupied latent
     index maps to its representative pixel: 0, ``t * scale``, or last frame.
 
     ``video_latent_frames`` limits the scan to the video portion of T so
@@ -229,7 +230,7 @@ def occupied_pixel_frames(latent, temporal_scale: int, num_frames: int, video_la
     for index in range(scan_frames):
         if torch.any(samples[:, :, index : index + 1] != 0):
             add_latent_index(index)
-    return taken
+    return taken if len(taken) < scan_frames else set()
 
 
 def nearest_latent_index(pixel_frame: int, temporal_scale: int, num_latent_frames: int) -> int:

@@ -290,7 +290,8 @@ class Ideogram46(Flux2):
 
 class TripoSplat(LatentFormat):
     # Sequence latent (B, 8192, 16) the camera token rides alongside as a second nested latent
-    latent_channels = 16
+    # size of dim 1, the tokens, so per-stream slices keep both streams whole
+    latent_channels = 8192
 
     def process_in(self, latent):
         return latent

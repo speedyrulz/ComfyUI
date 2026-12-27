@@ -319,7 +319,10 @@ class KVCacheModel(nn.Module):
         return [cache.checkpoint_state() for cache in self.caches + self.extra_caches]
 
     def restore_state(self, state):
-        for cache, saved in zip(self.caches + self.extra_caches, state, strict=True):
+        # The mtp mode can change between turns: a saved draft cache is dropped when unused, a missing one starts empty.
+        if len(state) - len(self.caches) not in (0, 1):
+            raise ValueError(f"The model state holds {len(state)} layer caches but this model has {len(self.caches)}")
+        for cache, saved in zip(self.caches + self.extra_caches, state):
             cache.restore_state(saved)
 
     def set_verification_tree(self, tree):
@@ -1426,6 +1429,8 @@ class BaseGenerate:
         device = embeds.device
 
         if stop_tokens is None:
+            if not hasattr(self.model.config, "stop_tokens"):  # Qwen2.5-VL 7B
+                raise ValueError("This text encoder cannot generate text, use a language model such as Qwen3.5 or Gemma")
             stop_tokens = self.model.config.stop_tokens
 
         if execution_dtype is None:

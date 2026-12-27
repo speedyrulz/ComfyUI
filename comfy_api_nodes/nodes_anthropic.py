@@ -319,7 +319,10 @@ class ClaudeNode(IO.ComfyNode):
                 "Claude declined to answer this request for safety reasons. "
                 "Rephrase the prompt or try a different model."
             )
-        return IO.NodeOutput(_get_text_from_response(response) or "Empty response from Claude model.")
+        text = _get_text_from_response(response)
+        if not text and response.stop_reason == "max_tokens":
+            raise ValueError("The response ran out of tokens before the answer was written. Increase max_tokens.")
+        return IO.NodeOutput(text or "Empty response from Claude model.")
 
 
 class AnthropicExtension(ComfyExtension):

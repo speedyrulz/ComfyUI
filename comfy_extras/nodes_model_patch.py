@@ -452,6 +452,12 @@ def in_sigma_range(transformer_options, sigma_range):
     return sigma_range[1] <= sigma <= sigma_range[0]
 
 
+def repeat_control_batch(control, batch_size, transformer_options):
+    # the batch holds every latent once per cond, each cond starts over at the first control image
+    control = comfy.utils.repeat_to_batch_size(control, max(batch_size // len(transformer_options.get("cond_or_uncond", [0])), 1))
+    return comfy.utils.repeat_to_batch_size(control, batch_size)
+
+
 class DiffSynthCnetPatch:
     def __init__(self, model_patch, vae, image, strength, mask=None, sigma_range=(float("inf"), 0.0)):
         self.model_patch = model_patch
@@ -489,7 +495,10 @@ class DiffSynthCnetPatch:
             self.encoded_image_size = (image_scaled.shape[-2], image_scaled.shape[-1])
             comfy.model_management.load_models_gpu(loaded_models)
 
-        img[:, :self.encoded_image.shape[1]] += (self.model_patch.model.control_block(img[:, :self.encoded_image.shape[1]], self.encoded_image.to(img.dtype), block_index) * self.strength)
+        encoded_image = self.encoded_image.to(img.dtype)
+        if encoded_image.shape[0] > 1:
+            encoded_image = repeat_control_batch(encoded_image, img.shape[0], kwargs["transformer_options"])
+        img[:, :encoded_image.shape[1]] += (self.model_patch.model.control_block(img[:, :encoded_image.shape[1]], encoded_image, block_index) * self.strength)
         kwargs['img'] = img
         return kwargs
 
@@ -595,10 +604,13 @@ class ZImageControlPatch:
             return kwargs
 
         if self.temp_data is None or self.temp_data[0] > cnet_index:
+            encoded_image = self.encoded_image.to(img.dtype)
+            if encoded_image.shape[0] > 1:
+                encoded_image = repeat_control_batch(encoded_image, img.shape[0], kwargs["transformer_options"])
             if block_type == "noise_refiner":
-                self.temp_data = (-3, (None, self.model_patch.model(txt, self.encoded_image.to(img.dtype), pe, vec)))
+                self.temp_data = (-3, (None, self.model_patch.model(txt, encoded_image, pe, vec)))
             else:
-                self.temp_data = (-1, (None, self.model_patch.model(txt, self.encoded_image.to(img.dtype), pe, vec)))
+                self.temp_data = (-1, (None, self.model_patch.model(txt, encoded_image, pe, vec)))
 
         if block_type == "noise_refiner":
             next_layer = self.temp_data[0] + 1
@@ -859,7 +871,7 @@ class WanUni3CCnetPatch:
         comfy.model_management.load_models_gpu(loaded_models)
         return self.latent_format.process_in(render_latent)
 
-    def build_controlnet_input(self, x, dtype, samples_per_cond):
+    def build_controlnet_input(self, x, dtype, samples_per_cond, window=None):
         # first 20 channels of the model input: noise latent + I2V mask (zero padded for T2V)
         hidden = x[:samples_per_cond, :20].to(dtype)
         if hidden.shape[1] < 20:
@@ -867,11 +879,21 @@ class WanUni3CCnetPatch:
             pad_shape[1] = 20 - hidden.shape[1]
             hidden = torch.cat([hidden, torch.zeros(pad_shape, dtype=hidden.dtype, device=hidden.device)], dim=1)
 
+        shape = list(hidden.shape[2:])
+        frames = slice(None)
+        if window is not None and window.dim == 2:
+            # encode for the full video, plus the frames the model appends to every window (Phantom references)
+            frames = window.get_tensor(torch.arange(window.total_frames), dim=0).tolist()
+            appended = shape[0] - len(frames)
+            frames += range(window.total_frames, window.total_frames + appended)
+            shape[0] = window.total_frames + appended
+
         render = self.prepared_render
-        if render is None or render.shape[2:] != hidden.shape[2:]:
-            render = self.encode_render_video(hidden.shape[2:])
+        if render is None or list(render.shape[2:]) != shape:
+            render = self.encode_render_video(shape)
         render = render.to(device=hidden.device, dtype=dtype)
         self.prepared_render = render
+        render = render[:, :, frames]
         if render.shape[0] != hidden.shape[0]:
             render = render.expand(hidden.shape[0], -1, -1, -1, -1)
         return torch.cat([hidden, render], dim=1)
@@ -900,7 +922,7 @@ class WanUni3CCnetPatch:
                 if temb.ndim == 3:
                     temb = temb[:, 0]
                 model = self.model_patch.model
-                controlnet_input = self.build_controlnet_input(x, img.dtype, samples_per_cond)
+                controlnet_input = self.build_controlnet_input(x, img.dtype, samples_per_cond, transformer_options.get("context_window"))
                 hidden, freqs = model.process_input(controlnet_input)
                 self.temp_data = (hidden, temb.to(img.dtype), freqs)
 

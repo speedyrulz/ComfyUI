@@ -1008,7 +1008,7 @@ def _render_view(tri, bvh, uv, faces, texture_hwc, eye, f, r, u, fov, H, W, ray_
                 else:                                              # face normal, oriented toward camera
                     nrm = torch.nn.functional.normalize(
                         torch.cross(tri[fh][:, 1] - tri[fh][:, 0], tri[fh][:, 2] - tri[fh][:, 0], dim=-1),
-                        dim=-1, eps=1e-6)
+                        dim=-1, eps=1e-20)
                     nrm = torch.where((nrm * -d[s:e][hit]).sum(-1, keepdim=True) < 0, -nrm, nrm)
                 local[hit] = (nrm @ render_normal.T * 0.5 + 0.5).clamp(0.0, 1.0)
             elif texture_hwc is not None and uv is not None:
@@ -1020,7 +1020,7 @@ def _render_view(tri, bvh, uv, faces, texture_hwc, eye, f, r, u, fov, H, W, ray_
                 # Neutral clay, headlight-shaded (|n·view|) so silhouette-plus-form reads, not a flat blob.
                 fn = torch.nn.functional.normalize(
                     torch.cross(tri[fh][:, 1] - tri[fh][:, 0], tri[fh][:, 2] - tri[fh][:, 0], dim=-1),
-                    dim=-1, eps=1e-6)
+                    dim=-1, eps=1e-20)
                 ndl = (fn * -d[s:e][hit]).sum(-1).abs().clamp(0.15, 1.0)
                 local[hit] = torch.tensor([0.72, 0.72, 0.72], device=dev) * ndl[:, None]
             img[s:e] = local
@@ -1031,16 +1031,22 @@ def _render_view(tri, bvh, uv, faces, texture_hwc, eye, f, r, u, fov, H, W, ray_
     return img.reshape(H, W, 3), hit_all.reshape(H, W), depth.reshape(H, W)
 
 
+def _position_groups(vertices_np):
+    """Group index per vertex; coincident positions (quantized to ~1e-5 of the bbox) share one."""
+    finite = np.isfinite(vertices_np)  # one NaN in the bbox would put every vertex in the same group
+    lo = vertices_np.min(0, where=finite, initial=np.inf)
+    hi = vertices_np.max(0, where=finite, initial=-np.inf)
+    inv_tol = 1.0 / (max(float((hi - lo).max()), 1e-9) * 1e-5)
+    q = np.round((vertices_np - lo) * inv_tol).astype(np.int64)
+    return np.unique(q, axis=0, return_inverse=True)[1]
+
+
 def _smooth_vertex_normals(vertices_np, faces_np, weld=True):
     """Area-weighted per-vertex normals (unit length), fully smooth, no vertex splitting."""
     tris = vertices_np[faces_np]                                  # (M, 3, 3)
     face_n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
     if weld and vertices_np.shape[0]:
-        # Group coincident positions (quantized to ~1e-5 of the bbox) into one shared normal.
-        lo = vertices_np.min(0)
-        inv_tol = 1.0 / (max(float((vertices_np.max(0) - lo).max()), 1e-9) * 1e-5)
-        q = np.round((vertices_np - lo) * inv_tol).astype(np.int64)
-        _, group = np.unique(q, axis=0, return_inverse=True)
+        group = _position_groups(vertices_np)  # coincident positions share one normal
         acc = np.zeros((int(group.max()) + 1, 3), dtype=np.float64)
         for k in range(3):
             np.add.at(acc, group[faces_np[:, k]], face_n)
@@ -1076,47 +1082,37 @@ def _compute_vertex_face_normals(vertices_np, faces_np, crease_angle=None):
     face_unit = face_n / np.where(areas > 1e-12, areas, 1.0)
     cos_thresh = math.cos(math.radians(crease_angle))
 
-    # Union faces that share an edge whose dihedral angle is below the crease
-    # threshold; each connected component becomes one smoothing group.
-    parent = list(range(M))
+    # Join faces that share an edge whose dihedral angle is below the crease
+    # threshold; each connected component becomes one smoothing group. Edges match by
+    # index, and by position so UV seams and unwelded (STL) meshes smooth too.
+    N = vertices_np.shape[0]
+    position = _position_groups(vertices_np)
+    joined = []
+    for ids in (faces_i, position[faces_i]):
+        edges = np.sort(ids[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+        key = edges[:, 0] * N + edges[:, 1]
+        order = np.argsort(key, kind="stable")
+        _, start, count = np.unique(key[order], return_index=True, return_counts=True)
+        start = start[count == 2]
+        pairs = np.stack([order[start] // 3, order[start + 1] // 3])
+        joined.append(pairs[:, (face_unit[pairs[0]] * face_unit[pairs[1]]).sum(axis=1) >= cos_thresh])
+    fa, fb = np.concatenate(joined, axis=1)
+    _, group = connected_components(csr_matrix((np.ones(fa.shape[0], dtype=bool), (fa, fb)), shape=(M, M)), directed=False)
 
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    edge_faces = {}
-    for fi in range(M):
-        a, b, c = int(faces_i[fi, 0]), int(faces_i[fi, 1]), int(faces_i[fi, 2])
-        for u, v in ((a, b), (b, c), (c, a)):
-            edge_faces.setdefault((u, v) if u < v else (v, u), []).append(fi)
-    for fl in edge_faces.values():
-        if len(fl) == 2 and float(np.dot(face_unit[fl[0]], face_unit[fl[1]])) >= cos_thresh:
-            ra, rb = find(fl[0]), find(fl[1])
-            if ra != rb:
-                parent[ra] = rb
-
-    # Emit one output vertex per (original vertex, smoothing group) pair.
-    new_index = {}
-    remap = []
-    out_faces = np.empty((M, 3), dtype=np.int64)
-    for fi in range(M):
-        g = find(fi)
-        for k in range(3):
-            ov = int(faces_i[fi, k])
-            key = (ov, g)
-            ni = new_index.get(key)
-            if ni is None:
-                ni = len(remap)
-                new_index[key] = ni
-                remap.append(ov)
-            out_faces[fi, k] = ni
-
-    remap = np.asarray(remap, dtype=np.int64)
-    normals = np.zeros((remap.shape[0], 3), dtype=np.float64)
+    # Emit one output vertex per (original vertex, smoothing group) pair, numbered in order of first use.
+    corner = faces_i.reshape(-1)
+    _, first, inverse = np.unique(corner * M + np.repeat(group, 3), return_index=True, return_inverse=True)
+    order = np.argsort(first)
+    rank = np.empty_like(order)
+    rank[order] = np.arange(order.shape[0])
+    out_faces = rank[inverse].reshape(M, 3)
+    remap = corner[first[order]]
+    # Sum normals per (position, smoothing group), so both sides of a seam get the same one.
+    shared = np.unique(position[corner] * M + np.repeat(group, 3), return_inverse=True)[1]
+    acc = np.zeros((int(shared.max()) + 1, 3), dtype=np.float64)
     for k in range(3):
-        np.add.at(normals, out_faces[:, k], face_n)
+        np.add.at(acc, shared[k::3], face_n)
+    normals = acc[shared[first[order]]]
     lens = np.linalg.norm(normals, axis=1, keepdims=True)
     normals /= np.where(lens > 1e-12, lens, 1.0)
     return (vertices_np[remap], out_faces.astype(np.uint32), normals.astype(np.float32), remap)
@@ -1132,7 +1128,7 @@ def _compute_vertex_tangents(verts, faces, uvs, normals):
     denom = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]
     r = 1.0 / torch.where(denom.abs() < 1e-20, torch.full_like(denom, 1e-20), denom)
     tan = (d2[:, 1:2] * e1 - d1[:, 1:2] * e2) * r[:, None]          # [F,3]
-    bit = (d1[:, 0:1] * e2 - d2[:, 0:1] * e1) * r[:, None]
+    bit = (d2[:, 0:1] * e1 - d1[:, 0:1] * e2) * r[:, None]          # -dP/dv: glTF v runs down the image, +Y of a normal map up
     tacc = torch.zeros((N, 3), device=verts.device, dtype=verts.dtype)
     bacc = torch.zeros((N, 3), device=verts.device, dtype=verts.dtype)
     for idx in (i0, i1, i2):
@@ -1564,7 +1560,7 @@ class MeshTextureToImage(IO.ComfyNode):
                 "BakeTextureFromVoxel first (PaintMesh only sets vertex colors, not a texture)."
             )
         if mr is None:
-            mr = torch.zeros_like(base)
+            mr = torch.ones_like(base) * torch.tensor([0.0, 1.0, 0.0])   # rough and not metallic, as SaveGLB writes it
         if normal_map is None:
             normal_map = torch.ones_like(base) * torch.tensor([0.5, 0.5, 1.0])   # neutral flat normal
         # Unpack the ORM map (R=occlusion, G=roughness, B=metallic) to 3-channel grayscale.
@@ -2564,23 +2560,31 @@ def fill_holes_v2_fn(vertices, faces, max_perimeter=0.03, colors=None, weld_epsi
         WELDED_THRESHOLD = 1.0   # V/F below this is welded enough
         total_welded = 0
         n_escalations = 0
+        first_weld = None
         while True:
             vertices, faces, colors, n = weld_vertices_fn(
                 vertices, faces, epsilon=None, epsilon_rel=eps, colors=colors,
             )
             total_welded += n
-            ratio = vertices.shape[0] / max(faces.shape[0], 1)
+            if first_weld is None:
+                first_weld = vertices, faces, colors, n
+            # Collapsed faces don't count, or flattened hair cards would look welded.
+            solid = (faces != faces.roll(1, dims=1)).all(dim=1).sum().item()
+            ratio = vertices.shape[0] / max(solid, 1)
             if ratio < WELDED_THRESHOLD or eps >= WELD_CAP:
                 break
             eps = min(eps * 2.0, WELD_CAP)
             n_escalations += 1
+        if ratio >= WELDED_THRESHOLD:
+            vertices, faces, colors, total_welded = first_weld
         if total_welded > 0 or n_escalations > 0:
             tag = f" (escalated weld epsilon_rel→{eps:.1e} after {n_escalations} step{'s' if n_escalations != 1 else ''})" if n_escalations > 0 else ""
             logging.info(f"[FillHoles] pre-welded {total_welded} verts, V/F={ratio:.2f}{tag}")
         if ratio >= WELDED_THRESHOLD:
             logging.warning(
                 f"[FillHoles] even at weld epsilon_rel={WELD_CAP} the mesh stays "
-                f"unwelded (V/F={ratio:.2f}, want < {WELDED_THRESHOLD}). Source mesh has "
+                f"unwelded (V/F={ratio:.2f}, want < {WELDED_THRESHOLD}), so weld_epsilon_rel={weld_epsilon_rel} "
+                f"is kept. That is normal for open strips such as hair cards. Otherwise the source mesh has "
                 f"duplicate verts at distances >{WELD_CAP}× bbox; fix upstream "
                 f"(decimate node settings) or run WeldVertices manually with a larger epsilon."
             )
@@ -2605,6 +2609,7 @@ def _process_mesh_batch(mesh, per_item_fn):
 
     if is_list or is_batched_tensor:
         out_v, out_f, out_c = [], [], []
+        edited = False
         bsz = len(mesh.vertices) if is_list else mesh.vertices.shape[0]
         bar = comfy.utils.ProgressBar(bsz)
 
@@ -2618,12 +2623,17 @@ def _process_mesh_batch(mesh, per_item_fn):
                 if mesh.vertex_colors is not None:
                     c_i = mesh.vertex_colors[i] if isinstance(mesh.vertex_colors, list) else mesh.vertex_colors
 
+            v_in, f_in = v_i, f_i
             v_i, f_i, c_i = process_single(v_i, f_i, c_i, bar)
+            edited = edited or not (torch.equal(v_i.to(v_in.device), v_in) and torch.equal(f_i.to(f_in.device), f_in))
 
             out_v.append(v_i)
             out_f.append(f_i)
             if c_i is not None:
                 out_c.append(c_i)
+
+        if is_batched_tensor and not edited:
+            return IO.NodeOutput(mesh)  # the UVs, normals and tangents still fit
 
         if is_batched_tensor:
             packed = pack_variable_mesh_batch(out_v, out_f, out_c if len(out_c) == bsz else None)
@@ -3220,8 +3230,6 @@ class UnwrapMesh(IO.ComfyNode):
             bar.update(1)
 
         out_mesh = _pack_uv_meshes(out_v, out_f, out_uv, out_c if out_c else None)
-        if mesh.texture is not None:
-            out_mesh.texture = mesh.texture
 
         if cls.hidden.unique_id:
             PromptServer.instance.send_progress_text(

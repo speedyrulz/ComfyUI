@@ -37,7 +37,7 @@ def run_easycache(xs, first_step):
             executed.append(step)
             return model(args[0])
         sigma = torch.tensor([1.0 - step / 14.0])
-        holder.skip_current_step = False
+        holder.begin_step()
         ne.easycache_forward_wrapper(executor, xs[step], sigma, None, None, {"easycache": holder, "sigmas": sigma, "uuids": [u]})
     return executed
 
@@ -124,7 +124,7 @@ def test_t3_apply_cache_diff_audio_does_not_edit_input():
 def test_t3_skipped_step_leaves_model_input_untouched():
     u = uuid.uuid4()
     diff = torch.full((1, 4, 8, 8), 0.25)
-    holder = make_holder([u], [diff])
+    holder = make_holder([(u, None, 0)], [diff])
     holder.start_t = 1e9
     holder.end_t = 0.0
     holder.skip_current_step = True

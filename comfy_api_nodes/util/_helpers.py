@@ -7,7 +7,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from io import BytesIO
@@ -303,6 +303,23 @@ async def sleep_with_interrupt(
         if now >= end:
             break
         await asyncio.sleep(min(1.0, end - now))
+
+
+async def await_with_interrupt(coro: Coroutine):
+    """Await `coro`, checking for interruption every second (cancels it and raises ProcessingInterrupted)."""
+    task = asyncio.create_task(coro)
+    try:
+        while True:
+            await asyncio.wait({task}, timeout=1.0)
+            if task.done():  # keep an answer that is already here: it can be the ID of a paid job to cancel
+                return task.result()
+            if is_processing_interrupted():
+                raise ProcessingInterrupted("Task cancelled")
+    finally:
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
 
 
 def _retry_after_wait(value: str | None, fallback: float, max_wait: float) -> float:

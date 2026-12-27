@@ -102,7 +102,7 @@ class ImageUpscaleWithModel(io.ComfyNode):
                 if tile < 128:
                     raise e
 
-        s = torch.clamp(s.movedim(-3,-1), min=0, max=1.0).to(comfy.model_management.intermediate_dtype())
+        s = s.movedim(-3,-1).clamp_(min=0, max=1.0).to(comfy.model_management.intermediate_dtype())
 
         if alpha is not None:
             alpha = comfy.utils.common_upscale(alpha.movedim(-1, -3).to(s), s.shape[2], s.shape[1], "bilinear", "disabled")

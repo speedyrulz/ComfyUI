@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import json
@@ -29,8 +30,12 @@ def load_and_process_images(image_files, input_dir):
         raise ValueError("No valid images found in input")
 
     output_images = []
+    loaded = {}  # repeated files share one tensor
 
     for file in image_files:
+        if file in loaded:
+            output_images.append(loaded[file])
+            continue
         image_path = os.path.join(input_dir, file)
         img = node_helpers.pillow(Image.open, image_path)
         img = node_helpers.pillow(ImageOps.exif_transpose, img)
@@ -40,6 +45,7 @@ def load_and_process_images(image_files, input_dir):
         img = img.convert("RGB")
         img_array = np.array(img).astype(np.float32) / 255.0
         img_tensor = torch.from_numpy(img_array)[None,]
+        loaded[file] = img_tensor
         output_images.append(img_tensor)
 
     return output_images
@@ -55,6 +61,22 @@ def secure_subfolder_path(base_dir, folder_name):
     if not folder_paths.is_within_directory(base_dir, target):
         raise ValueError(f"Invalid folder name {folder_name!r}: resolves outside of {base_dir}")
     return target
+
+
+def get_input_subfolder(folder_name):
+    return secure_subfolder_path(folder_paths.get_input_directory(), folder_name)
+
+
+def fingerprint_folder(find_folder, name):
+    """Changes when a file in the folder or in one of its subfolders is added, removed or edited."""
+    if name is None:  # linked to another node, the name is not known yet
+        return None
+    files = []
+    for entry in os.scandir(find_folder(name)):
+        files.extend(os.scandir(entry.path) if entry.is_dir() else [entry])
+    files = sorted((f.path, f.stat().st_mtime_ns, f.stat().st_size) for f in files if f.is_file())
+    # hashed because the result is saved in the workflow metadata of images
+    return hashlib.sha256(repr(files).encode()).hexdigest()
 
 
 def list_dataset_folders():
@@ -214,12 +236,16 @@ class LoadImageDataSetFromFolderNode(io.ComfyNode):
         )
 
     @classmethod
+    def fingerprint_inputs(cls, folder):
+        return fingerprint_folder(get_input_subfolder, folder)
+
+    @classmethod
     def execute(cls, folder):
         sub_input_dir = secure_subfolder_path(folder_paths.get_input_directory(), folder)
         valid_extensions = [".png", ".jpg", ".jpeg", ".webp"]
         image_files = [
             f
-            for f in os.listdir(sub_input_dir)
+            for f in sorted(os.listdir(sub_input_dir))
             if any(f.lower().endswith(ext) for ext in valid_extensions)
         ]
         output_tensor = load_and_process_images(image_files, sub_input_dir)
@@ -258,6 +284,10 @@ class LoadImageTextDataSetFromFolderNode(io.ComfyNode):
         )
 
     @classmethod
+    def fingerprint_inputs(cls, folder):
+        return fingerprint_folder(get_input_subfolder, folder)
+
+    @classmethod
     def execute(cls, folder):
         logging.info(f"Loading images from folder: {folder}")
 
@@ -265,7 +295,7 @@ class LoadImageTextDataSetFromFolderNode(io.ComfyNode):
         valid_extensions = [".png", ".jpg", ".jpeg", ".webp"]
 
         image_files = []
-        for item in os.listdir(sub_input_dir):
+        for item in sorted(os.listdir(sub_input_dir)):
             path = os.path.join(sub_input_dir, item)
             if any(item.lower().endswith(ext) for ext in valid_extensions):
                 image_files.append(path)
@@ -277,7 +307,7 @@ class LoadImageTextDataSetFromFolderNode(io.ComfyNode):
                 image_files.extend(
                     [
                         os.path.join(path, f)
-                        for f in os.listdir(path)
+                        for f in sorted(os.listdir(path))
                         if any(f.lower().endswith(ext) for ext in valid_extensions)
                     ]
                     * repeat
@@ -329,6 +359,10 @@ class LoadVideoDataSetFromFolderNode(io.ComfyNode):
         )
 
     @classmethod
+    def fingerprint_inputs(cls, folder):
+        return fingerprint_folder(get_input_subfolder, folder)
+
+    @classmethod
     def execute(cls, folder):
         sub_input_dir = secure_subfolder_path(folder_paths.get_input_directory(), folder)
         video_files = sorted([
@@ -376,6 +410,10 @@ class LoadVideoTextDataSetFromFolderNode(io.ComfyNode):
         )
 
     @classmethod
+    def fingerprint_inputs(cls, folder):
+        return fingerprint_folder(get_input_subfolder, folder)
+
+    @classmethod
     def execute(cls, folder):
         sub_input_dir = secure_subfolder_path(folder_paths.get_input_directory(), folder)
 
@@ -416,7 +454,7 @@ def save_images_to_folder(image_list, output_dir, prefix="image", overwrite=True
     """Utility function to save a list of image tensors to disk.
 
     Args:
-        image_list: List of image tensors (each [1, H, W, C] or [H, W, C] or [C, H, W])
+        image_list: List of image tensors (each [N, H, W, C] or [H, W, C] or [C, H, W])
         output_dir: Directory to save images to
         prefix: Filename prefix
 
@@ -426,13 +464,13 @@ def save_images_to_folder(image_list, output_dir, prefix="image", overwrite=True
     os.makedirs(output_dir, exist_ok=True)
     saved_files = []
 
-    for idx, img_tensor in enumerate(image_list):
+    images = []
+    for image in image_list:
+        images.extend(image if isinstance(image, torch.Tensor) and image.dim() == 4 else [image])
+
+    for idx, img_tensor in enumerate(images):
         # Handle different tensor shapes
         if isinstance(img_tensor, torch.Tensor):
-            # Remove batch dimension if present [1, H, W, C] -> [H, W, C]
-            if img_tensor.dim() == 4 and img_tensor.shape[0] == 1:
-                img_tensor = img_tensor.squeeze(0)
-
             # If tensor is [C, H, W], permute to [H, W, C]
             if img_tensor.dim() == 3 and img_tensor.shape[0] in [1, 3, 4]:
                 if (
@@ -458,6 +496,7 @@ def save_images_to_folder(image_list, output_dir, prefix="image", overwrite=True
             _, _, counter, _, resolved_prefix = folder_paths.get_save_image_path(prefix, output_dir)
             filename = f"{resolved_prefix}_{counter:05}_{idx:05d}.png"
         filepath = secure_subfolder_path(output_dir, filename)
+        os.makedirs(os.path.dirname(filepath), exist_ok=True)
         img.save(filepath)
         saved_files.append(filename)
 
@@ -560,6 +599,12 @@ class SaveImageTextDataSetToFolderNode(io.ComfyNode):
         folder_name = folder_name[0]
         filename_prefix = filename_prefix[0]
         mode = mode[0]
+
+        num_images = sum(len(image) if image.dim() == 4 else 1 for image in images)
+        if texts and len(texts) == 1:
+            texts = texts * num_images
+        elif texts and len(texts) != num_images:
+            raise ValueError(f"Number of texts ({len(texts)}) does not match number of images ({num_images}). Text list should have length {num_images}, 1, or 0.")
 
         output_dir = secure_subfolder_path(folder_paths.get_output_directory(), folder_name)
         saved_files = save_images_to_folder(images, output_dir, filename_prefix, mode=='overwrite')
@@ -893,7 +938,7 @@ class TextProcessingNode(io.ComfyNode):
             outputs=[
                 io.String.Output(
                     display_name="texts",
-                    is_output_list=cls.is_output_list,
+                    is_output_list=cls.is_output_list if cls.is_output_list is not None else is_group,
                     tooltip="Processed texts",
                 )
             ],
@@ -919,13 +964,9 @@ class TextProcessingNode(io.ComfyNode):
             # Individual processing: texts is single item, call _process
             result = cls._process(texts, **params)
 
-        # Wrap result based on is_output_list
-        if cls.is_output_list:
-            # Result should already be a list (or will be for individual)
-            return io.NodeOutput(result if is_group else [result])
-        else:
-            # Single output - wrap in list for NodeOutput
-            return io.NodeOutput([result])
+        if cls.is_output_list and not is_group:
+            result = [result]
+        return io.NodeOutput(result)
 
     @classmethod
     def _process(cls, text, **kwargs):
@@ -1936,21 +1977,21 @@ class MakeTrainingDataset(io.ComfyNode):
         # Encode images with VAE
         logging.info(f"Encoding {num_images} images with VAE...")
         latents_list = []  # list[{"samples": tensor}]
+        encoded = {}  # repeated images share one tensor, see load_and_process_images
         for img_tensor in images:
             # img_tensor is [1, H, W, 3]
-            latent_tensor = vae.encode(img_tensor[:, :, :, :3])
-            latents_list.append({"samples": latent_tensor})
+            if id(img_tensor) not in encoded:
+                encoded[id(img_tensor)] = vae.encode(img_tensor[:, :, :, :3])
+            latents_list.append({"samples": encoded[id(img_tensor)]})
 
         # Encode texts with CLIP
         logging.info(f"Encoding {len(texts)} texts with CLIP...")
         conditioning_list = []  # list[list[cond]]
+        encoded = {}
         for text in texts:
-            if text == "":
-                cond = clip.encode_from_tokens_scheduled(clip.tokenize(""))
-            else:
-                tokens = clip.tokenize(text)
-                cond = clip.encode_from_tokens_scheduled(tokens)
-            conditioning_list.append(cond)
+            if text not in encoded:
+                encoded[text] = clip.encode_from_tokens_scheduled(clip.tokenize(text))
+            conditioning_list.append(encoded[text])
 
         logging.info(
             f"Created dataset with {len(latents_list)} latents and {len(conditioning_list)} conditioning."
@@ -2092,6 +2133,10 @@ class LoadTrainingDataset(io.ComfyNode):
                 ),
             ],
         )
+
+    @classmethod
+    def fingerprint_inputs(cls, folder_name):
+        return fingerprint_folder(get_dataset_dir, folder_name)
 
     @classmethod
     def execute(cls, folder_name):

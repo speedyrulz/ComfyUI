@@ -5,7 +5,6 @@ import nodes
 from typing_extensions import override
 from comfy_api.latest import ComfyExtension, io
 import logging
-import math
 
 def reshape_latent_to(target_shape, latent, repeat_batch=True):
     if latent.shape[1:] != target_shape[1:]:
@@ -14,6 +13,19 @@ def reshape_latent_to(target_shape, latent, repeat_batch=True):
         return comfy.utils.repeat_to_batch_size(latent, target_shape[0])
     else:
         return latent
+
+def latent_noise_mask(latent):
+    """The noise mask of a latent at the size of its samples, as the sampler resizes it. All ones without a mask."""
+    samples = latent["samples"]
+    shape = (samples.shape[0], 1) + samples.shape[2:]
+    if "noise_mask" not in latent:
+        return torch.ones(shape, device=samples.device, dtype=samples.dtype)
+    return comfy.utils.reshape_mask(latent["noise_mask"].to(samples), shape)
+
+def cat_noise_masks(masks, dim):
+    """Masks can have one channel or, as Separate AV Latent makes them, all channels of the latent."""
+    channels = max(mask.shape[1] for mask in masks)
+    return torch.cat([mask.expand((-1, channels) + mask.shape[2:]) for mask in masks], dim=dim)
 
 
 class LatentAdd(io.ComfyNode):
@@ -158,10 +170,9 @@ class LatentConcat(io.ComfyNode):
         s2 = samples2["samples"]
         s2 = comfy.utils.repeat_to_batch_size(s2, s1.shape[0])
 
+        latents = (samples1, {**samples2, "samples": s2})
         if "-" in dim:
-            c = (s2, s1)
-        else:
-            c = (s1, s2)
+            latents = latents[::-1]
 
         if "x" in dim:
             dim = -1
@@ -170,7 +181,9 @@ class LatentConcat(io.ComfyNode):
         elif "t" in dim:
             dim = -3
 
-        samples_out["samples"] = torch.cat(c, dim=dim)
+        samples_out["samples"] = torch.cat([latent["samples"] for latent in latents], dim=dim)
+        if dim + s1.ndim > 1 and any("noise_mask" in latent for latent in latents):
+            samples_out["noise_mask"] = cat_noise_masks([latent_noise_mask(latent) for latent in latents], dim)
         return io.NodeOutput(samples_out)
 
 class LatentCut(io.ComfyNode):
@@ -212,6 +225,8 @@ class LatentCut(io.ComfyNode):
             amount = min(-index, amount)
 
         samples_out["samples"] = torch.narrow(s1, dim, index, amount)
+        if dim > 1 and "noise_mask" in samples:
+            samples_out["noise_mask"] = torch.narrow(latent_noise_mask(samples), dim, index, amount)
         return io.NodeOutput(samples_out)
 
 class LatentCutToBatch(io.ComfyNode):
@@ -247,13 +262,18 @@ class LatentCutToBatch(io.ComfyNode):
         if dim < 2:
             return io.NodeOutput(samples)
 
-        s = s1.movedim(dim, 1)
-        if s.shape[1] < slice_size:
-            slice_size = s.shape[1]
-        elif s.shape[1] % slice_size != 0:
-            s = s[:, :math.floor(s.shape[1] / slice_size) * slice_size]
-        new_shape = [-1, slice_size] + list(s.shape[2:])
-        samples_out["samples"] = s.reshape(new_shape).movedim(1, dim)
+        slice_size = min(slice_size, s1.shape[dim])
+
+        def cut(s):
+            s = s.movedim(dim, 1)
+            s = s[:, :s.shape[1] // slice_size * slice_size]
+            return s.reshape([-1, slice_size] + list(s.shape[2:])).movedim(1, dim)
+
+        samples_out["samples"] = cut(s1)
+        if "noise_mask" in samples:
+            samples_out["noise_mask"] = cut(latent_noise_mask(samples))
+        if samples_out["samples"].shape[0] != s1.shape[0]:
+            samples_out.pop("batch_index", None)
         return io.NodeOutput(samples_out)
 
 class LatentBatch(io.ComfyNode):
@@ -276,15 +296,7 @@ class LatentBatch(io.ComfyNode):
 
     @classmethod
     def execute(cls, samples1, samples2) -> io.NodeOutput:
-        samples_out = samples1.copy()
-        s1 = samples1["samples"]
-        s2 = samples2["samples"]
-
-        s2 = reshape_latent_to(s1.shape, s2, repeat_batch=False)
-        s = torch.cat((s1, s2), dim=0)
-        samples_out["samples"] = s
-        samples_out["batch_index"] = samples1.get("batch_index", [x for x in range(0, s1.shape[0])]) + samples2.get("batch_index", [x for x in range(0, s2.shape[0])])
-        return io.NodeOutput(samples_out)
+        return io.NodeOutput(comfy_extras.nodes_post_processing.batch_latents([samples1, samples2]))
 
 class LatentBatchSeedBehavior(io.ComfyNode):
     @classmethod

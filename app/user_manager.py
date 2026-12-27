@@ -8,7 +8,6 @@ import logging
 import tempfile
 import mimetypes
 from aiohttp import web
-from urllib import parse
 from comfy.cli_args import args
 import folder_paths
 from .app_settings import AppSettings
@@ -107,10 +106,6 @@ class UserManager():
             return None
 
         if file is not None:
-            # Check if filename is url encoded
-            if "%" in file:
-                file = parse.unquote(file)
-
             # prevent leaving /{type}/{user}
             path = os.path.abspath(os.path.join(user_root, file))
             if os.path.commonpath((user_root, path)) != user_root:
@@ -265,14 +260,6 @@ class UserManager():
                    - modified (for files): The last modified timestamp (Unix epoch).
             """
             requested_rel_path = request.rel_url.query.get('path', '')
-
-            # URL-decode the path parameter
-            try:
-                requested_rel_path = parse.unquote(requested_rel_path)
-            except Exception as e:
-                logging.warning(f"Failed to decode path parameter: {requested_rel_path}, Error: {e}")
-                return web.Response(status=400, text="Invalid characters in path parameter")
-
 
             # Check user validity and get the absolute path for the requested directory
             try:
@@ -437,10 +424,11 @@ class UserManager():
                 if not overwrite and os.path.exists(path):
                     return web.Response(status=409, text="File already exists")
 
-                dir_name = os.path.dirname(path)
-                fd, tmp_path = tempfile.mkstemp(dir=dir_name)
+                # Not mkstemp: its files are always private to the server's account (0600).
+                tmp_path = os.path.join(os.path.dirname(path), f".{uuid.uuid4().hex}.tmp")
+                tmp_file = open(tmp_path, "xb")
                 try:
-                    with os.fdopen(fd, "wb") as f:
+                    with tmp_file as f:
                         f.write(body)
                     os.replace(tmp_path, path)
                 except:
@@ -508,7 +496,11 @@ class UserManager():
             overwrite = request.query.get("overwrite", 'true') != "false"
             full_info = request.query.get('full_info', 'false').lower() == "true"
 
-            if not overwrite and os.path.exists(dest):
+            # On a case-insensitive file system, a rename that only changes the case finds its own source at dest.
+            # lstat, because moving a symlink onto its target would lose the target.
+            if not overwrite and os.path.exists(dest) and not (
+                source.lower() == dest.lower() and os.path.samestat(os.lstat(source), os.lstat(dest))
+            ):
                 return web.Response(status=409, text="File already exists")
 
             logging.info(f"moving '{source}' -> '{dest}'")

@@ -48,6 +48,9 @@ class SUPIRPatch:
         t = min(s / self.SIGMA_MAX, 1.0)
         return t * (self.strength_start - self.strength_end) + self.strength_end
 
+    def __call__(self, kwargs):
+        return self.middle_after(kwargs)
+
     def middle_after(self, kwargs):
         """middle_block_after_patch: run GLVControl lazily, apply last adapter after middle block."""
         self.cached_features = None  # reset from previous step
@@ -74,6 +77,8 @@ class SUPIRPatch:
         )
         self.adapter_idx -= 1
         self.control_idx -= 1
+        if self.adapter_idx < 0:
+            self.cached_features = None  # not needed after the last adapter
         return h, None
 
     def pre_upsample(self, layer, x, emb, context, transformer_options, output_shape, *args, **kw):
@@ -98,6 +103,7 @@ class SUPIRPatch:
 
     def register(self, model_patcher):
         """Register all patches on a cloned model patcher."""
-        model_patcher.set_model_patch(self.middle_after, "middle_block_after_patch")
+        # the object itself, not a bound method: the model patcher looks for models() and to() on it
+        model_patcher.set_model_patch(self, "middle_block_after_patch")
         model_patcher.set_model_output_block_patch(self.output_block)
         model_patcher.set_model_patch((Upsample, self.pre_upsample), "forward_timestep_embed_patch")

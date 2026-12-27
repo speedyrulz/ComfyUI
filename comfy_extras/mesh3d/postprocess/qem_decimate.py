@@ -548,7 +548,7 @@ def _compute_vertex_normals(verts: torch.Tensor, faces: torch.Tensor, weld: bool
         vn.scatter_add_(0, i0.unsqueeze(-1).expand_as(fn), fn)
         vn.scatter_add_(0, i1.unsqueeze(-1).expand_as(fn), fn)
         vn.scatter_add_(0, i2.unsqueeze(-1).expand_as(fn), fn)
-    return torch.nn.functional.normalize(vn, p=2, dim=-1, eps=1e-6)
+    return torch.nn.functional.normalize(vn, p=2, dim=-1, eps=1e-20)
 
 
 def _weld_vertices(

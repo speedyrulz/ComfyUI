@@ -3,19 +3,21 @@ from typing_extensions import override
 from comfy_api.latest import ComfyExtension, io
 
 
+def multiply_weights(m, sd, suffix, strength, match=lambda key: True):
+    # One call for all weights, as each one builds the state dict of the model
+    patches = {key: (None,) for key in sd if key.endswith((suffix + ".weight", suffix + ".bias")) and match(key)}
+    if len(patches) > 0:
+        m.add_patches(patches, 0.0, strength)
+
+
 def attention_multiply(attn, model, q, k, v, out):
     m = model.clone()
     sd = model.model_state_dict()
 
-    for key in sd:
-        if key.endswith("{}.to_q.bias".format(attn)) or key.endswith("{}.to_q.weight".format(attn)):
-            m.add_patches({key: (None,)}, 0.0, q)
-        if key.endswith("{}.to_k.bias".format(attn)) or key.endswith("{}.to_k.weight".format(attn)):
-            m.add_patches({key: (None,)}, 0.0, k)
-        if key.endswith("{}.to_v.bias".format(attn)) or key.endswith("{}.to_v.weight".format(attn)):
-            m.add_patches({key: (None,)}, 0.0, v)
-        if key.endswith("{}.to_out.0.bias".format(attn)) or key.endswith("{}.to_out.0.weight".format(attn)):
-            m.add_patches({key: (None,)}, 0.0, out)
+    multiply_weights(m, sd, "{}.to_q".format(attn), q)
+    multiply_weights(m, sd, "{}.to_k".format(attn), k)
+    multiply_weights(m, sd, "{}.to_v".format(attn), v)
+    multiply_weights(m, sd, "{}.to_out.0".format(attn), out)
 
     return m
 
@@ -89,15 +91,10 @@ class CLIPAttentionMultiply(io.ComfyNode):
         m = clip.clone()
         sd = m.patcher.model_state_dict()
 
-        for key in sd:
-            if key.endswith("self_attn.q_proj.weight") or key.endswith("self_attn.q_proj.bias"):
-                m.add_patches({key: (None,)}, 0.0, q)
-            if key.endswith("self_attn.k_proj.weight") or key.endswith("self_attn.k_proj.bias"):
-                m.add_patches({key: (None,)}, 0.0, k)
-            if key.endswith("self_attn.v_proj.weight") or key.endswith("self_attn.v_proj.bias"):
-                m.add_patches({key: (None,)}, 0.0, v)
-            if key.endswith("self_attn.out_proj.weight") or key.endswith("self_attn.out_proj.bias"):
-                m.add_patches({key: (None,)}, 0.0, out)
+        multiply_weights(m, sd, "self_attn.q_proj", q)
+        multiply_weights(m, sd, "self_attn.k_proj", k)
+        multiply_weights(m, sd, "self_attn.v_proj", v)
+        multiply_weights(m, sd, "self_attn.out_proj", out)
         return io.NodeOutput(m)
 
 
@@ -123,17 +120,10 @@ class UNetTemporalAttentionMultiply(io.ComfyNode):
         m = model.clone()
         sd = model.model_state_dict()
 
-        for k in sd:
-            if (k.endswith("attn1.to_out.0.bias") or k.endswith("attn1.to_out.0.weight")):
-                if '.time_stack.' in k:
-                    m.add_patches({k: (None,)}, 0.0, self_temporal)
-                else:
-                    m.add_patches({k: (None,)}, 0.0, self_structural)
-            elif (k.endswith("attn2.to_out.0.bias") or k.endswith("attn2.to_out.0.weight")):
-                if '.time_stack.' in k:
-                    m.add_patches({k: (None,)}, 0.0, cross_temporal)
-                else:
-                    m.add_patches({k: (None,)}, 0.0, cross_structural)
+        multiply_weights(m, sd, "attn1.to_out.0", self_structural, lambda key: ".time_stack." not in key)
+        multiply_weights(m, sd, "attn1.to_out.0", self_temporal, lambda key: ".time_stack." in key)
+        multiply_weights(m, sd, "attn2.to_out.0", cross_structural, lambda key: ".time_stack." not in key)
+        multiply_weights(m, sd, "attn2.to_out.0", cross_temporal, lambda key: ".time_stack." in key)
         return io.NodeOutput(m)
 
 

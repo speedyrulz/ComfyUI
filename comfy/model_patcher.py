@@ -926,6 +926,9 @@ class ModelPatcher:
         if key not in self.patches and not force_cast:
             return weight
 
+        if return_weight and key in self.backup: # the weight in the model is patched already
+            weight = self.backup[key].weight
+
         inplace_update = self.weight_inplace_update or inplace_update
 
         if key not in self.backup and not return_weight:
@@ -1101,7 +1104,8 @@ class ModelPatcher:
                         comfy.ops.disable_weight_init._zero_init_parameter(m, param)
                     key = key_param_name_to_key(n, param)
                     self.unpin_weight(key)
-                    self.patch_weight_to_device(key, device_to=device_to)
+                    if key not in self.backup:  # already patched while it was offloaded
+                        self.patch_weight_to_device(key, device_to=device_to)
                 if comfy.model_management.is_device_cuda(device_to):
                     torch.cuda.synchronize()
 
@@ -1110,6 +1114,12 @@ class ModelPatcher:
 
             for x in load_completely:
                 x[2].to(device_to)
+
+            # Parameters without a weight function: raw ones on non leaf modules and those that did not fit
+            for key in [k for k, _ in self.model.named_parameters() if k in self.patches and k not in self.backup]:
+                m, param = comfy.utils.resolve_attr(self.model, key)
+                if not (hasattr(m, "comfy_cast_weights") and param in ("weight", "bias")):
+                    self.patch_weight_to_device(key)
 
             for x in offloaded:
                 n = x[1]
@@ -1696,9 +1706,9 @@ class ModelPatcher:
         del original_weights[key]
         if set_func is None:
             out_weight = comfy.float.stochastic_rounding(out_weight, weight.dtype, seed=comfy.utils.string_to_seed(key))
-            comfy.utils.copy_to_param(self.model, key, out_weight)
         else:
-            set_func(out_weight, inplace_update=True, seed=comfy.utils.string_to_seed(key))
+            out_weight = set_func(out_weight, seed=comfy.utils.string_to_seed(key), return_weight=True)
+        comfy.utils.copy_to_param(self.model, key, out_weight)
         if self.hook_mode == comfy.hooks.EnumHookMode.MaxSpeed:
             # TODO: disable caching if not enough system RAM to do so
             target_device = self.offload_device
@@ -1717,7 +1727,7 @@ class ModelPatcher:
                 self.current_hooks = None
                 return
             keys = list(self.hook_backup.keys())
-            if whitelist_keys_set:
+            if whitelist_keys_set is not None:
                 for k in keys:
                     if k in whitelist_keys_set:
                         comfy.utils.copy_to_param(self.model, k, self.hook_backup[k][0].to(device=self.hook_backup[k][1]))

@@ -378,9 +378,7 @@ def extract_material(gltf: dict, buffers: list[bytes], base_dir: str | None, mat
             warn("occlusion", "standalone occlusionTexture not representable in MESH (ORM packing only); skipped")
 
     overrides = {}
-    base_color = pbr.get("baseColorFactor")
-    if base_color is not None and list(base_color) != [1.0, 1.0, 1.0, 1.0]:
-        overrides["base_color_factor"] = [float(c) for c in base_color]
+    overrides["base_color_factor"] = [float(c) for c in pbr.get("baseColorFactor", (1.0, 1.0, 1.0, 1.0))]
     overrides["metallic_factor"] = float(pbr.get("metallicFactor", 1.0))
     overrides["roughness_factor"] = float(pbr.get("roughnessFactor", 1.0))
     overrides["double_sided"] = bool(mat.get("doubleSided", False))

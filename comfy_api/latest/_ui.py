@@ -256,6 +256,7 @@ class ImageSaveHelper:
 class AudioSaveHelper:
     """A helper class with static methods to handle audio saving and metadata."""
     _OPUS_RATES = [8000, 12000, 16000, 24000, 48000]
+    _MP3_RATES = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000]
     _FORMATS = {"flac", "mp3", "opus"}
 
     @staticmethod
@@ -303,10 +304,12 @@ class AudioSaveHelper:
                             break
                     if sample_rate not in AudioSaveHelper._OPUS_RATES:  # Fallback if still not supported
                         sample_rate = 48000
+            elif format == "mp3":
+                sample_rate = next((rate for rate in AudioSaveHelper._MP3_RATES if rate >= sample_rate), 48000)
 
-                # Resample if necessary
-                if sample_rate != audio["sample_rate"]:
-                    waveform = comfy.audio.resample(waveform, audio["sample_rate"], sample_rate)
+            # Resample if necessary
+            if sample_rate != audio["sample_rate"]:
+                waveform = comfy.audio.resample(waveform, audio["sample_rate"], sample_rate)
 
             # Create output with specified format
             output_buffer = BytesIO()

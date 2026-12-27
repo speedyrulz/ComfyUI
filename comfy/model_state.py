@@ -265,7 +265,7 @@ class ModelState:
             else:
                 model.to_empty(device="cpu")
                 for name, value in model.state_dict().items():
-                    if self.tensors:
+                    if name in self.tensors:
                         value.copy_(self.tensors[name])
                     else:
                         value.zero_()

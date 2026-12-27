@@ -529,7 +529,11 @@ class MiniMaxH3FunControlPatch:
         self.control_stream = None
         if self.active:
             with comfy.model_prefetch.pause_malloc_graph():
-                self.prepare_control_latent(x[0].shape)
+                shape = list(x[0].shape)
+                window = transformer_options.get("context_window")
+                if window is not None:
+                    shape[2] = window.total_frames
+                self.prepare_control_latent(shape)
         try:
             return executor(x, timestep, context, transformer_options, **kwargs)
         finally:
@@ -548,8 +552,10 @@ class MiniMaxH3FunControlPatch:
         control_index = self.model_patch.model.injection_layers.index(block_index)
         if control_index == 0:
             self.control_latent = self.control_latent.to(out["img"].device)
+            window = args["transformer_options"].get("context_window")
+            control_latent = self.control_latent if window is None else window.get_tensor(self.control_latent, out["img"].device, dim=2)
             self.control_stream = self.model_patch.model.init_stream(
-                self.pristine_stream, self.control_latent, args["layout"], args["t_emb"])
+                self.pristine_stream, control_latent, args["layout"], args["t_emb"])
             self.pristine_stream = None
         self.control_stream, skip = self.model_patch.model.step(
             control_index, self.control_stream, args["t_emb"], args["mod_segments"], args["rope_freqs"],

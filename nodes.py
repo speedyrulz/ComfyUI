@@ -1,3 +1,4 @@
+import av
 import torch
 
 
@@ -1423,6 +1424,8 @@ class LatentRotate:
             rotate_by = 3
 
         s["samples"] = torch.rot90(samples["samples"], k=rotate_by, dims=[-1, -2])
+        if "noise_mask" in samples:
+            s["noise_mask"] = torch.rot90(samples["noise_mask"], k=rotate_by, dims=[-1, -2])
         return (s,)
 
 class LatentFlip:
@@ -1440,10 +1443,10 @@ class LatentFlip:
 
     def flip(self, samples, flip_method):
         s = samples.copy()
-        if flip_method.startswith("x"):
-            s["samples"] = torch.flip(samples["samples"], dims=[-2])
-        elif flip_method.startswith("y"):
-            s["samples"] = torch.flip(samples["samples"], dims=[-1])
+        dims = [-2] if flip_method.startswith("x") else [-1]
+        s["samples"] = torch.flip(samples["samples"], dims=dims)
+        if "noise_mask" in samples:
+            s["noise_mask"] = torch.flip(samples["noise_mask"], dims=dims)
 
         return (s,)
 
@@ -1568,6 +1571,9 @@ class LatentCrop:
         to_x = new_width + x
         to_y = new_height + y
         s['samples'] = samples[..., y:to_y, x:to_x]
+        if "noise_mask" in s:
+            mask = comfy.utils.reshape_mask(s["noise_mask"], (samples.shape[0], 1) + samples.shape[2:])
+            s["noise_mask"] = mask[..., y:to_y, x:to_x]
         return (s,)
 
 class SetLatentNoiseMask:
@@ -1750,6 +1756,30 @@ class PreviewImage(SaveImage):
                 "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"},
                 }
 
+def ffmpeg_misreads_image(image_path):
+    """Whether FFmpeg silently returns a wrong picture for a file that Pillow reads right."""
+    try:
+        with Image.open(image_path) as img:
+            image_format = img.format
+            if (
+                image_format == "ICO"  # FFmpeg returns the first size, not the largest
+                or (image_format == "AVIF" and img.mode == "RGBA")  # the alpha is a separate stream
+                or (image_format == "TIFF" and img.info.get("compression") == "jpeg")  # comes out black
+            ):
+                return True
+            if image_format not in ("AVIF", "HEIF"):
+                return False
+    except Exception:
+        image_format = None
+
+    # The tiles of a HEIC or AVIF grid are separate streams, so FFmpeg returns only the top left one
+    with av.open(image_path) as container:
+        tiled = sum(bool(stream.disposition & av.stream.Disposition.dependent) for stream in container.streams.video) > 1
+    if tiled and image_format is None:
+        raise ValueError(f"'{os.path.basename(image_path)}' is stored as a grid of tiles, like most iPhone HEIC photos, and can't be loaded. Convert it to JPEG or PNG first.")
+    return tiled
+
+
 class LoadImage:
     @classmethod
     def INPUT_TYPES(s):
@@ -1774,11 +1804,11 @@ class LoadImage:
         dtype = comfy.model_management.intermediate_dtype()
         device = comfy.model_management.intermediate_device()
 
-        components = InputImpl.VideoFromFile(image_path).get_components()
-        if components.images.shape[0] > 0:
+        components = None if ffmpeg_misreads_image(image_path) else InputImpl.VideoFromFile(image_path).get_components()
+        if components is not None and components.images.shape[0] > 0:
             return (components.images.to(device=device, dtype=dtype), (1.0 - components.alpha[..., -1]).to(device=device, dtype=dtype) if components.alpha is not None else torch.zeros((components.images.shape[0], 64, 64), dtype=dtype, device=device))
 
-        # This code is left here to handle animated webp which pyav does not support loading
+        # This code is left here to handle animated webp and other files which pyav does not support loading
         img = node_helpers.pillow(Image.open, image_path)
 
         output_images = []
@@ -2286,18 +2316,20 @@ async def load_custom_node(module_path: str, ignore=set(), module_parent="custom
                 web_dir_path = os.path.join(module_path, web_dir_name)
 
                 if os.path.isdir(web_dir_path):
-                    project_name = project_config.project.name
+                    project_name = project_config.project.name or module_name
 
                     EXTENSION_WEB_DIRS[project_name] = web_dir_path
 
                     logging.info("Automatically register web folder {} for {}".format(web_dir_name, project_name))
-        except Exception as e:
+        except ImportError as e:
             logging.warning(f"Unable to parse pyproject.toml due to lack dependency pydantic-settings, please run 'pip install -r requirements.txt': {e}")
+        except Exception as e:
+            logging.warning(f"Unable to parse the pyproject.toml of {module_path}: {e}")
 
         if hasattr(module, "WEB_DIRECTORY") and getattr(module, "WEB_DIRECTORY") is not None:
             web_dir = os.path.abspath(os.path.join(module_dir, getattr(module, "WEB_DIRECTORY")))
             if os.path.isdir(web_dir):
-                EXTENSION_WEB_DIRS[module_name] = web_dir
+                EXTENSION_WEB_DIRS[get_module_name(module_path)] = web_dir
 
         # V1 node definition
         if hasattr(module, "NODE_CLASS_MAPPINGS") and getattr(module, "NODE_CLASS_MAPPINGS") is not None:
@@ -2339,12 +2371,13 @@ async def load_custom_node(module_path: str, ignore=set(), module_parent="custom
                             NODE_DISPLAY_NAME_MAPPINGS[schema.node_id] = schema.display_name
                 return True
             except Exception as e:
+                logging.warning(traceback.format_exc())
                 logging.warning(f"Error while calling comfy_entrypoint in {module_path}: {e}")
                 return False
         else:
             logging.warning(f"Skip {module_path} module for custom nodes due to the lack of NODE_CLASS_MAPPINGS or comfy_entrypoint (need one).")
             return False
-    except Exception as e:
+    except (Exception, SystemExit) as e:
         logging.warning(traceback.format_exc())
         logging.warning(f"Cannot import {module_path} module for custom nodes: {e}")
         return False

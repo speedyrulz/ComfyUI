@@ -2,6 +2,8 @@ import json
 from dataclasses import dataclass
 import torch
 import comfy.audio
+import comfy.model_management
+import comfy.utils
 
 from comfy.ldm.modules.distributions.distributions import DiagonalGaussianDistribution
 from comfy.ldm.lightricks.symmetric_patchifier import AudioPatchifier
@@ -166,6 +168,25 @@ class AudioVAE(torch.nn.Module):
 
         waveform = self.run_vocoder(mel_spec)
         return waveform
+
+    def encode_tiled(self, audio, **kwargs):
+        raise RuntimeError("Not enough memory to encode this audio with the LTX audio VAE, and it can not encode in tiles. Try a shorter clip.")
+
+    def decode_tiled(self, latents, tile_x=128, overlap=16, **kwargs):
+        samples_per_mel = self.output_sample_rate * self.mel_hop_length / self.sample_rate
+        frequency_bins = latents.shape[3]
+
+        def length(t):
+            return round(self.target_shape_from_latents((1, 1, t, 1))[2] * samples_per_mel)
+
+        def decode(z):  # some vocoders add a few samples at the end
+            return self.decode(z.unflatten(1, (-1, frequency_bins)).transpose(2, 3))[..., :length(z.shape[2])]
+
+        # the tiler needs time last, these latents are [B, C, time, frequency]
+        return comfy.utils.tiled_scale_multidim(
+            latents.transpose(2, 3).flatten(1, 2), decode, tile=(tile_x,), overlap=max(1, overlap),  # the first latent of a tile is only one mel frame
+            upscale_amount=(length,), index_formulas=(LATENT_DOWNSAMPLE_FACTOR * samples_per_mel,),
+            out_channels=self.autoencoder.decoder.out_ch, output_device=comfy.model_management.intermediate_device())
 
     def target_shape_from_latents(self, latents_shape):
         batch, _, time, _ = latents_shape

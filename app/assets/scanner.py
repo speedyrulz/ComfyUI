@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import Callable, Literal, NamedTuple, Protocol, TypedDict
+from typing import Callable, Container, Literal, NamedTuple, Protocol, TypedDict
 
 import folder_paths
 import sqlalchemy as sa
@@ -712,7 +712,7 @@ class SeedCounts:
 class _SpecObservation(NamedTuple):
     """A spec's file as seen before the write transaction opens.
 
-    ``snapshot`` is None when hashing is off, or when the file changed while being hashed.
+    ``snapshot`` is None when the file was not hashed, or changed while being hashed.
     """
 
     stat_result: os.stat_result
@@ -720,11 +720,14 @@ class _SpecObservation(NamedTuple):
 
 
 def observe_asset_specs(
-    specs: list[SeedAssetSpec], progress: _ScanProgress | None = None
+    specs: list[SeedAssetSpec],
+    progress: _ScanProgress | None = None,
+    hash_paths: Container[str] | None = None,
 ) -> dict[str, _SpecObservation | None]:
     """Stat (and, in hashing mode, hash) each spec before the write transaction opens.
 
-    ``None`` marks a path that vanished or could not be read.
+    ``hash_paths`` limits the hashing to those paths. In the result, ``None`` marks a path
+    that vanished or could not be read.
     """
     hashing_is_enabled = mode.hashing_enabled()
     observed: dict[str, _SpecObservation | None] = {}
@@ -734,7 +737,7 @@ def observe_asset_specs(
             progress.files_statted += 1
         try:
             stat_result = os.stat(path, follow_symlinks=True)
-            snapshot = snapshot_hash(path) if hashing_is_enabled else None
+            snapshot = snapshot_hash(path) if hashing_is_enabled and (hash_paths is None or path in hash_paths) else None
         except FileNotFoundError:
             logging.warning("Skipping vanished asset during scan: %s", path)
             observed[path] = None
@@ -756,13 +759,13 @@ def seed_asset_specs(
     counts: SeedCounts | None = None,
     missing_ids_by_path: dict[str, list[str]] | None = None,
 ) -> tuple[int, Exception | None]:
-    """``missing_ids_by_path`` is only used with hashing off. insert_asset_specs reads it
-    before its write transaction opens; when omitted, it is read here."""
+    """insert_asset_specs reads ``missing_ids_by_path`` before its write transaction opens;
+    when omitted, it is read here."""
     if observed is None:
         observed = observe_asset_specs(specs)
     hashing_is_enabled = mode.hashing_enabled()
-    if not hashing_is_enabled and missing_ids_by_path is None:
-        missing_ids_by_path = missing_content_ids_by_path(session, _observed_paths(observed))
+    if missing_ids_by_path is None:
+        missing_ids_by_path = missing_content_ids_by_path(session, list(observed))
     created = 0
     first_error: Exception | None = None
     # Counted, not gated through _ScanProgress.mark_emitted like its neighbours, because this
@@ -783,13 +786,15 @@ def seed_asset_specs(
                     )
                     invalid_mtimes += 1
                     continue
-                if hashing_is_enabled:
+                if path not in missing_ids_by_path:
+                    recovery = "no_match"
+                elif hashing_is_enabled:
                     recovery = recover_missing_content(
                         session, path, observation.snapshot, hashing_is_enabled=True
                     )
                 else:
                     recovery = recover_missing_content_by_stat(
-                        session, path, stat_result, (missing_ids_by_path or {}).get(path, [])
+                        session, path, stat_result, missing_ids_by_path[path]
                     )
                 if recovery == "recovered" and counts is not None:
                     counts.recovered += 1
@@ -839,10 +844,6 @@ def seed_asset_specs(
     return created, first_error
 
 
-def _observed_paths(observed: dict[str, _SpecObservation | None]) -> list[str]:
-    return [path for path, observation in observed.items() if observation is not None]
-
-
 def insert_asset_specs(
     specs: list[SeedAssetSpec],
     _tag_pool: set[str],
@@ -850,11 +851,10 @@ def insert_asset_specs(
 ) -> tuple[int, Exception | None]:
     if not specs:
         return 0, None
-    observed = observe_asset_specs(specs, progress)
-    missing_ids_by_path = None
-    if not mode.hashing_enabled():
-        with create_session() as sess:
-            missing_ids_by_path = missing_content_ids_by_path(sess, _observed_paths(observed))
+    with create_session() as sess:
+        missing_ids_by_path = missing_content_ids_by_path(sess, [os.path.abspath(spec["abs_path"]) for spec in specs])
+    # Only a file that may be a returning one needs its hash now; the enrich phase hashes the new ones.
+    observed = observe_asset_specs(specs, progress, hash_paths=missing_ids_by_path)
     counts = SeedCounts()
     with create_write_session() as sess:
         created, first_error = seed_asset_specs(

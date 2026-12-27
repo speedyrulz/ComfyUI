@@ -161,7 +161,9 @@ class KleinTokenizer(sd1_clip.SD1Tokenizer):
         super().__init__(embedding_directory=embedding_directory, tokenizer_data=tokenizer_data, name=name, tokenizer=tokenizer)
         self.llama_template = "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
 
-    def tokenize_with_weights(self, text, return_word_ids=False, llama_template=None, system_prompt="", thinking=False, **kwargs):
+    def tokenize_with_weights(self, text, return_word_ids=False, llama_template=None, system_prompt="", thinking=False, skip_template=False, **kwargs):
+        if skip_template:
+            llama_template, system_prompt = "{}", ""
         if llama_template is None:
             llama_text = self.llama_template.format(text)
             if thinking:  # hybrid Qwen3 chat template: the model opens its own think block
@@ -209,6 +211,8 @@ class Flux3Tokenizer(comfy.text_encoders.qwen3vl.Qwen3VLTokenizer):
     def tokenize_with_weights(self, text, return_word_ids=False, **kwargs):
         # instruct template, right padded to a multiple of 80 tokens
         tokens = super().tokenize_with_weights(text, return_word_ids=return_word_ids, **kwargs)
+        if "min_length" in kwargs:  # text generation, which continues after the last token
+            return tokens
         pad = (151643, 1.0, 0) if return_word_ids else (151643, 1.0)
         for batch in tokens[self.clip_name]:
             batch.extend([pad] * (-len(batch) % 80))
@@ -224,6 +228,9 @@ class Flux3Qwen3VL(comfy.text_encoders.qwen3vl.Qwen3VL):
         return super().forward(input_ids, attention_mask=attention_mask, **kwargs)
 
 class Flux3Qwen3VLModel(sd1_clip.SDClipModel):
+    penalize_prompt = False
+    generate = comfy.text_encoders.qwen3vl.Qwen3VLClipModel.generate
+
     def __init__(self, device="cpu", dtype=None, model_options={}):
         super().__init__(device=device, layer=[4, 8, 12, 16, 20, 24, 28, 32], layer_idx=None, textmodel_json_config={}, dtype=dtype, special_tokens={"pad": 151643}, layer_norm_hidden_state=False, model_class=Flux3Qwen3VL, enable_attention_masks=True, model_options=model_options)
 

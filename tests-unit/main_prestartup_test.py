@@ -4,6 +4,7 @@ import ast
 import importlib
 import logging
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 import time
@@ -24,6 +25,7 @@ def _load_execute_prestartup_script():
         "importlib": importlib,
         "logging": logging,
         "os": os,
+        "sys": sys,
         "time": time,
     }
     exec(compiled, namespace)  # noqa: S102 - trusted AST extracted from main.py itself, not external input

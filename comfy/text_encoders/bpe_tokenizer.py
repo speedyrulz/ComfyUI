@@ -266,7 +266,7 @@ def from_tekken_json(data):
     byte_decoder = {v: k for k, v in byte_encoder.items()}
 
     def tbts(b):
-        return "".join(byte_encoder[ord(c)] for c in b.decode("latin-1"))
+        return b.decode("latin-1").translate(byte_encoder)
 
     special_token_offset = config["default_num_special_tokens"]
     max_vocab = config["default_vocab_size"] - special_token_offset
@@ -292,7 +292,7 @@ def from_tekken_json(data):
     bpe_vocab = {}
     merge_triples = []
     for token, rank in combined.items():
-        if token not in all_special:
+        if token not in special_tokens_dict:
             bpe_vocab[tbts(token)] = rank
             if len(token) == 1:
                 continue

@@ -58,7 +58,7 @@ def run_cache(holder, steps=8):
     for step in range(steps):
         x = base * (1.0 - step / 20.0)
         sigma = torch.tensor([1.0 - step / steps])
-        holder.skip_current_step = False
+        holder.begin_step()
         ne.easycache_forward_wrapper(lambda *a, **k: a[0] * 0.5, x, sigma, None, None, {"easycache": holder, "sigmas": sigma, "uuids": [u]})
 
 

@@ -1,7 +1,8 @@
+import bisect
 import copy
-import heapq
 import inspect
 import logging
+import math
 import sys
 import threading
 import time
@@ -103,8 +104,7 @@ class IsChangedCache:
         except Exception as e:
             logging.warning("WARNING: {}".format(e))
             node["is_changed"] = float("NaN")
-        finally:
-            self.is_changed[node_id] = node["is_changed"]
+        self.is_changed[node_id] = node["is_changed"]
         return self.is_changed[node_id]
 
 
@@ -194,6 +194,8 @@ def get_input_data(inputs, class_def, unique_id, execution_list=None, dynprompt=
             obj = cached.outputs[output_index]
             input_data_all[x] = obj
         elif input_category is not None or (is_v3 and class_def.ACCEPT_ALL_INPUTS):
+            if isinstance(input_data, dict) and "__value__" in input_data:
+                input_data = input_data["__value__"]
             input_data_all[x] = [input_data]
 
     if is_v3:
@@ -238,6 +240,14 @@ def get_input_data(inputs, class_def, unique_id, execution_list=None, dynprompt=
     return input_data_all, missing_keys, v3_data
 
 map_node_over_list = None #Don't hook this please
+
+@contextlib.contextmanager
+def node_exit_as_error():
+    # Neither of these is an Exception, so sys.exit or a cancelled task in a node would end the prompt worker.
+    try:
+        yield
+    except (asyncio.CancelledError, SystemExit) as ex:
+        raise RuntimeError(f"The node stopped with {ex!r}").with_traceback(ex.__traceback__) from ex
 
 async def resolve_map_node_over_list_results(results):
     remaining = [x for x in results if isinstance(x, asyncio.Task) and not x.done()]
@@ -303,7 +313,7 @@ async def _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, f
                 f = getattr(obj, func)
             if inspect.iscoroutinefunction(f):
                 async def async_wrapper(f, prompt_id, unique_id, list_index, args):
-                    with CurrentNodeContext(prompt_id, unique_id, list_index):
+                    with CurrentNodeContext(prompt_id, unique_id, list_index), node_exit_as_error():
                         return await f(**args)
                 task = asyncio.create_task(async_wrapper(f, prompt_id, unique_id, index, args=inputs))
                 # Give the task a chance to execute without yielding
@@ -314,7 +324,7 @@ async def _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, f
                 else:
                     results.append(task)
             else:
-                with CurrentNodeContext(prompt_id, unique_id, index):
+                with CurrentNodeContext(prompt_id, unique_id, index), node_exit_as_error():
                     result = f(**inputs)
                 results.append(result)
         else:
@@ -325,6 +335,9 @@ async def _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, f
     elif max_len_input == 0:
         await process_inputs({})
     else:
+        for k, v in input_data_all.items():
+            if len(v) == 0:
+                raise ValueError(f"The list linked to '{k}' is empty, so this node has nothing to run on.")
         for i in range(max_len_input):
             input_dict = slice_dict(input_data_all, i)
             await process_inputs(input_dict, i)
@@ -422,16 +435,23 @@ def get_output_from_returns(return_values, obj):
     # They'll get cached without the completed subgraphs. It's an edge case and I'm not aware of
     # any nodes that use both subgraph expansion and custom UI outputs, but might be a problem in the future.
     if len(uis) > 0:
-        ui = {k: [y for x in uis for y in x[k]] for k in uis[0].keys()}
+        for x in uis:
+            for k, v in x.items():
+                ui.setdefault(k, []).extend(v)
     return output, ui, has_subgraph
 
 def format_value(x):
     if x is None:
         return None
+    elif isinstance(x, float) and not math.isfinite(x):
+        return str(x) # JSON has no inf or nan, so the browser can't read the message or the history
     elif isinstance(x, (int, float, bool, str)):
         return x
     else:
-        return str(x)
+        try:
+            return str(x)
+        except Exception:
+            return f"<{type(x).__name__}>"
 
 def _is_intermediate_output(dynprompt, node_id):
     class_type = dynprompt.get_node(node_id)["class_type"]
@@ -658,8 +678,12 @@ async def execute(server: "ExecutionServer", dynprompt, caches, current_item, ex
         input_data_formatted = {}
         if input_data_all is not None:
             input_data_formatted = {}
+            # Kept out of the history like out of the queue
+            sensitive = [extra_data[k] for k in SENSITIVE_EXTRA_DATA_KEYS if extra_data.get(k)]
             for name, inputs in input_data_all.items():
-                input_data_formatted[name] = [format_value(x) for x in inputs]
+                values = [format_value(x) for x in inputs]
+                if not any(x in sensitive for x in values):
+                    input_data_formatted[name] = values
 
         logging.error(f"!!! Exception during processing !!! {ex}")
         logging.error(traceback.format_exc())
@@ -785,7 +809,7 @@ class PromptExecutor:
 
     def handle_execution_error(self, run, prompt, current_outputs, executed, error, ex):
         node_id = error["node_id"]
-        class_type = prompt[node_id]["class_type"]
+        class_type = prompt[node_id]["class_type"] if node_id else ""
 
         # First, send back the status to the frontend depending
         # on the exception type
@@ -947,6 +971,18 @@ class PromptExecutor:
                 self.server.last_node_id = None
                 if comfy.model_management.DISABLE_SMART_MEMORY:
                     comfy.model_management.unload_all_models()
+        except (Exception, SystemExit, comfy.model_management.InterruptProcessingException) as ex:
+            # The frontend shows an empty node id as an error of the whole prompt. With None it rejects the job list.
+            logging.exception("!!! Exception during processing !!!")
+            run.success = False
+            error = {
+                "node_id": "",
+                "exception_message": str(ex),
+                "exception_type": full_type_name(type(ex)),
+                "traceback": traceback.format_tb(ex.__traceback__),
+                "current_inputs": {},
+            }
+            self.handle_execution_error(run, prompt, [], [], error, ex)
         finally:
             # The event loop outlives this prompt, so its unfinished async nodes would keep running
             tasks = [r for results in run.pending_async_nodes.values() for r in results if isinstance(r, asyncio.Task)]
@@ -954,6 +990,8 @@ class PromptExecutor:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             self.runs.remove(run)
+            if self.turn_holder is run:
+                self.turn_holder = None
             for cache in self.caches.all:
                 cache.end_prompt()
             clear_progress_state(prompt_id)
@@ -1004,6 +1042,7 @@ async def validate_inputs(prompt_id, prompt, item, validated, visiting=None):
     if issubclass(obj_class, _ComfyNodeInternal):
         obj_class: _io._ComfyNodeBaseInternal
         class_inputs = obj_class.INPUT_TYPES()
+        required = class_inputs["required"]
         try:
             class_inputs, _, v3_data = _io.get_finalized_class_inputs(class_inputs, inputs)
         except _io.DynamicInputError as ex:
@@ -1015,6 +1054,11 @@ async def validate_inputs(prompt_id, prompt, item, validated, visiting=None):
             })
             validated[unique_id] = (False, errors, unique_id)
             return validated[unique_id]
+        # The expanded inputs lack a dynamic combo without a choice. Old prompts may omit one that execute has a default for.
+        params = inspect.signature(obj_class.execute).parameters
+        for x, value in required.items():
+            if value[0] == io.DynamicCombo.io_type and x not in inputs and x in params and params[x].default is inspect.Parameter.empty:
+                class_inputs["required"][x] = value
         validate_function_name = "validate_inputs"
         validate_function = first_real_override(obj_class, validate_function_name)
     else:
@@ -1117,11 +1161,11 @@ async def validate_inputs(prompt_id, prompt, item, validated, visiting=None):
                 # Unwraps values wrapped in __value__ key or typed wrapper.
                 # This is used to pass list widget values to execution,
                 # as by default list value is reserved to represent the
-                # connection between nodes.
+                # connection between nodes. The prompt keeps the wrapper,
+                # so that it can be queued again from metadata or history.
                 if isinstance(val, dict):
                     if "__value__" in val:
                         val = val["__value__"]
-                        inputs[x] = val
 
                 if input_type == "INT":
                     val = int(val)
@@ -1440,7 +1484,7 @@ class PromptQueue:
 
     def put(self, item):
         with self.mutex:
-            heapq.heappush(self.queue, item)
+            bisect.insort(self.queue, item, key=lambda x: x[0]) # after items with the same number
             self.server.queue_updated()
             self.not_empty.notify()
             self.on_change()
@@ -1454,7 +1498,8 @@ class PromptQueue:
                 self.not_empty.wait(timeout=timeout)
                 if timeout is not None and len(self.queue) == 0:
                     return None
-            item = heapq.heappop(self.queue)
+            # Custom nodes may push to this list with heapq, which does not keep it sorted.
+            item = self.queue.pop(min(range(len(self.queue)), key=lambda i: self.queue[i][0]))
             i = self.task_counter
             self.currently_running[i] = copy.deepcopy(item)
             self.task_counter += 1
@@ -1536,7 +1581,6 @@ class PromptQueue:
                         self.wipe_queue()
                     else:
                         self.queue.pop(x)
-                        heapq.heapify(self.queue)
                     self.server.queue_updated()
                     return True
         return False

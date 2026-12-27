@@ -34,6 +34,7 @@ from torch.nn.functional import interpolate
 from tqdm.auto import trange
 from einops import rearrange
 from comfy.cli_args import args
+from comfy.quant_ops import QuantizedTensor
 import json
 import time
 import zlib
@@ -213,10 +214,11 @@ def load_torch_file(ckpt, safe_load=False, device=None, return_metadata=False):
         except Exception as e:
             if len(e.args) > 0 and isinstance(e.args[0], str):
                 message = e.args[0]
-                if "HeaderTooLarge" in message:
-                    raise _invalid_safetensors_error(message, ckpt)
-                if "MetadataIncompleteBuffer" in message:
+                error = message.lower().replace(" ", "")  # safetensors < 0.6 says "HeaderTooSmall", later versions "header too small"
+                if any(x in error for x in ("metadataincompletebuffer", "incompletemetadata", "invalidheaderlength", "headertoosmall")):
                     raise _incomplete_safetensors_error(message, ckpt)
+                if "whiledeserializingheader" in error:
+                    raise _invalid_safetensors_error(message, ckpt)
             raise e
     else:
         torch_args = {}
@@ -1026,7 +1028,10 @@ def copy_to_param(obj, attr, value):
     for name in attrs[:-1]:
         obj = getattr(obj, name)
     prev = getattr(obj, attrs[-1])
-    prev.data.copy_(value)
+    if isinstance(prev, QuantizedTensor):  # .data has its own copy of the scale
+        prev.copy_(value)
+    else:
+        prev.data.copy_(value)
 
 def get_attr(obj, attr: str):
     """Retrieves a nested attribute from an object using dot notation.

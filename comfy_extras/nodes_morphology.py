@@ -1,10 +1,30 @@
 import torch
+import torch.nn.functional as F
 import comfy.model_management
 from typing_extensions import override
 from comfy_api.latest import ComfyExtension, io
 
-from kornia.morphology import dilation, erosion, opening, closing, gradient, top_hat, bottom_hat
 import kornia.color
+
+
+def dilate(image, size, flip=False):
+    """Maximum over a size x size window, from maxima of shifted copies with doubling distance."""
+    before, after = size - 1 - size // 2, size // 2
+    if flip:
+        before, after = after, before
+    image = F.pad(image, (before, after, before, after), value=float("-inf"))
+    for dim in (-1, -2):
+        window = 1
+        while window < size:
+            step = min(window, size - window)
+            length = image.shape[dim] - step
+            image = torch.maximum(image.narrow(dim, 0, length), image.narrow(dim, step, length))
+            window += step
+    return image
+
+
+def erode(image, size):
+    return -dilate(-image, size, flip=True)
 
 
 class Morphology(io.ComfyNode):
@@ -31,25 +51,26 @@ class Morphology(io.ComfyNode):
     @classmethod
     def execute(cls, image, operation, kernel_size) -> io.NodeOutput:
         device = comfy.model_management.get_torch_device()
-        kernel = torch.ones(kernel_size, kernel_size, device=device)
-        image_k = image.to(device).movedim(-1, 1)
-        if operation == "erode":
-            output = erosion(image_k, kernel)
-        elif operation == "dilate":
-            output = dilation(image_k, kernel)
-        elif operation == "open":
-            output = opening(image_k, kernel)
-        elif operation == "close":
-            output = closing(image_k, kernel)
-        elif operation == "gradient":
-            output = gradient(image_k, kernel)
-        elif operation == "top_hat":
-            output = top_hat(image_k, kernel)
-        elif operation == "bottom_hat":
-            output = bottom_hat(image_k, kernel)
-        else:
-            raise ValueError(f"Invalid operation {operation} for morphology. Must be one of 'erode', 'dilate', 'open', 'close', 'gradient', 'tophat', 'bottomhat'")
-        img_out = output.to(comfy.model_management.intermediate_device()).movedim(1, -1)
+        img_out = torch.empty(image.shape, device=comfy.model_management.intermediate_device())
+        for i in range(image.shape[0]):
+            frame = image[i:i + 1].to(device=device, dtype=torch.float32).movedim(-1, 1)
+            if operation == "erode":
+                output = erode(frame, kernel_size)
+            elif operation == "dilate":
+                output = dilate(frame, kernel_size)
+            elif operation == "open":
+                output = dilate(erode(frame, kernel_size), kernel_size)
+            elif operation == "close":
+                output = erode(dilate(frame, kernel_size), kernel_size)
+            elif operation == "gradient":
+                output = dilate(frame, kernel_size) - erode(frame, kernel_size)
+            elif operation == "top_hat":
+                output = frame - dilate(erode(frame, kernel_size), kernel_size)
+            elif operation == "bottom_hat":
+                output = erode(dilate(frame, kernel_size), kernel_size) - frame
+            else:
+                raise ValueError(f"Invalid operation {operation} for morphology. Must be one of 'erode', 'dilate', 'open', 'close', 'gradient', 'tophat', 'bottomhat'")
+            img_out[i:i + 1] = output.movedim(1, -1)
         return io.NodeOutput(img_out)
 
 

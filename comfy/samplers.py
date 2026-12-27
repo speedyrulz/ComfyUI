@@ -22,7 +22,7 @@ import comfy.context_windows
 import comfy.multigpu
 import comfy.utils
 from comfy.internal_logging import detail
-import scipy.stats
+import scipy
 import numpy
 
 
@@ -202,8 +202,13 @@ def finalize_default_conds(model: 'BaseModel', hooked_to_run: dict[comfy.hooks.H
             p = get_area_and_mult(x, x_in, timestep)
             if p is None:
                 continue
-            # replace p's mult with calculated mult
-            p = p._replace(mult=mult)
+            # replace p's mult with calculated mult, cut to p's area
+            cond_mult = mult
+            if p.area is not None:
+                dims = len(p.area) // 2
+                for d in range(dims):
+                    cond_mult = cond_mult.narrow(d + 2, p.area[d + dims], p.area[d])
+            p = p._replace(mult=cond_mult)
             if p.hooks is not None:
                 model.current_patcher.prepare_hook_patches_current_keyframe(timestep, p.hooks, model_options)
             hooked_to_run.setdefault(p.hooks, list())
@@ -656,6 +661,9 @@ class KSamplerX0Inpaint:
 
 def simple_scheduler(model_sampling, steps):
     s = model_sampling
+    if steps > len(s.sigmas):  # low denoise: interpolate, picking stored sigmas would repeat them and samplers divide by the step size
+        pos = numpy.linspace(len(s.sigmas) - 1, 0, steps)
+        return torch.FloatTensor(numpy.interp(pos, numpy.arange(len(s.sigmas)), s.sigmas.cpu().numpy()).tolist() + [0.0])
     sigs = []
     ss = len(s.sigmas) / steps
     for x in range(steps):
@@ -1028,6 +1036,8 @@ def ksampler(sampler_name, extra_options={}, inpaint_options={}):
 
             sigma_min = sigmas[-1]
             if sigma_min == 0:
+                if len(sigmas) == 2:  # one step to 0, nothing to integrate before it
+                    return k_diffusion_sampling.sample_euler(model, noise, sigmas, extra_args=extra_args, callback=callback, disable=disable)
                 sigma_min = sigmas[-2]
             total_steps = len(sigmas) - 1
             return k_diffusion_sampling.sample_dpm_fast(model, noise, sigma_min, sigmas[0], total_steps, extra_args=extra_args, callback=callback, disable=disable)
@@ -1039,6 +1049,8 @@ def ksampler(sampler_name, extra_options={}, inpaint_options={}):
 
             sigma_min = sigmas[-1]
             if sigma_min == 0:
+                if len(sigmas) == 2:  # one step to 0, nothing to integrate before it
+                    return k_diffusion_sampling.sample_euler(model, noise, sigmas, extra_args=extra_args, callback=callback, disable=disable)
                 sigma_min = sigmas[-2]
             return k_diffusion_sampling.sample_dpm_adaptive(model, noise, sigma_min, sigmas[0], extra_args=extra_args, callback=callback, disable=disable, **extra_options)
         sampler_function = dpm_adaptive_function

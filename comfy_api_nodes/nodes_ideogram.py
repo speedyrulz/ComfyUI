@@ -1825,9 +1825,11 @@ class IdeogramLayerizeApi(IO.ComfyNode):
             raise Exception(
                 "The result was blocked by Ideogram's content safety filter. Adjust the prompt or image and try again."
             )
-        if not result or not result.document or len(result.document.layers) < 2:
+        document = result.document if result else None
+        if document:  # the first layer is the background; the others can come back without an image
+            document.layers[1:] = [layer for layer in document.layers[1:] if layer.image and layer.image.url]
+        if not document or len(document.layers) < 2:
             raise Exception("Ideogram found nothing to separate. Try a different prompt or image.")
-        document = result.document
         background, *layers = await _ideogram_layer_images(cls, [layer.image.url for layer in document.layers])
         stack = [{"image": background, "type": "raster", "x": 0, "y": 0, "z_index": 0, "name": "background"}]
         for i, (layer, layer_image) in enumerate(zip(document.layers[1:], layers), start=1):

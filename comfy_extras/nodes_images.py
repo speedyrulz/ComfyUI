@@ -97,7 +97,14 @@ class ImageCropV2(IO.ComfyNode):
         to_x = width + x
         to_y = height + y
         img = image[:,y:to_y, x:to_x, :]
-        return IO.NodeOutput(img, ui=UI.PreviewImage(img))
+        # The frontend hides the previews of this node, and the editors of the nodes after it only read the first one
+        return IO.NodeOutput(img, ui=UI.PreviewImage(img[:1]))
+
+
+def _max_pool(mask, r):
+    # a row and a column pass give the same result as one square window
+    mask = torch.nn.functional.max_pool2d(mask, kernel_size=(2 * r + 1, 1), stride=1, padding=(r, 0))
+    return torch.nn.functional.max_pool2d(mask, kernel_size=(1, 2 * r + 1), stride=1, padding=(0, r))
 
 
 def _crop_image_with_mask(item_image, item_mask, max_image_size=1024, pad_factor=1.1,
@@ -115,11 +122,9 @@ def _crop_image_with_mask(item_image, item_mask, max_image_size=1024, pad_factor
         mask = 1.0 - mask
 
     if mask_offset > 0:
-        r = mask_offset
-        mask = torch.nn.functional.max_pool2d(mask, kernel_size=2 * r + 1, stride=1, padding=r)
+        mask = _max_pool(mask, mask_offset)
     elif mask_offset < 0:
-        r = -mask_offset
-        mask = 1.0 - torch.nn.functional.max_pool2d(1.0 - mask, kernel_size=2 * r + 1, stride=1, padding=r)
+        mask = 1.0 - _max_pool(1.0 - mask, -mask_offset)
 
     if mask_threshold > 0.0:
         mask = torch.where(mask < mask_threshold, torch.zeros_like(mask), mask)
@@ -1128,7 +1133,7 @@ class ImageMergeTileList(IO.ComfyNode):
         first_tile = image_list[0]
         b, t_h, t_w, c = first_tile.shape
         device = first_tile.device
-        dtype = first_tile.dtype
+        dtype = torch.float32  # the corner weights are 1e-10, which is 0 in fp16
 
         coords = SplitImageToTileList.get_grid_coords(w, h, t_w, t_h, ovlp)
 
@@ -1172,7 +1177,7 @@ class ImageMergeTileList(IO.ComfyNode):
         weights[weights == 0] = 1.0
         merged_image = canvas / weights
 
-        return IO.NodeOutput(merged_image)
+        return IO.NodeOutput(merged_image.to(first_tile.dtype))
 
 
 # ---------------------------------------------------------------------------
@@ -2070,6 +2075,10 @@ def _save_avif(
     loop_count: int | None = None,
     metadata: dict | None = None,
 ) -> None:
+    height, width = images.shape[1:3]
+    if max(width, height) <= 8:
+        # libsvtav1 corrupts the heap at this size, which kills the process
+        raise ValueError(f"AVIF can't store an image as small as {width}x{height}. One side has to be larger than 8 pixels.")
     if bit_depth == "auto":
         bit_depth = "10-bit YUV420" if colorspace in ("HDR", "HDR PQ") else "8-bit YUV420"
     pixel_format = "yuv420p10le" if bit_depth == "10-bit YUV420" else "yuv420p"

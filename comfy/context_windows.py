@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Callable
 import torch
 import numpy as np
 import collections
+import itertools
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
 import logging
@@ -140,7 +141,7 @@ def slice_cond(cond_value, window: IndexListContextWindow, x_in: torch.Tensor, d
         indices = [i - temporal_offset for i in window.index_list[skip_count:]]
         indices = [i for i in indices if 0 <= i]
     else:
-        indices = list(window.index_list)
+        indices = window.get_tensor(torch.arange(x_in.size(window.dim)), dim=0).tolist()  # includes the causal anchor
 
     if not indices:
         return None
@@ -497,10 +498,11 @@ class IndexListContextHandler(ContextHandlerABC):
                 try:
                     cond_item = actual_cond[key]
                     if isinstance(cond_item, torch.Tensor):
+                        dim = max(self.dim - 1, 0) if key == "mask" else self.dim  # masks have no channel dim
                         # check that tensor is the expected length - x.size(0)
-                        if self.dim < cond_item.ndim and cond_item.size(self.dim) == x_in.size(self.dim):
+                        if dim < cond_item.ndim and cond_item.size(dim) == x_in.size(self.dim):
                             # if so, it's subsetting time - tell controls the expected indeces so they can handle them
-                            actual_cond_item = window.get_tensor(cond_item)
+                            actual_cond_item = window.get_tensor(cond_item, dim=dim)
                             resized_actual_cond[key] = actual_cond_item.to(device)
                         else:
                             resized_actual_cond[key] = cond_item.to(device)
@@ -558,7 +560,20 @@ class IndexListContextHandler(ContextHandlerABC):
                         resized_actual_cond[key] = cond_item
                 finally:
                     del cond_item  # just in case to prevent VRAM issues
-            resized_cond.append(resized_actual_cond)
+            area = actual_cond.get("area", None)
+            if area is not None and self.dim >= 2 and len(area) // 2 == x_in.ndim - 2:
+                # an area counts frames of the full latent, turn it into one per run of its frames in the window (looped windows can have several)
+                size_idx, start_idx = self.dim - 2, self.dim - 2 + len(area) // 2
+                frames = window.get_tensor(torch.arange(x_in.size(self.dim)), dim=0).tolist()
+                inside = [area[start_idx] <= f < area[start_idx] + area[size_idx] for f in frames]
+                for covered, run in itertools.groupby(range(len(frames)), key=inside.__getitem__):
+                    if covered:
+                        run = list(run)
+                        window_area = list(area)
+                        window_area[size_idx], window_area[start_idx] = len(run), run[0]
+                        resized_cond.append({**resized_actual_cond, "area": tuple(window_area)})
+            else:
+                resized_cond.append(resized_actual_cond)
         return resized_cond
 
     def set_step(self, timestep: torch.Tensor, model_options: dict[str]):
@@ -725,6 +740,7 @@ class IndexListContextHandler(ContextHandlerABC):
                     full = pack(clean)[0]
                     callback(wi * steps + i, full, full, total_steps)
 
+            warm_args["model_options"]["transformer_options"] = {**extra_args["model_options"]["transformer_options"], "context_window": window}
             guider.conds = dict(zip(conds.keys(), sub_conds))
             model.latent_shapes = sub_shapes if window_state.is_multimodal else latent_shapes
             try:
@@ -1070,6 +1086,7 @@ def create_weights_pyramid(length: int, **kwargs) -> list[float]:
 def create_weights_overlap_linear(length: int, full_length: int, idxs: list[int], context_overlap: int, **kwargs):
     # based on code in Kijai's WanVideoWrapper: https://github.com/kijai/ComfyUI-WanVideoWrapper/blob/dbb2523b37e4ccdf45127e5ae33e31362f755c8e/nodes.py#L1302
     # only expected overlap is given different weights
+    context_overlap = min(context_overlap, length)  # the last batched window can be shorter than the overlap
     weights_torch = torch.ones((length))
     # blend left-side on all except first window
     if min(idxs) > 0:

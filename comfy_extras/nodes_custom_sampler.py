@@ -1104,6 +1104,11 @@ class AddNoise(io.ComfyNode):
         latent_image = latent["samples"]
 
         noisy = noise.generate_noise(latent)
+        latent_shapes = None
+        if latent_image.is_nested:  # pack the streams like the sampler does
+            latent_image, latent_shapes = comfy.utils.pack_latents(latent_image.unbind())
+            noisy, _ = comfy.utils.pack_latents(noisy.unbind())
+            model.model.latent_shapes = latent_shapes
 
         model_sampling = model.get_model_object("model_sampling")
         process_latent_out = model.get_model_object("process_latent_out")
@@ -1119,6 +1124,8 @@ class AddNoise(io.ComfyNode):
         noisy = model_sampling.noise_scaling(scale, noisy, latent_image)
         noisy = process_latent_out(noisy)
         noisy = torch.nan_to_num(noisy, nan=0.0, posinf=0.0, neginf=0.0)
+        if latent_shapes is not None:
+            noisy = comfy.nested_tensor.NestedTensor(comfy.utils.unpack_latents(noisy, latent_shapes))
 
         out = latent.copy()
         out["samples"] = noisy

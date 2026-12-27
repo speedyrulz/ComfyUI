@@ -550,7 +550,7 @@ class _MuseTokenizer(FastTokenizer):
     @classmethod
     def from_pretrained(cls, data, **kwargs):
         if isinstance(data, torch.Tensor):
-            raw = bytes(data.tolist()).decode("utf-8")
+            raw = data.cpu().numpy().tobytes().decode("utf-8")
         elif isinstance(data, bytes):
             raw = data.decode("utf-8")
         else:

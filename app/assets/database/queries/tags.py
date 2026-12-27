@@ -1,7 +1,7 @@
 """Answers questions about tag usage: which tags exist with how many assets, and
 how those counts narrow once a filter is applied. The unfiltered query counts
-all catalogued records. The filtered query reuses the record listing's joins and
-filter clauses, so its counts describe the assets the listing endpoint returns,
+all catalogued records. The filtered query reuses the record listing's filter
+clauses, so its counts describe the assets the listing endpoint returns,
 records with missing content included.
 """
 
@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 
 from app.assets.database.models import (
     Asset,
-    AssetContent,
     AssetTag,
     Tag,
 )
@@ -56,9 +55,6 @@ def list_tags_with_usage(
             AssetTag.tag_name.label("tag_name"),
             func.count(AssetTag.asset_id).label("cnt"),
         )
-        .select_from(AssetTag)
-        .join(Asset, Asset.id == AssetTag.asset_id)
-        .join(AssetContent, Asset.content_id == AssetContent.id)
         .group_by(AssetTag.tag_name)
         .subquery()
     )
@@ -87,13 +83,7 @@ def list_tags_with_usage(
     if prefix_filter:
         total_q = total_q.where(func.substr(Tag.name, 1, len(prefix_filter)) == prefix_filter)
     if not include_zero:
-        visible_tags_sq = (
-            select(AssetTag.tag_name)
-            .join(Asset, Asset.id == AssetTag.asset_id)
-            .join(AssetContent, Asset.content_id == AssetContent.id)
-            .group_by(AssetTag.tag_name)
-        )
-        total_q = total_q.where(Tag.name.in_(visible_tags_sq))
+        total_q = total_q.where(Tag.name.in_(select(AssetTag.tag_name).distinct()))
 
     rows = (session.execute(q.limit(limit).offset(offset))).all()
     total = (session.execute(total_q)).scalar_one()
@@ -113,10 +103,10 @@ def list_tag_counts_for_filtered_assets(
 ) -> dict[str, int]:
     """Return {tag_name: count} for the assets matching the given filters.
 
-    Reuses build_record_tag_filter_clauses and the same Asset->AssetContent inner
-    join as list_records_page, so /api/assets and /api/assets/tags/refine agree on
-    which assets a given all/any/none + name_contains filter selects — including
-    missing-content records, which stay catalog-visible.
+    Reuses build_record_tag_filter_clauses like list_records_page, so /api/assets
+    and /api/assets/tags/refine agree on which assets a given all/any/none +
+    name_contains filter selects — including missing-content records, which stay
+    catalog-visible.
     """
     filters = list(
         build_record_tag_filter_clauses(
@@ -129,12 +119,7 @@ def list_tag_counts_for_filtered_assets(
         escaped, esc = escape_sql_like_string(name_contains)
         filters.append(Asset.name.ilike(f"%{escaped}%", escape=esc))
 
-    asset_sq = (
-        select(Asset.id)
-        .join(AssetContent, Asset.content_id == AssetContent.id)
-        .where(*filters)
-        .subquery()
-    )
+    asset_sq = select(Asset.id).where(*filters).subquery()
 
     q = (
         select(

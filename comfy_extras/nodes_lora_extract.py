@@ -5,6 +5,7 @@ import folder_paths
 import os
 import logging
 from enum import Enum
+from comfy.quant_ops import QuantizedTensor
 from typing_extensions import override
 from comfy_api.latest import ComfyExtension, io
 from tqdm.auto import trange
@@ -12,18 +13,13 @@ from tqdm.auto import trange
 CLAMP_QUANTILE = 0.99
 
 def extract_lora(diff, rank):
-    conv2d = (len(diff.shape) == 4)
-    kernel_size = None if not conv2d else diff.size()[2:4]
-    conv2d_3x3 = conv2d and kernel_size != (1, 1)
+    conv = diff.ndim > 2
+    kernel_size = diff.size()[2:]
     out_dim, in_dim = diff.size()[0:2]
     rank = min(rank, in_dim, out_dim)
 
-    if conv2d:
-        if conv2d_3x3:
-            diff = diff.flatten(start_dim=1)
-        else:
-            diff = diff.squeeze()
-
+    if conv:
+        diff = diff.flatten(start_dim=1)
 
     U, S, Vh = torch.linalg.svd(diff.float())
     U = U[:, :rank]
@@ -37,9 +33,9 @@ def extract_lora(diff, rank):
 
     U = U.clamp(low_val, hi_val)
     Vh = Vh.clamp(low_val, hi_val)
-    if conv2d:
-        U = U.reshape(out_dim, rank, 1, 1)
-        Vh = Vh.reshape(rank, in_dim, kernel_size[0], kernel_size[1])
+    if conv:
+        U = U.reshape(out_dim, rank, *([1] * len(kernel_size)))
+        Vh = Vh.reshape(rank, in_dim, *kernel_size)
     return (U, Vh)
 
 class LORAType(Enum):
@@ -51,9 +47,7 @@ LORA_TYPES = {"standard": LORAType.STANDARD,
 
 def calc_lora_model(model_diff, rank, prefix_model, prefix_lora, output_sd, lora_type, bias_diff=False):
     comfy.model_management.load_models_gpu([model_diff])
-    sd = model_diff.model_state_dict(filter_prefix=prefix_model)
-
-    sd_keys = list(sd.keys())
+    sd_keys = list(model_diff.model_state_dict(filter_prefix=prefix_model))
     for index in trange(len(sd_keys), unit="weight"):
         k = sd_keys[index]
         op_keys = sd_keys[index].rsplit('.', 1)
@@ -63,7 +57,9 @@ def calc_lora_model(model_diff, rank, prefix_model, prefix_lora, output_sd, lora
         if hasattr(op, "comfy_cast_weights") and not getattr(op, "comfy_patched_weights", False):
             weight_diff = model_diff.patch_weight_to_device(k, model_diff.load_device, return_weight=True)
         else:
-            weight_diff = sd[k]
+            weight_diff = getattr(op, op_keys[1])
+        if isinstance(weight_diff, QuantizedTensor):
+            weight_diff = weight_diff.dequantize()
 
         if op_keys[1] == "weight":
             if lora_type == LORAType.STANDARD:

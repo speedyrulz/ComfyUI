@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from comfy_extras.compositor_blend import srgb_to_linear
 from .glb_shared import (
     DWPOSE_HAND_COLORS_21,
     FACE_LANDMARK_COLORS,
@@ -942,7 +943,7 @@ def build_glb_openpose(
                 "NORMAL": w.add_vec3_f32(n_arr),
                 "JOINTS_0": w.add_joints_u16(j_arr),
                 "WEIGHTS_0": w.add_weights_f32(w_arr),
-                "COLOR_0": w.add_vec3_f32(c_arr),
+                "COLOR_0": w.add_vec3_f32(srgb_to_linear(c_arr)),
             }
             materials.append(make_lit_material(
                 roughness=material_roughness,

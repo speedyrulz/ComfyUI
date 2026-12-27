@@ -61,7 +61,7 @@ def test_blur_small_radius_matches_reflect_padding(monkeypatch):
     kernel = nodes_post_processing.gaussian_kernel(7, 1.0, device=image.device, dtype=image.dtype).repeat(3, 1, 1).unsqueeze(1)
     padded = torch.nn.functional.pad(image.movedim(-1, 1), (3, 3, 3, 3), "reflect")
     expected = torch.nn.functional.conv2d(padded, kernel, padding=3, groups=3)[:, :, 3:-3, 3:-3].movedim(1, -1)
-    assert torch.equal(out, expected)
+    assert torch.allclose(out, expected, rtol=0, atol=1e-6)
 
 
 def test_image_scale_by_tiny_scale():

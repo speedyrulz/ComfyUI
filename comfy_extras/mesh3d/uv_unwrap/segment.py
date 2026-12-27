@@ -331,6 +331,14 @@ def _merge_small_charts(
     return chart_id
 
 
+def _unique_chart_pairs(a: Tensor, b: Tensor, num_charts: int) -> tuple[Tensor, Tensor]:
+    """Unique (lo, hi) chart pairs in ascending order, without pairs inside one chart."""
+    lo, hi = torch.minimum(a, b), torch.maximum(a, b)
+    keep = lo != hi
+    key = torch.unique(lo[keep] * num_charts + hi[keep])
+    return key // num_charts, key % num_charts
+
+
 def cluster_charts_pec(
     mesh: MeshData,
     max_cost: float = 0.7,
@@ -353,13 +361,13 @@ def cluster_charts_pec(
     chart_axis = face_normal.clone()
     chart_half = torch.zeros(F, dtype=torch.float32, device=device)
 
+    has_neighbor = face_face >= 0
+    a, b = _unique_chart_pairs(chart_id[:, None].expand(-1, 3)[has_neighbor], face_face[has_neighbor], F)
+
     for it in range(max_iters):
-        edges, _ = _build_chart_edges(face_face, chart_id, face_edge_len)
-        if edges.shape[0] == 0:
+        if a.shape[0] == 0:
             break
 
-        a = edges[:, 0]
-        b = edges[:, 1]
         axis_a = chart_axis[a]
         axis_b = chart_axis[b]
         half_a = chart_half[a]
@@ -368,7 +376,7 @@ def cluster_charts_pec(
         cost = new_half.clone()
 
         # Pack (cost, edge_id) so scatter_reduce amin picks the right edge.
-        E = edges.shape[0]
+        E = a.shape[0]
         N = int(chart_id.max().item()) + 1
         edge_ids = torch.arange(E, dtype=torch.long, device=device)
         cost_i32 = torch.clamp(cost * 1e6, max=2e9).to(torch.int64)
@@ -406,6 +414,7 @@ def cluster_charts_pec(
         remap = torch.arange(N, dtype=torch.long, device=device)
         remap[win_b] = win_a
         chart_id = remap[chart_id]
+        a, b = _unique_chart_pairs(remap[a], remap[b], F)
 
     if min_faces > 1:
         chart_id = _merge_small_charts(chart_id, face_normal, mesh.face_area.to(torch.float32),

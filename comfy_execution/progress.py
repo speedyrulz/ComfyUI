@@ -166,18 +166,21 @@ class WebUIProgressHandler(ProgressHandler):
     def __init__(self, server_instance: "ExecutionServer"):
         super().__init__("webui")
         self.server_instance = server_instance
+        self.active_nodes = {}
 
     def set_registry(self, registry: "ProgressRegistry"):
         self.registry = registry
 
-    def _send_progress_state(self, prompt_id: str, nodes: Dict[str, NodeProgressState]):
-        """Send the current progress state to the client"""
+    def _send_progress_state(self, prompt_id: str, node_id: str, state: NodeProgressState):
+        """Send the progress state of all nodes to the client after this node changed"""
         if self.server_instance is None:
             return
 
-        # Only send info for non-pending nodes
-        active_nodes = {
-            node_id: {
+        # Only send info for non-pending nodes. Earlier messages share the entries, so replace the changed one.
+        if state["state"] == NodeState.Pending:
+            self.active_nodes.pop(node_id, None)
+        else:
+            self.active_nodes[node_id] = {
                 "value": state["value"],
                 "max": state["max"],
                 "state": state["state"].value,
@@ -187,21 +190,18 @@ class WebUIProgressHandler(ProgressHandler):
                 "parent_node_id": self.registry.dynprompt.get_parent_node_id(node_id),
                 "real_node_id": self.registry.dynprompt.get_real_node_id(node_id),
             }
-            for node_id, state in nodes.items()
-            if state["state"] != NodeState.Pending
-        }
 
         # Send a combined progress_state message with all node states
         # Include client_id to ensure message is only sent to the initiating client
         self.server_instance.send_sync(
-            "progress_state", {"prompt_id": prompt_id, "nodes": active_nodes}, self.registry.client_id
+            "progress_state", {"prompt_id": prompt_id, "nodes": self.active_nodes.copy()}, self.registry.client_id
         )
 
     @override
     def start_handler(self, node_id: str, state: NodeProgressState, prompt_id: str):
         # Send progress state of all nodes
         if self.registry:
-            self._send_progress_state(prompt_id, self.registry.nodes)
+            self._send_progress_state(prompt_id, node_id, state)
 
     @override
     def update_handler(
@@ -215,7 +215,7 @@ class WebUIProgressHandler(ProgressHandler):
     ):
         # Send progress state of all nodes
         if self.registry:
-            self._send_progress_state(prompt_id, self.registry.nodes)
+            self._send_progress_state(prompt_id, node_id, state)
         if image:
             # Only send new format if client supports it
             if feature_flags.supports_feature(
@@ -244,13 +244,13 @@ class WebUIProgressHandler(ProgressHandler):
     def finish_handler(self, node_id: str, state: NodeProgressState, prompt_id: str):
         # Send progress state of all nodes
         if self.registry:
-            self._send_progress_state(prompt_id, self.registry.nodes)
+            self._send_progress_state(prompt_id, node_id, state)
 
     @override
     def pending_handler(self, node_id: str, state: NodeProgressState, prompt_id: str):
         # Send progress state of all nodes (the pending node drops out of it)
         if self.registry:
-            self._send_progress_state(prompt_id, self.registry.nodes)
+            self._send_progress_state(prompt_id, node_id, state)
 
 class ProgressRegistry:
     """

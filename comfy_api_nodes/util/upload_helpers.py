@@ -128,6 +128,25 @@ async def upload_audio_to_comfyapi(
     return await upload_file_to_comfyapi(cls, audio_bytes_io, f"{uuid.uuid4()}.{container_format}", mime_type)
 
 
+def video_to_bytesio(
+    video: Input.Video,
+    container: Types.VideoContainer = Types.VideoContainer.MP4,
+    codec: Types.VideoCodec = Types.VideoCodec.H264,
+) -> BytesIO:
+    """Converts a video for upload, with the pointer set to the start of the buffer."""
+    video_bytes_io = BytesIO()
+    try:
+        video.save_to(video_bytes_io, format=container, codec=codec)
+    except Exception as e:
+        raise ValueError(
+            f"Could not convert the input video to {container.value.upper()} for upload; "
+            f"the file may be corrupted or use an unsupported codec. "
+            f"Try re-exporting it as MP4 (H.264). Original error: {e}"
+        ) from e
+    video_bytes_io.seek(0)
+    return video_bytes_io
+
+
 async def upload_video_to_comfyapi(
     cls: type[IO.ComfyNode],
     video: Input.Video,
@@ -155,18 +174,7 @@ async def upload_video_to_comfyapi(
     upload_mime_type = f"video/{container.value.lower()}"
     filename = f"{uuid.uuid4()}.{container.value.lower()}"
 
-    # Convert VideoInput to BytesIO using specified container/codec
-    video_bytes_io = BytesIO()
-    try:
-        video.save_to(video_bytes_io, format=container, codec=codec)
-    except Exception as e:
-        raise ValueError(
-            f"Could not convert the input video to {container.value.upper()} for upload; "
-            f"the file may be corrupted or use an unsupported codec. "
-            f"Try re-exporting it as MP4 (H.264). Original error: {e}"
-        ) from e
-    video_bytes_io.seek(0)
-
+    video_bytes_io = video_to_bytesio(video, container, codec)
     return await upload_file_to_comfyapi(cls, video_bytes_io, filename, upload_mime_type, wait_label)
 
 

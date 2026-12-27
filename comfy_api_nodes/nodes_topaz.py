@@ -40,6 +40,7 @@ from comfy_api_nodes.util import (
     validate_string,
     validate_video_frame_count,
 )
+from comfy_api_nodes.util._helpers import await_with_interrupt
 from comfy_api_nodes.util.client import PollingTimeoutError
 
 UPSCALER_MODELS_MAP = {
@@ -69,7 +70,7 @@ async def _poll_video(cls: type[IO.ComfyNode], request_id: str) -> VideoStatusRe
             status_extractor=lambda x: x.status,
             progress_extractor=lambda x: getattr(x, "progress", 0),
             poll_interval=10.0,
-            max_poll_attempts=720,
+            max_poll_attempts=1440,
         )
     except PollingTimeoutError as error:
         try:
@@ -80,6 +81,11 @@ async def _poll_video(cls: type[IO.ComfyNode], request_id: str) -> VideoStatusRe
             f"{error} Topaz may still complete this request and charge for it. "
             f"Contact support with request ID {safe_request_id} before starting another paid request."
         ) from error
+
+
+async def _put_video(session: aiohttp.ClientSession, url: str, data) -> str:
+    async with session.put(url, data=data, raise_for_status=True) as res:
+        return res.headers["Etag"]
 
 
 async def _run_video_job(
@@ -131,8 +137,7 @@ async def _run_video_job(
     async with aiohttp.ClientSession(
         headers={"Content-Type": "video/mp4"}, timeout=aiohttp.ClientTimeout(total=1200), trust_env=True
     ) as session:
-        async with session.put(upload_res.urls[0], data=source_file, raise_for_status=True) as res:
-            upload_etag = res.headers["Etag"]
+        upload_etag = await await_with_interrupt(_put_video(session, upload_res.urls[0], source_file))
     await sync_op(
         cls,
         ApiEndpoint(path=f"/proxy/topaz/video/{initial_res.requestId}/complete-upload", method="PATCH"),
@@ -907,12 +912,10 @@ class TopazVideoEnhance(IO.ComfyNode):
         async with aiohttp.ClientSession(headers={"Content-Type": "video/mp4"}, trust_env=True) as session:
             if isinstance(src_video_stream, BytesIO):
                 src_video_stream.seek(0)
-                async with session.put(upload_res.urls[0], data=src_video_stream, raise_for_status=True) as res:
-                    upload_etag = res.headers["Etag"]
+                upload_etag = await await_with_interrupt(_put_video(session, upload_res.urls[0], src_video_stream))
             else:
                 with builtins.open(src_video_stream, "rb") as video_file:
-                    async with session.put(upload_res.urls[0], data=video_file, raise_for_status=True) as res:
-                        upload_etag = res.headers["Etag"]
+                    upload_etag = await await_with_interrupt(_put_video(session, upload_res.urls[0], video_file))
         await sync_op(
             cls,
             ApiEndpoint(
@@ -1245,12 +1248,10 @@ class TopazVideoEnhanceV2(IO.ComfyNode):
         async with aiohttp.ClientSession(headers={"Content-Type": "video/mp4"}, trust_env=True) as session:
             if isinstance(src_video_stream, BytesIO):
                 src_video_stream.seek(0)
-                async with session.put(upload_res.urls[0], data=src_video_stream, raise_for_status=True) as res:
-                    upload_etag = res.headers["Etag"]
+                upload_etag = await await_with_interrupt(_put_video(session, upload_res.urls[0], src_video_stream))
             else:
                 with builtins.open(src_video_stream, "rb") as video_file:
-                    async with session.put(upload_res.urls[0], data=video_file, raise_for_status=True) as res:
-                        upload_etag = res.headers["Etag"]
+                    upload_etag = await await_with_interrupt(_put_video(session, upload_res.urls[0], video_file))
         await sync_op(
             cls,
             ApiEndpoint(

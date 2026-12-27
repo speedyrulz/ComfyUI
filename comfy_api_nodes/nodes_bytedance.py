@@ -448,7 +448,7 @@ async def _seedance_virtual_library_upload_video_asset(
     buf = BytesIO()
     video.save_to(buf, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
     video_hash = hashlib.sha256(buf.getbuffer()).hexdigest()
-    public_url = await upload_video_to_comfyapi(cls, video, wait_label=wait_label)
+    public_url = await upload_file_to_comfyapi(cls, buf, f"{uuid.uuid4()}.mp4", "video/mp4", wait_label)
     create_resp = await sync_op(
         cls,
         ApiEndpoint(path="/proxy/seedance/virtual-library/assets", method="POST"),
@@ -460,8 +460,9 @@ async def _seedance_virtual_library_upload_video_asset(
 
 
 def get_image_url_from_response(response: ImageTaskCreationResponse) -> str:
-    if response.error:
-        error_msg = f"ByteDance request failed. Code: {response.error['code']}, message: {response.error['message']}"
+    error = response.error or response.data[0].get("error")
+    if error:
+        error_msg = f"ByteDance request failed. Code: {error['code']}, message: {error['message']}"
         logging.info(error_msg)
         raise RuntimeError(error_msg)
     logging.info("ByteDance task succeeded, image URL: %s", response.data[0]["url"])
@@ -668,11 +669,14 @@ class ByteDanceSeedreamNode(IO.ComfyNode):
                 output_format="png" if model == "seedream-5-0-260128" else None,
             ),
         )
-        if len(response.data) <= 1:
-            return IO.NodeOutput(await download_url_to_image_tensor(get_image_url_from_response(response)))
         urls = [str(d["url"]) for d in response.data if isinstance(d, dict) and "url" in d]
+        if len(response.data) <= 1 or not urls:
+            return IO.NodeOutput(await download_url_to_image_tensor(get_image_url_from_response(response)))
         if fail_on_partial and len(urls) < len(response.data):
-            raise RuntimeError(f"Only {len(urls)} of {len(response.data)} images were generated before error.")
+            failed = next(d for d in response.data if "url" not in d)
+            raise RuntimeError(
+                f"Only {len(urls)} of {len(response.data)} images were generated before error: {failed.get('error')}"
+            )
         return IO.NodeOutput(torch.cat([await download_url_to_image_tensor(i) for i in urls]))
 
 
@@ -1122,11 +1126,14 @@ class ByteDanceSeedreamNodeV3(IO.ComfyNode):
                 optimize_prompt_options=optimize_prompt_options,
             ),
         )
-        if len(response.data) <= 1:
-            return IO.NodeOutput(await download_url_to_image_tensor(get_image_url_from_response(response)))
         urls = [str(d["url"]) for d in response.data if isinstance(d, dict) and "url" in d]
+        if len(response.data) <= 1 or not urls:
+            return IO.NodeOutput(await download_url_to_image_tensor(get_image_url_from_response(response)))
         if fail_on_partial and len(urls) < len(response.data):
-            raise RuntimeError(f"Only {len(urls)} of {len(response.data)} images were generated before error.")
+            failed = next(d for d in response.data if "url" not in d)
+            raise RuntimeError(
+                f"Only {len(urls)} of {len(response.data)} images were generated before error: {failed.get('error')}"
+            )
         return IO.NodeOutput(torch.cat([await download_url_to_image_tensor(i) for i in urls]))
 
 
@@ -1937,9 +1944,9 @@ class ByteDanceTextToVideoNode(IO.ComfyNode):
         resolution: str,
         aspect_ratio: str,
         duration: int,
-        seed: int,
-        camera_fixed: bool,
-        watermark: bool,
+        seed: int = 0,
+        camera_fixed: bool = False,
+        watermark: bool = False,
         generate_audio: bool = False,
     ) -> IO.NodeOutput:
         if model == "seedance-1-5-pro-251215" and duration < 4:
@@ -2070,9 +2077,9 @@ class ByteDanceImageToVideoNode(IO.ComfyNode):
         resolution: str,
         aspect_ratio: str,
         duration: int,
-        seed: int,
-        camera_fixed: bool,
-        watermark: bool,
+        seed: int = 0,
+        camera_fixed: bool = False,
+        watermark: bool = False,
         generate_audio: bool = False,
     ) -> IO.NodeOutput:
         if model == "seedance-1-5-pro-251215" and duration < 4:
@@ -2208,9 +2215,9 @@ class ByteDanceFirstLastFrameNode(IO.ComfyNode):
         resolution: str,
         aspect_ratio: str,
         duration: int,
-        seed: int,
-        camera_fixed: bool,
-        watermark: bool,
+        seed: int = 0,
+        camera_fixed: bool = False,
+        watermark: bool = False,
         generate_audio: bool = False,
     ) -> IO.NodeOutput:
         if model == "seedance-1-5-pro-251215" and duration < 4:
@@ -3152,7 +3159,8 @@ class ByteDance2ReferenceNodeV2(IO.ComfyNode):
         validate_string(model["prompt"], strip_whitespace=True, min_length=1)
         _seedance2_validate_draft_output(cls, model)
 
-        reference_images = model.get("reference_images", {})
+        # A batched input counts once per image
+        reference_images = [frame for image in model.get("reference_images", {}).values() for frame in image.split(1)]
         reference_videos = model.get("reference_videos", {})
         reference_audios = model.get("reference_audios", {})
         reference_assets = model.get("reference_assets", {})
@@ -3197,8 +3205,7 @@ class ByteDance2ReferenceNodeV2(IO.ComfyNode):
                 f"Maximum is {limits['max_audios']}."
             )
 
-        for key in reference_images:
-            reference_images[key] = _prepare_seedance_image(reference_images[key])
+        reference_images = [_prepare_seedance_image(image) for image in reference_images]
 
         if model.get("auto_downscale") and reference_videos:
             max_px = SEEDANCE2_REF_VIDEO_PIXEL_LIMITS.get(model_id, {}).get(model["resolution"], {}).get("max")
@@ -3258,13 +3265,13 @@ class ByteDance2ReferenceNodeV2(IO.ComfyNode):
         content: list[TaskTextContent | TaskImageContent | TaskVideoContent | TaskAudioContent] = [
             TaskTextContent(text=prompt_text),
         ]
-        for i, key in enumerate(reference_images, 1):
+        for i, image in enumerate(reference_images, 1):
             content.append(
                 TaskImageContent(
                     image_url=TaskImageContentUrl(
                         url=await _seedance_virtual_library_upload_image_asset(
                             cls,
-                            reference_images[key],
+                            image,
                             wait_label=f"Uploading image {i}",
                         ),
                     ),

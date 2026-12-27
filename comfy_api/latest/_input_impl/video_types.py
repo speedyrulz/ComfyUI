@@ -2,6 +2,7 @@ from av.bitstream import BitStreamFilterContext
 from av.container import InputContainer
 from av.subtitles.stream import SubtitleStream
 from av.video.reformatter import ColorPrimaries, ColorRange, ColorTrc, VideoReformatter
+from contextlib import contextmanager
 from fractions import Fraction
 from typing import Optional
 from .._input import AudioInput, VideoInput
@@ -40,6 +41,7 @@ WEBM_STREAM_CODECS = {
     "audio": {"opus", "vorbis"},
     "subtitle": {"webvtt"},
 }
+AAC_SAMPLE_RATES = (7350, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000)
 BT2020_NCL = 9
 BT709_NCL = 1
 HDR_COLOR_TRANSFERS = {
@@ -98,6 +100,19 @@ def get_open_write_kwargs(
         open_kwargs["options"] = {"movflags": movflags}
 
     return open_kwargs
+
+
+@contextmanager
+def open_output(path: str | io.BytesIO, **open_kwargs):
+    """Open a container for writing and delete the partial file when writing it fails or is cancelled."""
+    output = av.open(path, **open_kwargs)
+    try:
+        with output:
+            yield output
+    except BaseException:
+        if isinstance(path, (str, os.PathLike)) and os.path.exists(path):
+            os.remove(path)
+        raise
 
 
 def video_stream_bit_depth(stream) -> int:
@@ -243,6 +258,16 @@ def frames_to_tensor(frames, store: "HostFrames | FrameChunks") -> torch.Tensor:
     return store.tensor() if len(store) else torch.zeros(0, 0, 0, 3)
 
 
+def aac_sample_rate(rate: int) -> int:
+    return next((supported for supported in AAC_SAMPLE_RATES if supported >= rate), AAC_SAMPLE_RATES[-1])
+
+
+def audio_delay_samples(audio_time: float, video_time: float, sample_rate: int) -> int:
+    """How much later the sound starts than the first picture, negative when it starts earlier."""
+    delay = round((audio_time - video_time) * sample_rate)
+    return delay if abs(delay) > sample_rate // 20 else 0  # codec padding makes small differences normal
+
+
 def last_decodable_audio_stream(container: InputContainer):
     """Streams FFmpeg has no decoder for have no codec context, and decoding their
     packets crashes the process (e.g. APAC spatial-audio track in iPhone)."""
@@ -253,6 +278,14 @@ def last_decodable_audio_stream(container: InputContainer):
     if stream is None and len(container.streams.audio):
         logging.warning("No decodable audio stream found in video; ignoring audio.")
     return stream
+
+
+def decode_audio(packet) -> list[av.AudioFrame]:
+    try:
+        return packet.decode()
+    except av.error.InvalidDataError:
+        logging.info("pyav decode error")
+        return []
 
 
 def probe_audio_params(container: InputContainer, audio_stream, max_packets: int = 200):
@@ -480,6 +513,35 @@ def conformed_waveform(audio, sample_rate, channels):
     return torch.from_numpy(np.concatenate([part.to_ndarray() for part in resampled], axis=1)).unsqueeze(0)
 
 
+def with_decode_timestamps(packets):
+    """Fill in the decode timestamps that MKV files with B-frames lack on the first packets of a stream."""
+    pending = {}
+    for packet in packets:
+        leading = pending.get(packet.stream.index)
+        if packet.dts is None:
+            if packet.pts is not None:
+                pending.setdefault(packet.stream.index, []).append(packet)
+            continue
+        if leading:
+            dts = packet.dts
+            for earlier in reversed(leading):
+                dts -= earlier.duration or packet.duration or 1
+                earlier.dts = dts
+            yield from leading
+            leading.clear()
+        yield packet
+    for leading in pending.values():
+        if all(first.pts <= second.pts for first, second in zip(leading, leading[1:])):
+            for packet in leading:
+                packet.dts = packet.pts
+        else:
+            dts = 0
+            for packet in reversed(leading):
+                dts -= packet.duration or 1
+                packet.dts = dts
+        yield from leading
+
+
 class VideoFromFile(VideoInput):
     """
     Class representing video input from a file.
@@ -607,8 +669,16 @@ class VideoFromFile(VideoInput):
             container.seek(int(start_time / video_stream.time_base), stream=video_stream)
 
     def _get_raw_duration(self) -> float:
-        if isinstance(self.__file, io.BytesIO):
+        if not isinstance(self.__file, io.BytesIO):
+            return self._read_raw_duration()
+        position = self.__file.tell()  # an open container may still be reading this buffer
+        try:
             self.__file.seek(0)
+            return self._read_raw_duration()
+        finally:
+            self.__file.seek(position)
+
+    def _read_raw_duration(self) -> float:
         with av.open(self.__file, mode="r") as container:
             if container.duration is not None:
                 duration = container.duration
@@ -749,6 +819,11 @@ class VideoFromFile(VideoInput):
 
         streams = [video_stream]
         has_first_audio_frame = False
+        first_audio_time = None
+        first_video_time = None
+        seconds = duration or (container.duration or 0) / av.time_base - start_time + trim_origin
+        # also raises when the user cancels
+        pbar = comfy.utils.ProgressBar(max(1, round(seconds * float(video_stream.average_rate or 1))))
         checked_alpha = False
         orientation_reader = _FrameOrientationReader()
         orientation = None
@@ -777,9 +852,9 @@ class VideoFromFile(VideoInput):
                         # APNG carries the file's display matrix on the first frame only.
                         if orientation is None or not apng:
                             orientation = orientation_reader.read(frame)
-                        if frame.pts < start_pts:
+                        if frame.pts is not None and frame.pts < start_pts:
                             continue
-                        if duration and frame.pts >= end_pts:
+                        if duration and frame.pts is not None and frame.pts >= end_pts:
                             video_done = True
                             break
 
@@ -789,7 +864,11 @@ class VideoFromFile(VideoInput):
                                 if comp.is_alpha or frame.format.name == "pal8":
                                     alpha_channel = True
                                     break
-                            if frame.format.name in ("yuvj420p", "yuvj422p", "yuvj444p", "rgb24", "rgba", "pal8"):
+                            # swscale scales 8 bit RGB and gray by 1/256 when it converts to float, which turns white into 0.996
+                            if frame.format.name in (
+                                "yuvj420p", "yuvj422p", "yuvj444p", "rgb24", "rgba", "pal8", "gray", "ya8", "monob", "monow",
+                                "bgr24", "bgra", "argb", "bgr0", "rgb0", "gbrp", "gbrap",
+                            ):
                                 if isinstance(alphas, HostFrames):  # it holds float32; blocks keep 8 bits until tensor()
                                     process_image_format = lambda a: np.divide(a, 255.0, dtype=np.float32)
                                 if alpha_channel:
@@ -832,7 +911,9 @@ class VideoFromFile(VideoInput):
                                 g_src = g.add_buffer(width=frame.width, height=frame.height,
                                                      format=frame.format.name, time_base=video_stream.time_base)
                                 g_pad = g.add('pad', f'{pad_w}:{pad_h}:0:0')
-                                g_fill = g.add('fillborders', f'left=0:right={pad_w - frame.width}:top=0:bottom={pad_h - frame.height}:mode=smear')
+                                # pad drops the last columns of a width that is not a multiple of the chroma subsampling
+                                lost = frame.width % (4 // frame.format.chroma_width(4))
+                                g_fill = g.add('fillborders', f'left=0:right={pad_w - frame.width + lost}:top=0:bottom={pad_h - frame.height}:mode=smear')
                                 g_sink = g.add('buffersink')
                                 g_src.link_to(g_pad)
                                 g_pad.link_to(g_fill)
@@ -859,7 +940,10 @@ class VideoFromFile(VideoInput):
                         if alpha_channel:
                             alphas.append(img[..., -1:].copy())
                             img = img[..., :-1]
+                        if first_video_time is None:
+                            first_video_time = frame.time
                         yield img
+                        pbar.update(1)
                 except av.error.InvalidDataError:
                     logging.info("pyav decode error")
 
@@ -868,7 +952,7 @@ class VideoFromFile(VideoInput):
                     continue
 
                 aframes = itertools.chain.from_iterable(
-                    map(resampler.resample, packet.decode())
+                    map(resampler.resample, decode_audio(packet))
                 )
                 for frame in aframes:
                     if duration and frame.time > start_time + duration:
@@ -876,13 +960,22 @@ class VideoFromFile(VideoInput):
                         break
 
                     if not has_first_audio_frame:
-                        offset_seconds = start_time - frame.pts * audio_stream.time_base
+                        offset_seconds = start_time - frame.pts * frame.time_base
                         to_skip = max(0, int(offset_seconds * audio_stream.sample_rate))
                         if to_skip < frame.samples:
                             has_first_audio_frame = True
+                            first_audio_time = frame.time + to_skip / audio_stream.sample_rate
                             audio_frames.append(frame.to_ndarray()[..., to_skip:])
                     else:
                         audio_frames.append(frame.to_ndarray())
+
+        if first_audio_time is not None and first_video_time is not None:
+            delay = audio_delay_samples(first_audio_time, first_video_time, audio_stream.sample_rate)
+            if delay > 0:
+                audio_frames.insert(0, np.zeros((audio_frames[0].shape[0], delay), np.float32))
+            elif delay < 0:
+                waveform = np.concatenate(audio_frames, axis=1)[..., -delay:]
+                audio_frames[:] = [waveform] if waveform.shape[1] else []
 
     def get_components_internal(self, container: InputContainer) -> VideoComponents:
         video_stream = self._get_first_video_stream(container)
@@ -1003,8 +1096,8 @@ class VideoFromFile(VideoInput):
                         stream_map[stream] = out_stream
 
                 # Write packets to the new container
-                for packet in container.demux():
-                    if packet.stream in stream_map and packet.dts is not None:
+                for packet in with_decode_timestamps(container.demux()):
+                    if packet.stream in stream_map:
                         out_stream = stream_map[packet.stream]
                         hevc_filter = hevc_filters.get(packet.stream)
                         for out_packet in filter_hevc_packet(hevc_filter, packet) if hevc_filter else (packet,):
@@ -1040,7 +1133,8 @@ class VideoFromFile(VideoInput):
         start_pts = int(start_time / video_stream.time_base)
         end_pts = int((start_time + duration) / video_stream.time_base) if duration else None
         stream_end_pts = None
-        if video_stream.duration is not None:
+        # AVI and MPEG durations are estimates or leave out the B-frame delay
+        if video_stream.duration is not None and "mp4" in container.format.name.split(","):
             stream_end_pts = (video_stream.start_time or 0) + video_stream.duration
         output_end_pts = end_pts
         if stream_end_pts is not None and (output_end_pts is None or stream_end_pts < output_end_pts):
@@ -1069,7 +1163,7 @@ class VideoFromFile(VideoInput):
                     logging.warning("Audio stream parameters could not be determined; ignoring audio.")
                     audio_stream = None
         if audio_stream is not None:
-            sample_rate = 48000 if output_format == VideoContainer.WEBM else audio_sample_rate or sample_rate
+            sample_rate = 48000 if output_format == VideoContainer.WEBM else aac_sample_rate(audio_sample_rate or sample_rate)
             audio_time_base = Fraction(1, sample_rate)
             layout = audio_layout or {1: "mono", 2: "stereo", 6: "5.1"}.get(channels, "stereo")
             resampler = av.audio.resampler.AudioResampler(format="fltp", layout=layout, rate=sample_rate)
@@ -1103,6 +1197,8 @@ class VideoFromFile(VideoInput):
         crop_rect = None
         crop_filter = None
         audio_started = False
+        audio_start = None
+        samples_to_drop = 0
         samples_written = 0
         pending_audio = []
         # The output opens lazily on the first kept frame: it decides the geometry (90/270 rotation swaps dims),
@@ -1132,13 +1228,26 @@ class VideoFromFile(VideoInput):
 
         def drain_audio(final=False):
             # Audio may cover the pts span of the video written so far, capped by the requested duration
-            nonlocal samples_written, audio_done
+            nonlocal samples_written, samples_to_drop, audio_start, audio_done, duration_cap
+            if audio_start is not None and video_pts_offset is not None:
+                # the first kept picture becomes time 0: keep the distance of the sound to it
+                delay = audio_delay_samples(audio_start, float(video_pts_offset * video_stream.time_base), sample_rate)
+                samples_written = max(delay, 0)
+                samples_to_drop = max(-delay, 0)
+                if duration_cap is not None:
+                    duration_cap += delay
+                audio_start = None
             if last_video_end is None:
                 cap = 0
             else:
                 cap = math.ceil(last_video_end * video_stream.time_base * sample_rate)
             if duration_cap is not None:
                 cap = min(cap, duration_cap)
+            while pending_audio and samples_to_drop:
+                frame = pending_audio.pop(0)
+                if frame.samples > samples_to_drop:
+                    pending_audio.insert(0, audio_frame_from_ndarray(frame.to_ndarray()[..., samples_to_drop:]))
+                samples_to_drop = max(samples_to_drop - frame.samples, 0)
             while pending_audio and not audio_done:
                 frame = pending_audio[0]
                 if samples_written + frame.samples <= cap:
@@ -1149,7 +1258,7 @@ class VideoFromFile(VideoInput):
                     pending_audio.pop(0)
                     continue
                 if final:
-                    keep = frame.to_ndarray()[..., :cap - samples_written]
+                    keep = frame.to_ndarray()[..., :max(cap - samples_written, 0)]
                     if keep.shape[-1] > 0:
                         tail = audio_frame_from_ndarray(keep)
                         tail.pts = samples_written
@@ -1323,7 +1432,7 @@ class VideoFromFile(VideoInput):
                         pbar.update(1)
 
                 elif packet.stream == audio_stream and not audio_done:
-                    for resampled in itertools.chain.from_iterable(map(resampler.resample, packet.decode())):
+                    for resampled in itertools.chain.from_iterable(map(resampler.resample, decode_audio(packet))):
                         frame_start = None
                         if resampled.pts is not None:
                             # passthrough frames keep the source stream's time base
@@ -1339,6 +1448,8 @@ class VideoFromFile(VideoInput):
                             if to_skip >= resampled.samples:
                                 continue
                             audio_started = True
+                            if resampled.pts is not None:
+                                audio_start = frame_start + to_skip / sample_rate
                             if duration and frame_start > start_time:
                                 duration_cap = min(duration_cap, math.ceil((start_time + duration - frame_start) * sample_rate))
                             if to_skip:
@@ -1382,6 +1493,9 @@ class VideoFromFile(VideoInput):
 
     def _get_first_video_stream(self, container: InputContainer):
         if len(container.streams.video):
+            if container.metadata.get("major_brand") in ("avif", "avis"):
+                # an animated AVIF has its cover picture as the first stream
+                return max(container.streams.video, key=lambda stream: stream.frames)
             return container.streams.video[0]
         raise ValueError(f"No video stream found in file '{self.__file}'")
 
@@ -1401,6 +1515,12 @@ class VideoFromFile(VideoInput):
             # the tolerance keeps a rounding error in `available` from shortening an exact fit
             if outer_duration and (not duration or duration > available + 1e-6):
                 duration = available
+        elif start_time > 0:
+            with av.open(self.get_stream_source()) as container:
+                # MPEG durations and those of files that state none are estimates that can be far too short
+                exact = container.duration is not None and container.format.name not in ("mpeg", "mpegts")
+            if exact and start_time >= self._get_raw_duration():
+                return None
         trimmed = VideoFromFile(
             self.get_stream_source(),
             start_time=start_time,
@@ -1505,7 +1625,7 @@ class VideoFromComponents(VideoInput):
         height_alignment = 2 if output_codec == VideoCodec.H264 and pix_fmt.startswith("yuv420p") else 1
         out_width = self.__components.images.shape[2] - self.__components.images.shape[2] % width_alignment
         out_height = self.__components.images.shape[1] - self.__components.images.shape[1] % height_alignment
-        with av.open(path, **open_kwargs) as output:
+        with open_output(path, **open_kwargs) as output:
             # Add metadata before writing any streams
             if metadata is not None:
                 for key, value in metadata.items():
@@ -1527,7 +1647,7 @@ class VideoFromComponents(VideoInput):
             audio_stream: Optional[av.AudioStream] = None
             if self.__components.audio:
                 source_audio_sample_rate = int(self.__components.audio['sample_rate'])
-                audio_sample_rate = 48000 if output_format == VideoContainer.WEBM else source_audio_sample_rate
+                audio_sample_rate = 48000 if output_format == VideoContainer.WEBM else aac_sample_rate(source_audio_sample_rate)
                 waveform = self.__components.audio['waveform']
                 waveform = waveform[0, :, :math.ceil((source_audio_sample_rate / frame_rate) * self.__components.images.shape[0])]
                 layout = {1: 'mono', 3: '3.0', 4: 'quad', 5: '5.0', 6: '5.1', 7: '6.1', 8: '7.1'}.get(waveform.shape[0], 'stereo')
@@ -1545,6 +1665,7 @@ class VideoFromComponents(VideoInput):
             elif color_space in HDR_COLOR_TRANSFERS:
                 dst_colorspace = BT2020_NCL
             images = self.__components.images
+            pbar = comfy.utils.ProgressBar(images.shape[0])  # also raises when the user cancels
             batch = max(1, min(8, (1 << 21) // (images.shape[1] * images.shape[2])))
             for start in range(0, images.shape[0], batch):
                 chunk = images[start:start + batch]
@@ -1567,6 +1688,7 @@ class VideoFromComponents(VideoInput):
                     if color_space is not None:
                         set_video_color_properties(frame, color_space)
                     output.mux(video_stream.encode(frame))
+                    pbar.update(1)
 
             # Flush video
             packet = video_stream.encode(None)
@@ -1596,8 +1718,26 @@ class VideoFromComponents(VideoInput):
         duration = duration or 0
         if strict_duration and duration and self.get_duration() < start_time + duration:
             return None
-        #TODO Consider tracking duration and trimming at time of save?
-        return VideoFromFile(self.get_stream_source(), start_time=start_time, duration=duration)
+        components = self.get_components()
+        frame_rate = float(components.frame_rate)
+        if start_time < 0:
+            start_time = max(len(components.images) / frame_rate + start_time, 0)
+        # frames shown from start_time on; the tolerance keeps rounding errors from skipping one
+        first = math.ceil(start_time * frame_rate - 1e-6)
+        last = math.ceil((start_time + duration) * frame_rate - 1e-6) if duration else None
+        images = components.images[first:last]
+        if len(images) == 0:
+            return None
+        components.images = images
+        if components.alpha is not None:
+            components.alpha = components.alpha[first:last]
+        if components.audio is not None:
+            sample_rate = components.audio["sample_rate"]
+            start_sample = round(first / frame_rate * sample_rate)
+            end_sample = round((first + len(images)) / frame_rate * sample_rate)
+            waveform = components.audio["waveform"][..., start_sample:end_sample]
+            components.audio = AudioInput({"waveform": waveform, "sample_rate": sample_rate}) if waveform.shape[-1] else None
+        return VideoFromComponents(components, self.__bit_depth, self.__color_space, self.__chroma_subsampling)
 
 
 class VideoFromList(VideoInput):
@@ -1749,32 +1889,6 @@ class VideoFromList(VideoInput):
             for frame in frames:
                 mux_audio_frames(audio_resampler.resample(frame), end_pts)
 
-        def video_packets(container, stream):
-            pending = []
-            for packet in container.demux(stream):
-                if packet.dts is None:
-                    if packet.pts is not None:
-                        pending.append(packet)
-                    continue
-                if pending:
-                    dts = packet.dts
-                    for leading in reversed(pending):
-                        dts -= leading.duration or packet.duration or 1
-                        leading.dts = dts
-                    yield from pending
-                    pending.clear()
-                yield packet
-            if pending:
-                if all(first.pts <= second.pts for first, second in zip(pending, pending[1:])):
-                    for packet in pending:
-                        packet.dts = packet.pts
-                else:
-                    dts = 0
-                    for packet in reversed(pending):
-                        dts -= packet.duration or 1
-                        packet.dts = dts
-                yield from pending
-
         def encoded_signature(container):
             video_stream = container.streams.video[0]
             audio_stream = None if self.complete_audio is not None else last_decodable_audio_stream(container)
@@ -1795,8 +1909,13 @@ class VideoFromList(VideoInput):
         for video in self.videos:
             with av.open(video.get_stream_source()) as container:
                 current_signature = encoded_signature(container)
-                source_signatures.append(current_signature)
                 video_stream = container.streams.video[0]
+                try:
+                    frame = next(container.decode(video_stream), None)
+                except av.error.FFmpegError:
+                    frame = None
+                # a stream copy keeps only the rotation flag of the first clip
+                source_signatures.append((*current_signature, _rotation_quadrant(frame) if frame is not None else 0))
                 shared_encode |= (
                     (requested_codec != VideoCodec.AUTO and current_signature[0] != requested_codec.value)
                     or (bit_depth is not None and current_signature[4] != bit_depth)
@@ -1874,7 +1993,7 @@ class VideoFromList(VideoInput):
                         else:
                             source_rate = layout = None
                         if layout is not None:
-                            target_rate = 48000 if output_format == VideoContainer.WEBM else source_rate
+                            target_rate = 48000 if output_format == VideoContainer.WEBM else aac_sample_rate(source_rate)
                             audio_layout = layout
                             output_audio = output.add_stream(
                                 "libopus" if output_format == VideoContainer.WEBM else "aac",
@@ -1885,7 +2004,7 @@ class VideoFromList(VideoInput):
                     hevc_filter = isobmff_hevc_filter(output, video_stream, output_video)
                     video_end = video_offset
                     origin = None
-                    for packet in video_packets(container, video_stream):
+                    for packet in with_decode_timestamps(container.demux(video_stream)):
                         time_base = packet.time_base
                         if origin is None:
                             origin = Fraction(packet.pts if packet.pts is not None else packet.dts) * time_base
@@ -1899,18 +2018,28 @@ class VideoFromList(VideoInput):
                             output.mux(packet)
                     clip_start, video_offset = video_offset, video_end
                     if audio_stream is not None:
-                        missing = round(float(clip_start) * output_audio.rate) - audio_pts
+                        end_pts = round(float(video_offset) * output_audio.rate)
+                        try:
+                            container.seek(0, stream=audio_stream)
+                        except av.error.PermissionError:  # FLV has no index for its sound
+                            container.seek(0)
+                        frames = itertools.chain.from_iterable(map(decode_audio, container.demux(audio_stream)))
+                        first_frame = next(frames, None)
+                        if first_frame is None:
+                            continue
+                        if first_frame.time < origin - Fraction(1, 10):  # cut the sound before the first picture
+                            frames = itertools.dropwhile(lambda frame: frame.time < origin, frames)
+                            first_frame = next(frames, None)
+                            if first_frame is None:
+                                continue
+                        missing = round((float(clip_start - origin) + first_frame.time) * output_audio.rate) - audio_pts
                         if missing > output_audio.rate // 10:  # codec padding makes small differences normal
                             silence = av.AudioFrame.from_ndarray(
                                 np.zeros((output_audio.layout.nb_channels, missing), np.float32), format="fltp", layout=audio_layout
                             )
                             silence.sample_rate = output_audio.rate
-                            mux_audio_frames((silence,), audio_pts + missing)
-                        container.seek(0)
-                        write_audio_frames(
-                            itertools.chain.from_iterable(packet.decode() for packet in container.demux(audio_stream)),
-                            round(float(video_offset) * output_audio.rate),
-                        )
+                            mux_audio_frames((silence,), end_pts)
+                        write_audio_frames(itertools.chain((first_frame,), frames), end_pts)
 
             if output_audio is not None:
                 if self.complete_audio is not None:

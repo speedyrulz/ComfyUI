@@ -13,9 +13,8 @@ def load_extra_path_config(yaml_path):
         conf = config[c]
         if conf is None:
             continue
-        base_path = None
-        if "base_path" in conf:
-            base_path = conf.pop("base_path")
+        base_path = conf.pop("base_path", None)
+        if base_path:
             base_path = os.path.expandvars(os.path.expanduser(base_path))
             if not os.path.isabs(base_path):
                 base_path = os.path.abspath(os.path.join(yaml_dir, base_path))
@@ -23,8 +22,9 @@ def load_extra_path_config(yaml_path):
         if "is_default" in conf:
             is_default = conf.pop("is_default")
         for x in conf:
-            for y in conf[x].split("\n"):
-                if len(y) == 0:
+            paths = conf[x] or []
+            for y in paths.split("\n") if isinstance(paths, str) else paths:
+                if not y:
                     continue
                 full_path = y
                 if base_path:

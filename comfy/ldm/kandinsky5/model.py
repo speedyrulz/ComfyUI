@@ -409,7 +409,7 @@ class Kandinsky5(nn.Module):
             transformer_options["block_index"] = i
             if ("double_block", i) in blocks_replace:
                 def block_wrap(args):
-                    return block(x=args["x"], context=args["context"], time_embed=args["time_embed"], freqs=args["freqs"], transformer_options=args.get("transformer_options"))
+                    return {"x": block(args["x"], args["context"], args["time_embed"], freqs=args["freqs"], transformer_options=args.get("transformer_options"))}
                 visual_embed = blocks_replace[("double_block", i)]({"x": visual_embed, "context": context, "time_embed": block_time, "freqs": freqs, "transformer_options": transformer_options}, {"original_block": block_wrap})["x"]
             else:
                 visual_embed = block(visual_embed, context, block_time, freqs=freqs, transformer_options=transformer_options)

@@ -1702,6 +1702,7 @@ class WAN21(BaseModel):
     def __init__(self, model_config, model_type=ModelType.FLOW, image_to_video=False, device=None):
         super().__init__(model_config, model_type, device=device, unet_model=comfy.ldm.wan.model.WanModel)
         self.image_to_video = image_to_video
+        self.memory_usage_factor_conds = ("context_latents",)
 
     def concat_cond(self, **kwargs):
         noise = kwargs.get("noise", None)
@@ -1773,6 +1774,13 @@ class WAN21(BaseModel):
         if context_latents is not None:
             out['context_latents'] = comfy.conds.CONDList([self.process_latent_in(l) for l in context_latents])
 
+        return out
+
+    def extra_conds_shapes(self, **kwargs):
+        out = {}
+        context_latents = kwargs.get("context_latents", None)
+        if context_latents is not None:
+            out['context_latents'] = list([1, 16, sum(map(lambda a: math.prod(a.size()), context_latents)) // 16])
         return out
 
     def resize_cond_for_context_window(self, cond_key, cond_value, window, x_in, device, retain_index_list=[]):
@@ -1989,7 +1997,7 @@ class WAN22_S2V(WAN21):
 
     def resize_cond_for_context_window(self, cond_key, cond_value, window, x_in, device, retain_index_list=[]):
         if cond_key == "audio_embed":
-            return comfy.context_windows.slice_cond(cond_value, window, x_in, device, temporal_dim=1)
+            return comfy.context_windows.slice_cond(cond_value, window, x_in, device, temporal_dim=3, temporal_scale=4)
         return super().resize_cond_for_context_window(cond_key, cond_value, window, x_in, device, retain_index_list=retain_index_list)
 
 class WAN22(WAN21):
@@ -2543,6 +2551,19 @@ class HiDreamO1(BaseModel):
     def __init__(self, model_config, model_type=ModelType.FLOW, device=None):
         super().__init__(model_config, model_type, device=device, unet_model=comfy.ldm.hidream_o1.model.HiDreamO1Transformer)
 
+    @property
+    def current_patcher(self):
+        return self._current_patcher
+
+    @current_patcher.setter
+    def current_patcher(self, patcher):
+        # set by pre_run / cleanup: the caches are freed after the run, and off when hooks can repatch weights mid-run
+        self._current_patcher = patcher
+        diffusion_model = getattr(self, "diffusion_model", None)
+        if diffusion_model is not None:
+            diffusion_model.clear_kv_cache()
+            diffusion_model.cache_enabled = patcher is None or len(patcher.hook_patches) == 0
+
     def extra_conds(self, **kwargs):
         # The prefix cache is only valid within one run, the weights may have been patched since.
         self.diffusion_model.clear_kv_cache()
@@ -2653,6 +2674,18 @@ class ACEStep15(BaseModel):
     def __init__(self, model_config, model_type=ModelType.FLOW, device=None):
         super().__init__(model_config, model_type, device=device, unet_model=comfy.ldm.ace.ace_step15.AceStepConditionGenerationModel)
 
+    @property
+    def current_patcher(self):
+        return self._current_patcher
+
+    @current_patcher.setter
+    def current_patcher(self, patcher):
+        # set by pre_run / cleanup: the encoded conditioning is kept for one sampling run, off when hooks can repatch weights mid-run
+        self._current_patcher = patcher
+        diffusion_model = getattr(self, "diffusion_model", None)
+        if diffusion_model is not None:
+            diffusion_model.condition_cache = [] if patcher is not None and len(patcher.hook_patches) == 0 else None
+
     def extra_conds(self, **kwargs):
         out = super().extra_conds(**kwargs)
         device = kwargs["device"]
@@ -2685,7 +2718,7 @@ class ACEStep15(BaseModel):
             else:
                 out['is_covers'] = comfy.conds.CONDConstant(False)
 
-        if refer_audio.shape[2] < noise.shape[2]:
+        if not pass_audio_codes and refer_audio.shape[2] < noise.shape[2]:
             pad = comfy.ldm.ace.ace_step15.get_silence_latent(noise.shape[2], device)
             refer_audio = torch.cat([refer_audio.to(pad), pad[:, :, refer_audio.shape[2]:]], dim=2)
 
@@ -3122,7 +3155,7 @@ class HunyuanVideo15(HunyuanVideo):
         if mask is None:
             mask = torch.zeros_like(noise)[:, :1]
         else:
-            mask = 1.0 - mask
+            mask = 1.0 - torch.mean(mask, dim=1, keepdim=True)
             mask = utils.common_upscale(mask.to(device), noise.shape[-1], noise.shape[-2], "bilinear", "center")
             if mask.shape[-3] < noise.shape[-3]:
                 mask = torch.nn.functional.pad(mask, (0, 0, 0, 0, 0, noise.shape[-3] - mask.shape[-3]), mode='constant', value=0)
@@ -3201,7 +3234,7 @@ class Kandinsky5(BaseModel):
         if mask is None:
             mask = torch.zeros_like(noise)[:, :1]
         else:
-            mask = 1.0 - mask
+            mask = 1.0 - torch.mean(mask, dim=1, keepdim=True)
             mask = utils.common_upscale(mask.to(device), noise.shape[-1], noise.shape[-2], "bilinear", "center")
             if mask.shape[-3] < noise.shape[-3]:
                 mask = torch.nn.functional.pad(mask, (0, 0, 0, 0, 0, noise.shape[-3] - mask.shape[-3]), mode='constant', value=0)

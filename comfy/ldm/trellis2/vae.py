@@ -104,7 +104,7 @@ class SparseSpatial2Channel(nn.Module):
         DIM = x.coords.shape[-1] - 1
         cache = x.get_spatial_cache(f'spatial2channel_{self.factor}')
         if cache is None:
-            coord = list(x.coords.unbind(dim=-1))
+            coord = list(x.coords.long().unbind(dim=-1))  # int32 codes overflow from the third item of a batch at 2048
             for i in range(DIM):
                 coord[i+1] = coord[i+1] // self.factor
             subidx = x.coords[:, 1:] % self.factor
@@ -122,7 +122,7 @@ class SparseSpatial2Channel(nn.Module):
                 [code // OFFSET[0]] +
                 [(code // OFFSET[i+1]) % MAX[i] for i in range(DIM)],
                 dim=-1
-            )
+            ).to(x.coords.dtype)
         else:
             new_coords, idx, subidx = cache
 

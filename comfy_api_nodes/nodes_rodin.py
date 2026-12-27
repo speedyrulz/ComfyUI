@@ -258,9 +258,9 @@ class Rodin3D_Regular(IO.ComfyNode):
     async def execute(
         cls,
         Images,
-        Seed,
-        Material_Type,
-        Polygon_count,
+        Seed=0,
+        Material_Type="PBR",
+        Polygon_count="18K-Quad",
     ) -> IO.NodeOutput:
         tier = "Regular"
         num_images = Images.shape[0]
@@ -317,9 +317,9 @@ class Rodin3D_Detail(IO.ComfyNode):
     async def execute(
         cls,
         Images,
-        Seed,
-        Material_Type,
-        Polygon_count,
+        Seed=0,
+        Material_Type="PBR",
+        Polygon_count="18K-Quad",
     ) -> IO.NodeOutput:
         tier = "Detail"
         num_images = Images.shape[0]
@@ -376,9 +376,9 @@ class Rodin3D_Smooth(IO.ComfyNode):
     async def execute(
         cls,
         Images,
-        Seed,
-        Material_Type,
-        Polygon_count,
+        Seed=0,
+        Material_Type="PBR",
+        Polygon_count="18K-Quad",
     ) -> IO.NodeOutput:
         num_images = Images.shape[0]
         m_images = []
@@ -441,7 +441,7 @@ class Rodin3D_Sketch(IO.ComfyNode):
     async def execute(
         cls,
         Images,
-        Seed,
+        Seed=0,
     ) -> IO.NodeOutput:
         num_images = Images.shape[0]
         m_images = []
@@ -520,10 +520,10 @@ class Rodin3D_Gen2(IO.ComfyNode):
     async def execute(
         cls,
         Images,
-        Seed,
-        Material_Type,
-        Polygon_count,
-        TAPose,
+        Seed=0,
+        Material_Type="PBR",
+        Polygon_count="500K-Triangle",
+        TAPose=False,
     ) -> IO.NodeOutput:
         tier = "Gen-2"
         num_images = Images.shape[0]
@@ -986,17 +986,17 @@ class Rodin3D_Gen25_Image(IO.ComfyNode):
         mode: dict,
         material: str,
         geometry_file_format: str,
-        texture_mode: str,
-        seed: int,
-        TAPose: bool,
-        hd_texture: bool,
-        texture_delight: bool,
-        use_original_alpha: bool,
-        addon_highpack: bool,
-        bbox_width: int,
-        bbox_height: int,
-        bbox_length: int,
-        height_cm: int,
+        texture_mode: str = "Default",
+        seed: int = 0,
+        TAPose: bool = False,
+        hd_texture: bool = False,
+        texture_delight: bool = False,
+        use_original_alpha: bool = False,
+        addon_highpack: bool = False,
+        bbox_width: int = 0,
+        bbox_height: int = 0,
+        bbox_length: int = 0,
+        height_cm: int = 0,
     ) -> IO.NodeOutput:
         image_tensors = [img for img in images.values() if img is not None]
         if not image_tensors:
@@ -1084,16 +1084,16 @@ class Rodin3D_Gen25_Text(IO.ComfyNode):
         mode: dict,
         material: str,
         geometry_file_format: str,
-        texture_mode: str,
-        seed: int,
-        TAPose: bool,
-        hd_texture: bool,
-        texture_delight: bool,
-        addon_highpack: bool,
-        bbox_width: int,
-        bbox_height: int,
-        bbox_length: int,
-        height_cm: int,
+        texture_mode: str = "Default",
+        seed: int = 0,
+        TAPose: bool = False,
+        hd_texture: bool = False,
+        texture_delight: bool = False,
+        addon_highpack: bool = False,
+        bbox_width: int = 0,
+        bbox_height: int = 0,
+        bbox_length: int = 0,
+        height_cm: int = 0,
     ) -> IO.NodeOutput:
         validate_string(prompt, field_name="prompt", min_length=1, max_length=1024)
         request = _build_request(

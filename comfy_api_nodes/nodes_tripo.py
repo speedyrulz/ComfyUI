@@ -1055,7 +1055,7 @@ async def texture_model(
     if mode == "image":
         prompt = TripoTexturePrompt(image=await upload_image_reference(cls, reference["reference_image"]))
     elif mode == "multiview":
-        views = [reference[k] for k in ("image_front", "image_left", "image_back", "image_right")]
+        views = [reference[k][:1] for k in ("image_front", "image_left", "image_back", "image_right")]
         urls = await upload_images_to_comfyapi(cls, views, max_images=4)
         prompt = TripoTexturePrompt(images=[TripoFileReference(root=TripoUrlReference(url=u, type="jpeg")) for u in urls])
     elif text:
@@ -1887,23 +1887,23 @@ class TripoConversionNode(IO.ComfyNode):
         cls,
         original_model_task_id,
         format: str,
-        quad: bool,
-        force_symmetry: bool,
-        face_limit: int,
-        flatten_bottom: bool,
-        flatten_bottom_threshold: float,
-        texture_size: int,
-        texture_format: str,
-        pivot_to_center_bottom: bool,
-        scale_factor: float,
-        with_animation: bool,
-        pack_uv: bool,
-        bake: bool,
-        part_names: str,
-        fbx_preset: str,
-        export_vertex_colors: bool,
-        export_orientation: str,
-        animate_in_place: bool,
+        quad: bool = False,
+        force_symmetry: bool = False,
+        face_limit: int = -1,
+        flatten_bottom: bool = False,
+        flatten_bottom_threshold: float = 0.01,
+        texture_size: int = 4096,
+        texture_format: str = "JPEG",
+        pivot_to_center_bottom: bool = False,
+        scale_factor: float = 1.0,
+        with_animation: bool = True,
+        pack_uv: bool = False,
+        bake: bool = True,
+        part_names: str = "",
+        fbx_preset: str = "blender",
+        export_vertex_colors: bool = False,
+        export_orientation: str = "default",
+        animate_in_place: bool = False,
     ) -> IO.NodeOutput:
         if not original_model_task_id:
             raise RuntimeError("original_model_task_id is required")

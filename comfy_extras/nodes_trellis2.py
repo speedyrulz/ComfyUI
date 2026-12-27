@@ -676,6 +676,8 @@ class Trellis2TextureGuide(IO.ComfyNode):
         if trellis_vae.txt_enc is None:
             raise ValueError("Trellis2 Texture Guide needs a texture VAE that includes the encoder.")
         proj_pack = _proj_pack_from_conditioning(positive)
+        if proj_pack is None:
+            raise ValueError("Trellis2 Texture Guide needs Pixal3D conditioning, which carries the camera.")
         num_views = int(proj_pack.get("num_views", 1))
         transforms = proj_pack["transform_matrix"][::num_views]
         angles = proj_pack["camera_angle_x"][::num_views]
@@ -828,6 +830,8 @@ class SupraTexMaterialDecode(IO.ComfyNode):
     @classmethod
     def execute(cls, samples, vae):
         latent = samples["samples"]
+        if latent.ndim != 5 or latent.shape[2] < 2:
+            raise ValueError("SUPRA-Tex Material Decode needs a latent with 2 targets, set targets to 2 in Text Encode Qwen Image 2.1.")
         albedo = vae.decode(latent[:, :, 0])[..., :3]
         mra = vae.decode(latent[:, :, 1])
         return IO.NodeOutput(albedo, mra[..., 0:1].expand(-1, -1, -1, 3), mra[..., 1:2].expand(-1, -1, -1, 3))

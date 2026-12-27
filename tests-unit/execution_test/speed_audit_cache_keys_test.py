@@ -80,7 +80,15 @@ def odd_links():
     }
 
 
-@pytest.mark.parametrize("prompt", [chain(40), diamond(30), odd_links()], ids=["chain", "diamond", "odd-links"])
+def equal_links():
+    # output indices that are equal but serialize differently, on links that are otherwise the same
+    return {
+        "0": {"class_type": "SpeedAuditAddInt", "inputs": {"a": 1, "b": 2}},
+        **{str(i): {"class_type": "SpeedAuditAddInt", "inputs": {"a": ["0", output], "b": 1}} for i, output in enumerate((0, 0.0, False), 1)},
+    }
+
+
+@pytest.mark.parametrize("prompt", [chain(40), diamond(30), odd_links(), equal_links()], ids=["chain", "diamond", "odd-links", "equal-links"])
 def test_input_signature_keys_match_to_hashable_form(monkeypatch, prompt):
     monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, "SpeedAuditAddInt", AddInt)
     key_set = CacheKeySetInputSignature(DynamicPrompt(prompt), prompt.keys(), NotChanged())

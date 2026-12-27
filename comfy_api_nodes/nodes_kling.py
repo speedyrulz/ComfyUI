@@ -935,7 +935,7 @@ class OmniProFirstLastFrameNode(IO.ComfyNode):
         validate_image_aspect_ratio(first_frame, (1, 2.5), (2.5, 1))
         image_list: list[OmniParamImage] = [
             OmniParamImage(
-                image_url=(await upload_images_to_comfyapi(cls, first_frame, wait_label="Uploading first frame"))[0],
+                image_url=(await upload_images_to_comfyapi(cls, first_frame, max_images=1, wait_label="Uploading first frame"))[0],
                 type="first_frame",
             )
         ]
@@ -944,7 +944,7 @@ class OmniProFirstLastFrameNode(IO.ComfyNode):
             validate_image_aspect_ratio(end_frame, (1, 2.5), (2.5, 1))
             image_list.append(
                 OmniParamImage(
-                    image_url=(await upload_images_to_comfyapi(cls, end_frame, wait_label="Uploading end frame"))[0],
+                    image_url=(await upload_images_to_comfyapi(cls, end_frame, max_images=1, wait_label="Uploading end frame"))[0],
                     type="end_frame",
                 )
             )
@@ -2015,7 +2015,7 @@ class ImageToVideoWithAudio(IO.ComfyNode):
             response_model=TaskStatusResponse,
             data=ImageToVideoWithAudioRequest(
                 model_name=model_name,
-                image=(await upload_images_to_comfyapi(cls, start_frame))[0],
+                image=(await upload_images_to_comfyapi(cls, start_frame, max_images=1))[0],
                 prompt=prompt,
                 mode=mode,
                 duration=str(duration),
@@ -2115,7 +2115,7 @@ class MotionControl(IO.ComfyNode):
             response_model=TaskStatusResponse,
             data=MotionControlRequest(
                 prompt=prompt,
-                image_url=(await upload_images_to_comfyapi(cls, reference_image))[0],
+                image_url=(await upload_images_to_comfyapi(cls, reference_image, max_images=1))[0],
                 video_url=await upload_video_to_comfyapi(cls, reference_video),
                 keep_original_sound="yes" if keep_original_sound else "no",
                 character_orientation=character_orientation,
@@ -2774,6 +2774,7 @@ class KlingTryOnNode(IO.ComfyNode):
                 settings=KlingTryOnSettings(keep_pose=keep_pose),
             ),
         )
+        validate_task_creation_response(response)
         final_response = await poll_op(
             cls,
             ApiEndpoint(path="/proxy/kling/solutions", query_params={"task_ids": response.data.task_id}),

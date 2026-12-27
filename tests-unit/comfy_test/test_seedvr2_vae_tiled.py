@@ -28,7 +28,7 @@ def test_tiled_vae_encode_uses_tensor_return_without_indexing():
             self._dummy = torch.nn.Parameter(torch.zeros(1, dtype=torch.float32))
             self.calls = []
 
-        def encode(self, t_chunk):
+        def encode(self, t_chunk, device=None):
             self.calls.append(tuple(t_chunk.shape))
             b, _, _, h, w = t_chunk.shape
             return torch.ones((b, _LATENT_CHANNELS, 1, h // 8, w // 8), dtype=t_chunk.dtype)
@@ -60,7 +60,7 @@ def test_tiled_vae_preserves_compute_dtype_with_different_parameter_dtype():
             self._dummy = nn.Parameter(torch.zeros(1, dtype=torch.float16))
             self.input_dtype = None
 
-        def encode(self, t_chunk):
+        def encode(self, t_chunk, device=None):
             self.input_dtype = t_chunk.dtype
             b, _, _, h, w = t_chunk.shape
             return torch.ones((b, _LATENT_CHANNELS, 1, h // 8, w // 8), dtype=t_chunk.dtype)
@@ -83,7 +83,7 @@ def test_tiled_vae_preserves_input_dtype_on_single_tile():
             self.device = torch.device("cpu")
             self._dummy = torch.nn.Parameter(torch.zeros(1, dtype=torch.float32))
 
-        def encode(self, t_chunk):
+        def encode(self, t_chunk, device=None):
             b, _, _, h, w = t_chunk.shape
             return torch.ones((b, _LATENT_CHANNELS, 1, h // 8, w // 8), dtype=torch.float32)
 

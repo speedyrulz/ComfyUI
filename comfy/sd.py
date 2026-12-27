@@ -157,7 +157,8 @@ def load_bypass_lora_for_models(model, clip, lora, strength_model, strength_clip
     Instead of patching weights, this injects the LoRA computation into the
     forward pass: output = base_forward(x) + lora_path(x)
 
-    Non-adapter patches (bias diff, weight diff, etc.) are applied as regular patches.
+    Non-adapter patches (bias diff, weight diff, etc.) and adapters for a slice of a
+    weight, with a new weight shape or with a DoRA magnitude are applied as regular patches.
 
     This is useful for training and when model weights are offloaded.
     """
@@ -176,10 +177,12 @@ def load_bypass_lora_for_models(model, clip, lora, strength_model, strength_clip
 
     # Separate adapters (for bypass) from other patches (for regular patching)
     bypass_patches = {}  # WeightAdapterBase instances -> bypass mode
-    regular_patches = {}  # diff, set, bias patches -> regular weight patching
+    regular_patches = {}  # everything else -> regular weight patching
+    # DoRA scales the norm of the merged weight, bypass mode never sees the base weight
+    dora_keys = {key_map.get(x[:-len(".dora_scale")]) for x in lora if x.endswith(".dora_scale")}
 
     for key, patch_data in loaded.items():
-        if isinstance(patch_data, comfy.weight_adapter.WeightAdapterBase):
+        if isinstance(patch_data, comfy.weight_adapter.WeightAdapterBase) and isinstance(key, str) and key not in dora_keys and patch_data.calculate_shape(key) is None:
             bypass_patches[key] = patch_data
         else:
             regular_patches[key] = patch_data
@@ -205,8 +208,6 @@ def load_bypass_lora_for_models(model, clip, lora, strength_model, strength_clip
             if key in model_sd_keys:
                 manager.add_adapter(key, adapter, strength=strength_model)
                 k.add(key)
-            else:
-                logging.warning(f"[BypassLoRA] Adapter key not in model state_dict: {key}")
 
         injections = manager.create_injections(new_modelpatcher.model)
 
@@ -319,7 +320,7 @@ class CLIP:
     def clone(self, disable_dynamic=False):
         n = CLIP(no_init=True)
         n.patcher = self.patcher.clone(disable_dynamic=disable_dynamic)
-        n.cond_stage_model = self.cond_stage_model
+        n.cond_stage_model = n.patcher.model if disable_dynamic else self.cond_stage_model  # a dynamic patcher gives that clone its own model
         n.tokenizer = self.tokenizer
         n.tokenizer_metadata = self.tokenizer_metadata.copy()
         n.layer_idx = self.layer_idx
@@ -489,6 +490,8 @@ class CLIP:
 
     def generate(self, tokens, do_sample=True, max_length=256, temperature=1.0, top_k=50, top_p=0.95, min_p=0.0, repetition_penalty=1.0, seed=None, presence_penalty=0.0, mtp=True, state=None):
         """Generate tokens into a model state, reusing the CLIP's managed state model."""
+        if not hasattr(self.cond_stage_model, "generate"):
+            raise ValueError("This text encoder cannot generate text, use a language model such as Qwen3.5 or Gemma")
         self.cond_stage_model.reset_clip_options()
         self.cond_stage_model.set_clip_options({"mtp": mtp})
 
@@ -515,10 +518,13 @@ SEAMLESS_PAD = 18  # latent cells wrapped around each tiling edge
 
 class VAE:
     seamless_tiling = (False, False)  # (y, x) edges that wrap around
+    detection_metadata = {}  # file metadata the detection used, saved with the VAE
+    temporal_tiling = True
 
     def __init__(self, sd=None, device=None, config=None, dtype=None, metadata=None, no_init=False):
         if no_init:
             return
+        self.detection_metadata = {k: v for k, v in (metadata or {}).items() if k in ("config", "h3_t1_direct", "h3_t1_output_slice")}
         fast_disk = comfy.storage.state_dict_fast_disk(sd)
         is_seedvr2_vae = "decoder.up_blocks.2.upsamplers.0.upscale_conv.weight" in sd
         if not is_seedvr2_vae and 'decoder.up_blocks.0.resnets.0.norm1.weight' in sd.keys(): #diffusers format
@@ -598,9 +604,10 @@ class VAE:
                 else:
                     self.latent_channels = sd["taesd_decoder.1.weight"].shape[1]
                 self.first_stage_model = comfy.taesd.taesd.TAESD(latent_channels=self.latent_channels)
-                if self.latent_channels == 64:  # Qwen Image 2.1 TAESD: 16x, RGBA
+                if self.latent_channels in (64, 128):  # Qwen Image 2.1 and Flux 2
                     self.downscale_ratio = 16
                     self.upscale_ratio = 16
+                if self.latent_channels == 64:  # Qwen Image 2.1 TAESD: RGBA
                     self.output_channels = 4
                     self.pad_channel_value = 1.0
             elif "vquantizer.codebook.weight" in sd: #VQGan: stage a of stable cascade
@@ -999,6 +1006,7 @@ class VAE:
                 if self.latent_channels == 24 and sd["decoder.22.bias"].shape[0] == 12: # MiniMax H3
                     self.first_stage_model = comfy.taesd.taehv.TAEHV(latent_channels=self.latent_channels, latent_format=None)
                     self.process_input = self.process_output = lambda image: image
+                    self.temporal_tiling = False # 5 latents are 17 frames, a tile can't start in between
                     self.upscale_ratio = (lambda a: max(1, (a - 2) // 5 * 17 + 5), 16, 16)
                     self.downscale_ratio = (lambda a: max(1, (a - 1) // 17 * 5 + 2) if a > 1 else 1, 16, 16)
                     self.memory_used_encode = lambda shape, dtype: (400 * ((shape[-3] + 16) // 17) * shape[-2] * shape[-1] * model_management.dtype_size(dtype))
@@ -1008,6 +1016,11 @@ class VAE:
                     self.process_input = self.process_output = lambda image: image
                     self.process_output = lambda image: image
                     self.memory_used_decode = lambda shape, dtype: (1800 * (max(1, (shape[-3] ** 0.7 * 0.1)) * shape[-2] * shape[-1] * 16 * 16) * model_management.dtype_size(dtype))
+                    if self.latent_channels == 128: # LTX2
+                        self.upscale_ratio = (lambda a: max(0, a * 8 - 7), 32, 32)
+                        self.upscale_index_formula = (8, 32, 32)
+                        self.downscale_ratio = (lambda a: max(0, math.floor((a + 7) / 8)), 32, 32)
+                        self.downscale_index_formula = (8, 32, 32)
                 elif self.latent_channels == 32 and sd["decoder.22.bias"].shape[0] == 12: # lighttae_hv15
                     self.first_stage_model = comfy.taesd.taehv.TAEHV(latent_channels=self.latent_channels, latent_format=comfy.latent_formats.HunyuanVideo15)
                     self.memory_used_decode = lambda shape, dtype: (1200 * (max(1, (shape[-3] ** 0.7 * 0.05)) * shape[-2] * shape[-1] * 32 * 32) * model_management.dtype_size(dtype))
@@ -1054,6 +1067,8 @@ class VAE:
                 self.working_dtypes = [torch.float32]
                 self.disable_offload = True
                 self.extra_1d_channel = 16
+                self.crop_input = False
+                self.handles_tiling = True
             elif "decoder.layers.3.transformers.0.pre_norm.alpha" in sd:  # Stable Audio 3 VAE
                 if "decoder.layers.3.transformers.11.self_attn.to_out.weight" in sd:
                     config = {"channels": 256, "transformer_depths": 12, "sinusoidal_blocks": 8,
@@ -1168,6 +1183,7 @@ class VAE:
                 self.upscale_ratio = 800
                 self.downscale_ratio = 800
                 self.latent_dim = 2  # [B, 32, stereo 2, T]
+                self.extra_1d_channel = 2
                 self.process_output = lambda audio: audio
                 self.process_input = lambda audio: audio
                 self.working_dtypes = [torch.float32]
@@ -1230,6 +1246,7 @@ class VAE:
 
     def clone(self):
         n = VAE(no_init=True)
+        n.detection_metadata = self.detection_metadata
         n.patcher = self.patcher.clone()
         n.first_stage_model = self.first_stage_model
         n.first_stage_model.current_patcher = n.patcher
@@ -1258,6 +1275,7 @@ class VAE:
         n.vae_dtype = self.vae_dtype
         n.output_device = self.output_device
         n.seamless_tiling = self.seamless_tiling
+        n.temporal_tiling = self.temporal_tiling
         if hasattr(self, "conv_out_channels"):
             n.conv_out_channels = self.conv_out_channels
         if hasattr(self, "audio_sample_rate_output"):
@@ -1377,8 +1395,8 @@ class VAE:
         else:
             extra_channel_size = self.extra_1d_channel
             out_channels = self.latent_channels * extra_channel_size
-            tile_x = tile_x // extra_channel_size
-            overlap = overlap // extra_channel_size
+            tile_x = tile_x // extra_channel_size // self.downscale_ratio * self.downscale_ratio  # whole latents
+            overlap = overlap // extra_channel_size // self.downscale_ratio * self.downscale_ratio
             upscale_amount = 1 / self.downscale_ratio
             encode_fn = lambda a: self.first_stage_model.encode((self.process_input(a)).to(self.vae_dtype).to(self.device)).reshape(1, out_channels, -1).to(dtype=self.vae_output_dtype())
 
@@ -1393,7 +1411,11 @@ class VAE:
         return comfy.utils.tiled_scale_multidim(samples, encode_fn, tile=(tile_t, tile_x, tile_y), overlap=overlap, upscale_amount=self.downscale_ratio, out_channels=self.latent_channels, downscale=True, index_formulas=self.downscale_index_formula, output_device=self.output_device)
 
     def _encode_tiled_owned(self, pixel_samples, **kwargs):
-        x = self.process_input(pixel_samples).to(self.vae_dtype).to(self.device)
+        x = self.process_input(pixel_samples).to(self.vae_dtype)
+        if getattr(self.first_stage_model, 'comfy_has_chunked_io', False):
+            kwargs["device"] = self.device
+        else:
+            x = x.to(self.device)
         out = self.first_stage_model.encode_tiled(x, **kwargs)
         return out.to(device=self.output_device, dtype=self.vae_output_dtype())
 
@@ -1468,7 +1490,9 @@ class VAE:
                 pixel_samples = None
                 comfy.model_management.soft_empty_cache()
                 dims = samples_in.ndim - 2
-                if dims == 1 or self.extra_1d_channel is not None:
+                if self.handles_tiling and self.extra_1d_channel is not None:
+                    pixel_samples = self._decode_tiled_owned(samples_in)
+                elif dims == 1 or self.extra_1d_channel is not None:
                     pixel_samples = self.decode_tiled_1d(samples_in)
                 elif dims == 2:
                     if self.handles_tiling:
@@ -1476,7 +1500,8 @@ class VAE:
                         overlap = tile // 4
                         pixel_samples = self._decode_tiled_owned(samples_in, tile_x=tile, tile_y=tile, overlap=overlap)
                     else:
-                        pixel_samples = self.decode_tiled_(samples_in)
+                        tile = min(64, 512 // self.spacial_compression_decode())
+                        pixel_samples = self.decode_tiled_(samples_in, tile_x=tile, tile_y=tile, overlap=tile // 4)
                 elif dims == 3:
                     tile = 256 // self.spacial_compression_decode()
                     # A VAE that can size its own tiles raises the 256-pixel floor.
@@ -1495,7 +1520,7 @@ class VAE:
                         model_management.load_models_gpu([self.patcher], memory_required=budget, force_full_load=self.disable_offload)
                         tile_t = samples_in.shape[2]
                         est = lambda tt, txy: self.memory_used_decode(self._tile_bounded_shape(samples_in.shape, txy, txy, tt), self.vae_dtype)
-                        while tile_t > 2 and est(tile_t, tile) > budget:
+                        while self.temporal_tiling and tile_t > 2 and est(tile_t, tile) > budget:
                             tile_t = -(-tile_t // 2)
                         while tile * 2 <= max(samples_in.shape[3], samples_in.shape[4]) and est(tile_t, tile * 2) <= budget:
                             tile *= 2
@@ -1538,6 +1563,8 @@ class VAE:
         samples = self.seamless_pad(samples, (-2, -1), 1)
         if self.latent_dim == 2 and samples.ndim == 5:
             samples = samples[:, :, 0]
+        if not self.temporal_tiling:
+            tile_t = samples.shape[2]
         memory_used = self.memory_used_decode(self._tile_bounded_shape(samples.shape, tile_x, tile_y, tile_t), self.vae_dtype)
         model_management.load_models_gpu([self.patcher], memory_required=memory_used, force_full_load=self.disable_offload)
         dims = samples.ndim - 2
@@ -1618,6 +1645,8 @@ class VAE:
                         samples = self._encode_tiled_owned(pixel_samples, tile_x=tile, tile_y=tile, overlap=overlap)
                     else:
                         samples = self.encode_tiled_3d(pixel_samples, tile_x=tile, tile_y=tile, overlap=(1, overlap, overlap))
+                elif self.handles_tiling and self.extra_1d_channel is not None:
+                    samples = self._encode_tiled_owned(pixel_samples)
                 elif self.latent_dim == 1 or self.extra_1d_channel is not None:
                     samples = self.encode_tiled_1d(pixel_samples)
                 else:
@@ -1661,7 +1690,7 @@ class VAE:
                 if self.handles_tiling:
                     samples = self._encode_tiled_owned(pixel_samples, **self._owned_tiled_args(tile_x, tile_y, overlap, tile_t, overlap_t))
                 else:
-                    if tile_t is not None:
+                    if tile_t is not None and self.temporal_tiling:
                         tile_t_latent = max(2, self.downscale_ratio[0](tile_t))
                     else:
                         tile_t_latent = 9999
@@ -2467,7 +2496,7 @@ def load_state_dict_guess_config(sd, output_vae=True, output_clip=True, output_c
     model_config = model_detection.model_config_from_unet(sd, diffusion_model_prefix, metadata=metadata)
     if model_config is None:
         logging.warning("Warning, This is not a checkpoint file, trying to load it as a diffusion model only.")
-        diffusion_model = load_diffusion_model_state_dict(sd, model_options=model_options, disable_dynamic=disable_dynamic)
+        diffusion_model = load_diffusion_model_state_dict(sd, model_options=model_options, metadata=metadata, disable_dynamic=disable_dynamic)
         if diffusion_model is None:
             return None
         return (diffusion_model, None, VAE(sd={}), None)  # The VAE object is there to throw an exception if it's actually used'
@@ -2693,11 +2722,20 @@ def save_checkpoint(output_path, model, clip=None, vae=None, clip_vision=None, m
         load_models.append(clip.load_model())
         clip_sd = clip.state_dict_for_saving()
     vae_sd = None
+    detection_metadata = getattr(model.model.model_config, "detection_metadata", {})
     if vae is not None:
         vae_sd = vae.get_sd()
+        vae_metadata = getattr(vae, "detection_metadata", {})
+        try:
+            vae_config = json.loads(vae_metadata.get("config", "{}"))
+        except ValueError:  # other tools store text that is not JSON here
+            vae_config = {}
+        detection_metadata = {**{k: v for k, v in vae_metadata.items() if k != "config"}, **detection_metadata}
+        if isinstance(vae_config, dict) and any(k != "transformer" for k in vae_config):  # its "transformer" part may be of another model
+            vae_config.pop("transformer", None)
+            detection_metadata["config"] = json.dumps({**json.loads(detection_metadata.get("config", "{}")), **vae_config})
 
-    if metadata is None:
-        metadata = {}
+    metadata = {**detection_metadata, **(metadata or {})}
     if clip is not None:
         metadata = {**metadata, **clip.tokenizer_metadata}
 

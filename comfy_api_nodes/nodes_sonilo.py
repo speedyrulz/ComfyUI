@@ -23,6 +23,7 @@ from comfy_api_nodes.util import (
     validate_string,
 )
 from comfy_api_nodes.util._helpers import (
+    await_with_interrupt,
     default_base_url,
     get_comfy_api_headers,
     get_node_id,
@@ -273,16 +274,16 @@ async def _stream_sonilo_music(
     timeout = aiohttp.ClientTimeout(total=1200.0, sock_read=300.0)
     async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
         PromptServer.instance.send_progress_text("Status: Queued", node_id)
-        async with session.post(url, data=form, headers=headers) as resp:
+        async with await await_with_interrupt(session.post(url, data=form, headers=headers)) as resp:
             if resp.status >= 400:
                 msg = await _extract_error_message(resp)
                 raise Exception(f"Sonilo API error ({resp.status}): {msg}")
 
             while True:
-                if is_processing_interrupted():
+                if is_processing_interrupted():  # a line that is already here is returned without this check
                     raise ProcessingInterrupted("Task cancelled")
 
-                raw_line = await resp.content.readline()
+                raw_line = await await_with_interrupt(resp.content.readline())
                 if not raw_line:
                     break
 
