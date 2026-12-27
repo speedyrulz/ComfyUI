@@ -3,6 +3,7 @@ import struct
 from types import SimpleNamespace
 
 
+import numpy as np
 import pytest
 import torch
 
@@ -11,6 +12,7 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy_extras.nodes_gaussian_splat as splat  # noqa: E402
 import comfy_extras.nodes_mesh_postprocess as pp  # noqa: E402
 from comfy_api.latest import Types  # noqa: E402
 from comfy_extras.mesh3d.fileio import gltf_read  # noqa: E402
@@ -146,3 +148,17 @@ def test_surface_net_is_closed_and_consistently_wound(voxels):
     assert torch.equal(directed.unique(), (edges[:, 1] * len(v) + edges[:, 0]).unique())  # and each has its opposite
     tri = v[f]
     assert (tri[:, 0] * torch.linalg.cross(tri[:, 1], tri[:, 2])).sum() > 0  # faces point outwards
+
+
+def test_splat_ply_is_written_without_a_tuple_per_splat(monkeypatch):
+    monkeypatch.setattr(splat, "tuple", None, raising=False)  # fails when called
+    gen = torch.Generator().manual_seed(0)
+    n, k = 5, 4
+    xyz, scales, rot, op, sh = (torch.rand(*s, generator=gen) for s in ((n, 3), (n, 3), (n, 4), (n, 1), (n, k, 3)))
+    header, body = splat._gaussian_ply_bytes(xyz, scales, rot, op, sh).split(b"end_header\n", 1)
+    names = [line.split()[-1].decode() for line in header.splitlines() if line.startswith(b"property")]
+    ply = np.frombuffer(body, dtype=[(name, "<f4") for name in names])
+    assert len(ply) == n and len(names) == 17 + 3 * (k - 1)
+    for name, want in {"y": xyz[:, 1], "nz": 0 * xyz[:, 0], "f_dc_2": sh[:, 0, 2], "f_rest_4": sh[:, 2, 1],
+                       "opacity": torch.logit(op[:, 0]), "scale_0": scales[:, 0].log(), "rot_3": rot[:, 3]}.items():
+        np.testing.assert_allclose(ply[name], want.numpy(), rtol=1e-4, atol=1e-5)

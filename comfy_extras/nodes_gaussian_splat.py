@@ -94,8 +94,7 @@ def _gaussian_ply_bytes(positions, scales, rotations, opacities, sh) -> bytes:
              + [f'f_dc_{i}' for i in range(3)]
              + [f'f_rest_{i}' for i in range(f_rest.shape[1])]
              + ['opacity'] + [f'scale_{i}' for i in range(3)] + [f'rot_{i}' for i in range(4)])
-    elements = np.empty(n, dtype=[(a, 'f4') for a in attrs])
-    elements[:] = list(map(tuple, np.concatenate([xyz, normals, f_dc, f_rest, op, scale, rot], axis=1)))
+    elements = np.concatenate([xyz, normals, f_dc, f_rest, op, scale, rot], axis=1)   # all float32
 
     header = "ply\nformat binary_little_endian 1.0\n" + f"element vertex {n}\n"
     header += "".join(f"property float {a}\n" for a in attrs) + "end_header\n"
