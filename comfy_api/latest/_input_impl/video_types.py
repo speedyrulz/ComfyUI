@@ -1658,8 +1658,26 @@ class VideoFromComponents(VideoInput):
         duration = duration or 0
         if strict_duration and duration and self.get_duration() < start_time + duration:
             return None
-        #TODO Consider tracking duration and trimming at time of save?
-        return VideoFromFile(self.get_stream_source(), start_time=start_time, duration=duration)
+        components = self.get_components()
+        frame_rate = float(components.frame_rate)
+        if start_time < 0:
+            start_time = max(len(components.images) / frame_rate + start_time, 0)
+        # frames shown from start_time on; the tolerance keeps rounding errors from skipping one
+        first = math.ceil(start_time * frame_rate - 1e-6)
+        last = math.ceil((start_time + duration) * frame_rate - 1e-6) if duration else None
+        images = components.images[first:last]
+        if len(images) == 0:
+            return None
+        components.images = images
+        if components.alpha is not None:
+            components.alpha = components.alpha[first:last]
+        if components.audio is not None:
+            sample_rate = components.audio["sample_rate"]
+            start_sample = round(first / frame_rate * sample_rate)
+            end_sample = round((first + len(images)) / frame_rate * sample_rate)
+            waveform = components.audio["waveform"][..., start_sample:end_sample]
+            components.audio = AudioInput({"waveform": waveform, "sample_rate": sample_rate}) if waveform.shape[-1] else None
+        return VideoFromComponents(components, self.__bit_depth, self.__color_space, self.__chroma_subsampling)
 
 
 class VideoFromList(VideoInput):

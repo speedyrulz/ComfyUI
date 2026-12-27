@@ -234,3 +234,23 @@ def test_trim_that_starts_after_the_end_is_refused(tmp_path):
     assert video.as_trimmed(10.0, 0, strict_duration=False) is None
     assert video.as_trimmed(0.5, 0, strict_duration=False).get_frame_count() == pytest.approx(FPS / 2, abs=1)
     assert video.as_trimmed(-10.0, 0, strict_duration=False).get_frame_count() == FPS
+
+
+@pytest.mark.parametrize("start_time,duration,first,last", [(0.4, 0.2, 10, 15), (0.4, 0, 10, 30), (-0.4, 0, 20, 30), (0, 0.4, 0, 10), (0.4, 9.0, 10, 30)])
+def test_trimming_a_created_video_cuts_its_tensors(start_time, duration, first, last):
+    images = torch.rand(30, 8, 8, 3)
+    alpha = torch.rand(30, 8, 8, 1)
+    waveform = torch.rand(1, 2, 5000 * 30 // FPS)
+    video = VideoFromComponents(
+        VideoComponents(images=images, alpha=alpha, audio={"waveform": waveform, "sample_rate": 5000}, frame_rate=Fraction(FPS), metadata={"a": 1}),
+        bit_depth=10, color_space="HDR", chroma_subsampling="444",
+    )
+    trimmed = video.as_trimmed(start_time, duration, strict_duration=False)
+    components = trimmed.get_components()
+    assert torch.equal(components.images, images[first:last])
+    assert torch.equal(components.alpha, alpha[first:last])
+    assert torch.equal(components.audio["waveform"], waveform[..., first * 200:last * 200])
+    assert (components.frame_rate, components.metadata) == (FPS, {"a": 1})
+    assert (trimmed.get_bit_depth(), trimmed.get_color_space(), trimmed.get_chroma_subsampling()) == (10, "HDR", "444")
+    assert video.get_components().images.shape[0] == 30
+    assert video.as_trimmed(1.2, 0, strict_duration=False) is None
