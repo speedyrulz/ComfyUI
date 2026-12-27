@@ -79,3 +79,10 @@ def test_grid_mesh_cuts_depth_jumps_at_every_decimation(decimation):
     z = vertices[faces][..., 2]
     assert set(z.unique().tolist()) == {1.0, 3.0}
     assert (z.amax(1) == z.amin(1)).all()
+
+
+@pytest.mark.parametrize("decimation", (1, 3, 8))
+def test_grid_mesh_uvs_point_at_pixel_centres(decimation):
+    ys, xs = torch.meshgrid(torch.arange(30.0), torch.arange(50.0), indexing="ij")
+    vertices, _, uvs = geometry.triangulate_grid_mesh(torch.stack([xs, ys, torch.ones_like(xs)], -1), decimation=decimation)
+    torch.testing.assert_close(uvs * torch.tensor([50.0, 30.0]) - 0.5, vertices[:, :2])
