@@ -717,14 +717,14 @@ def _create_weight_adapter(
     logging.debug(f"Creating weight adapter for {key} with shape {shape}")
 
     if len(shape) >= 2:
-        alpha = float(existing_weights.get(f"{key}.alpha", 1.0))
-        dora_scale = existing_weights.get(f"{key}.dora_scale", None)
+        alpha = existing_weights.get(f"{module_name}.alpha", None)
+        dora_scale = existing_weights.get(f"{module_name}.dora_scale", None)
 
         # Try to load existing adapter
         existing_adapter = None
         for adapter_cls in adapters:
             existing_adapter = adapter_cls.load(
-                module_name, existing_weights, alpha, dora_scale
+                module_name, existing_weights, 1.0 if alpha is None else float(alpha), dora_scale
             )
             if existing_adapter is not None:
                 break
@@ -734,6 +734,8 @@ def _create_weight_adapter(
 
         if existing_adapter is not None:
             train_adapter = existing_adapter.to_train().to(lora_dtype)
+            if alpha is None and existing_adapter.name in ("lora", "loha"):
+                train_adapter.alpha.data.fill_(train_adapter.rank)  # files without alpha load at scale 1
         else:
             # Use LoRA with alpha=1.0 by default
             train_adapter = adapter_cls.create_train(
@@ -746,28 +748,29 @@ def _create_weight_adapter(
         return train_adapter.train().requires_grad_(True), lora_params
     else:
         # 1D weight - use BiasDiff
-        diff = torch.nn.Parameter(
-            torch.zeros(module.weight.shape, dtype=lora_dtype, requires_grad=True)
-        )
+        diff = torch.nn.Parameter(torch.zeros(module.weight.shape, dtype=lora_dtype))
+        if f"{module_name}.diff" in existing_weights:
+            diff.data.copy_(existing_weights[f"{module_name}.diff"])
         diff_module = BiasDiff(diff).train().requires_grad_(True)
         lora_params[f"{module_name}.diff"] = diff
         return diff_module, lora_params
 
 
-def _create_bias_adapter(module, module_name, lora_dtype):
+def _create_bias_adapter(module, module_name, lora_dtype, existing_weights={}):
     """Create a bias adapter for a module with bias.
 
     Args:
         module: The module with bias
         module_name: Name of the module
         lora_dtype: dtype for LoRA weights
+        existing_weights: Dict of existing LoRA weights
 
     Returns:
         tuple: (bias_module, lora_params dict)
     """
-    bias = torch.nn.Parameter(
-        torch.zeros(module.bias.shape, dtype=lora_dtype, requires_grad=True)
-    )
+    bias = torch.nn.Parameter(torch.zeros(module.bias.shape, dtype=lora_dtype))
+    if f"{module_name}.diff_b" in existing_weights:
+        bias.data.copy_(existing_weights[f"{module_name}.diff_b"])
     bias_module = BiasDiff(bias).train().requires_grad_(True)
     lora_params = {f"{module_name}.diff_b": bias}
     return bias_module, lora_params
@@ -801,7 +804,7 @@ def _setup_lora_adapters(mp, existing_weights, algorithm, lora_dtype, rank):
                 all_weight_adapters.append(adapter)
 
             if hasattr(m, "bias") and m.bias is not None:
-                bias_adapter, bias_params = _create_bias_adapter(m, n, lora_dtype)
+                bias_adapter, bias_params = _create_bias_adapter(m, n, lora_dtype, existing_weights)
                 lora_sd.update(bias_params)
                 key = f"{n}.bias"
                 mp.add_weight_wrapper(key, bias_adapter)
@@ -855,7 +858,7 @@ def _setup_lora_adapters_bypass(mp, existing_weights, algorithm, lora_dtype, ran
 
             if hasattr(m, "bias") and m.bias is not None:
                 # Bias adapters still use weight wrapper (bias is usually not quantized)
-                bias_adapter, bias_params = _create_bias_adapter(m, n, lora_dtype)
+                bias_adapter, bias_params = _create_bias_adapter(m, n, lora_dtype, existing_weights)
                 lora_sd.update(bias_params)
                 key = f"{n}.bias"
                 mp.add_weight_wrapper(key, bias_adapter)

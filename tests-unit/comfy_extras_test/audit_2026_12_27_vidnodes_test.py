@@ -221,3 +221,23 @@ def test_ltxv_inplace_trims_long_clips(frames):
     encoded = vae.encode(clip[:25])
     assert out["samples"].shape == (1, 128, 4, 2, 2)
     assert torch.equal(out["samples"][:, :, :encoded.shape[2]], encoded)
+
+
+@pytest.mark.parametrize("algorithm", ["LoRA", "LoHa"])
+@pytest.mark.parametrize("alpha", [1.0, 8.0, None])
+def test_continued_lora_starts_with_the_changes_in_the_file(algorithm, alpha):
+    linear, norm = torch.nn.Linear(6, 5), torch.nn.LayerNorm(6)
+    trained = nodes_train.adapter_maps[algorithm].create_train(linear.weight, rank=4)
+    sd = {f"m.{k}": torch.randn(p.shape) for k, p in trained.named_parameters() if k != "alpha"}
+    if alpha is not None:
+        sd["m.alpha"] = torch.tensor(alpha)
+    sd.update({"m.diff_b": torch.randn(5), "n.diff": torch.randn(6)})
+
+    adapter, _ = nodes_train._create_weight_adapter(linear, "m", sd, algorithm, torch.float32, 2)
+    loaded = nodes_train.adapter_maps[algorithm].load("m", sd, alpha, None)
+    expected = loaded.calculate_weight(linear.weight.data.clone(), "m.weight", 1.0, 1.0, None, lambda x: x)
+    assert torch.allclose(adapter(linear.weight), expected, atol=1e-5)
+    bias, _ = nodes_train._create_bias_adapter(linear, "m", torch.float32, sd)
+    assert torch.equal(bias.bias, sd["m.diff_b"]) and bias.bias.requires_grad
+    weight, _ = nodes_train._create_weight_adapter(norm, "n", sd, algorithm, torch.float32, 2)
+    assert torch.equal(weight.bias, sd["n.diff"]) and weight.bias.requires_grad
