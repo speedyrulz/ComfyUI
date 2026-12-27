@@ -158,6 +158,8 @@ def _import_keyframes_against_stub():
     }
     saved = {name: sys.modules.get(name) for name in stubs}
     sys.modules.update(stubs)
+    # Another test file may have imported the module against the real nodes_lt already.
+    real = sys.modules.pop("comfy_extras.nodes_lt_keyframes", None)
     try:
         import comfy_extras.nodes_lt_keyframes as module
 
@@ -172,6 +174,8 @@ def _import_keyframes_against_stub():
         # rather than let a later import pick up a stub-backed copy. The reference
         # returned to this module keeps working.
         sys.modules.pop("comfy_extras.nodes_lt_keyframes", None)
+        if real is not None:
+            sys.modules["comfy_extras.nodes_lt_keyframes"] = sys.modules["comfy_extras"].nodes_lt_keyframes = real
 
 
 keyframes = _import_keyframes_against_stub()
