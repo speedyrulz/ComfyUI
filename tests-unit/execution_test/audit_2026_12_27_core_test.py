@@ -13,6 +13,7 @@ if not torch.cuda.is_available():
 import execution  # noqa: E402
 import nodes  # noqa: E402
 from comfy_api.latest import io, ui  # noqa: E402
+from comfy_execution.graph_utils import ExecutionBlocker  # noqa: E402
 
 
 def run(prompt):
@@ -94,3 +95,20 @@ def test_ui_values_of_a_mapped_node_keep_keys_that_some_results_lack(register, s
     output = result.history_result["outputs"]["2"]
     assert [image["filename"] for image in output["images"]] == [f"{n}.png" for n in sizes]
     assert output["animated"] == [True]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_v3_node_can_return_a_silent_blocker_in_a_dict(register, is_async):
+    def gate(cls):
+        return {"result": ExecutionBlocker(None), "ui": {"state": ["blocked"]}}
+
+    async def async_gate(cls):
+        return gate(cls)
+
+    received = []
+    register("Gate", [], async_gate if is_async else gate, outputs=[io.Int.Output(), io.Int.Output()])
+    register("Save", [io.Int.Input("n")], lambda cls, n: received.append(n), is_output_node=True)
+    _, result, _ = run({"1": {"class_type": "Gate"}, "2": {"class_type": "Save", "inputs": {"n": ["1", 1]}}})
+    assert result.success, result.status_messages
+    assert received == []
+    assert result.history_result["outputs"]["1"] == {"state": ["blocked"]}

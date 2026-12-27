@@ -2233,6 +2233,8 @@ class _ComfyNodeBaseInternal(_ComfyNodeInternal):
         elif isinstance(to_return, tuple):
             to_return = NodeOutput(*to_return)
         elif isinstance(to_return, dict):
+            if isinstance(to_return.get("result"), ExecutionBlocker):
+                to_return = to_return | {"result": (to_return["result"],) * len(cls.RETURN_TYPES)}
             to_return = NodeOutput.from_dict(to_return)
         elif isinstance(to_return, ExecutionBlocker):
             to_return = NodeOutput(*[to_return] * len(cls.RETURN_TYPES))
@@ -2253,6 +2255,8 @@ class _ComfyNodeBaseInternal(_ComfyNodeInternal):
         elif isinstance(to_return, tuple):
             to_return = NodeOutput(*to_return)
         elif isinstance(to_return, dict):
+            if isinstance(to_return.get("result"), ExecutionBlocker):
+                to_return = to_return | {"result": (to_return["result"],) * len(cls.RETURN_TYPES)}
             to_return = NodeOutput.from_dict(to_return)
         elif isinstance(to_return, ExecutionBlocker):
             to_return = NodeOutput(*[to_return] * len(cls.RETURN_TYPES))
