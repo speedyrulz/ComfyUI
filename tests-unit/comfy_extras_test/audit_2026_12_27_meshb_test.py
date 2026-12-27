@@ -86,3 +86,17 @@ def test_grid_mesh_uvs_point_at_pixel_centres(decimation):
     ys, xs = torch.meshgrid(torch.arange(30.0), torch.arange(50.0), indexing="ij")
     vertices, _, uvs = geometry.triangulate_grid_mesh(torch.stack([xs, ys, torch.ones_like(xs)], -1), decimation=decimation)
     torch.testing.assert_close(uvs * torch.tensor([50.0, 30.0]) - 0.5, vertices[:, :2])
+
+
+def test_moge_inference_moves_results_to_the_intermediate_device(monkeypatch):
+    class Model:
+        def infer(self, image, **kwargs):
+            b, _, h, w = image.shape
+            return {"points": torch.zeros(b, h, w, 3), "depth": torch.zeros(b, h, w), "intrinsics": torch.zeros(b, 3, 3),
+                    "mask": torch.ones(b, h, w, dtype=torch.bool), "normal": torch.zeros(b, h, w, 3)}
+
+    monkeypatch.setattr(comfy.model_management, "intermediate_device", lambda: torch.device("meta"))
+    out = nodes_moge.MoGeInference.execute(Model(), torch.zeros(3, 4, 6, 3), 9, 0.0, 2, True, True, 3).args[0]
+    assert out["image"].device.type == "cpu"
+    for key in ("points", "depth", "intrinsics", "mask", "normal"):
+        assert out[key].device.type == "meta" and out[key].shape[0] == 3

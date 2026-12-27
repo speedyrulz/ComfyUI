@@ -245,14 +245,16 @@ class MoGeInference(io.ComfyNode):
         B = bchw.shape[0]
         fov = None if fov_x_degrees <= 0 else float(fov_x_degrees)
 
+        out_device = comfy.model_management.intermediate_device()
         pbar = comfy.utils.ProgressBar(B)
         chunks: list[dict] = []
         with tqdm(total=B, desc="MoGe inference") as tq:
             for i in range(0, B, batch_size):
                 chunk = bchw[i:i + batch_size]
-                chunks.append(moge_model.infer(chunk, resolution_level=resolution_level, fov_x=fov,
-                                               force_projection=force_projection, apply_mask=apply_mask,
-                                               refine_steps=refine_steps))
+                result = moge_model.infer(chunk, resolution_level=resolution_level, fov_x=fov,
+                                          force_projection=force_projection, apply_mask=apply_mask,
+                                          refine_steps=refine_steps)
+                chunks.append({k: v.to(out_device) for k, v in result.items()})
                 pbar.update_absolute(min(i + batch_size, B))
                 tq.update(chunk.shape[0])
 
