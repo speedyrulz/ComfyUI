@@ -119,3 +119,11 @@ def test_tiny_avif_is_refused_before_the_encoder_runs(tmp_path):
     with pytest.raises(ValueError, match="8x8"):
         nodes_images._save_avif(torch.zeros(1, 8, 8, 3), str(path), "auto", "sRGB", 18)
     assert not path.exists()
+
+
+def test_merged_fp16_tiles_keep_the_corners():
+    image = torch.full((1, 256, 320, 3), 0.8, dtype=torch.float16)
+    tiles = nodes_images.SplitImageToTileList.execute(image, 128, 128, 32).result[0]
+    merged = nodes_images.ImageMergeTileList.execute(tiles, [320], [256], [32]).result[0]
+    assert merged.dtype == torch.float16
+    assert (merged - image).abs().max() < 1e-3
