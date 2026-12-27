@@ -835,7 +835,11 @@ class VideoFromFile(VideoInput):
                                 if comp.is_alpha or frame.format.name == "pal8":
                                     alpha_channel = True
                                     break
-                            if frame.format.name in ("yuvj420p", "yuvj422p", "yuvj444p", "rgb24", "rgba", "pal8"):
+                            # swscale scales 8 bit RGB and gray by 1/256 when it converts to float, which turns white into 0.996
+                            if frame.format.name in (
+                                "yuvj420p", "yuvj422p", "yuvj444p", "rgb24", "rgba", "pal8", "gray", "ya8", "monob", "monow",
+                                "bgr24", "bgra", "argb", "bgr0", "rgb0", "gbrp", "gbrap",
+                            ):
                                 if isinstance(alphas, HostFrames):  # it holds float32; blocks keep 8 bits until tensor()
                                     process_image_format = lambda a: np.divide(a, 255.0, dtype=np.float32)
                                 if alpha_channel:

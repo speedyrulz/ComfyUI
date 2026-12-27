@@ -29,3 +29,34 @@ def test_frames_without_timestamps_load(load, tmp_path):
             container.mux(stream.encode(av.VideoFrame.from_ndarray(np.full((48, 64, 3), 128, np.uint8), format="rgb24")))
         container.mux(stream.encode(None))
     assert load("raw.h264")[0].shape == (3, 48, 64, 3)
+
+
+@pytest.mark.parametrize("width", (64, 45))
+@pytest.mark.parametrize("mode,name,options", (
+    ("L", "x.png", {}), ("LA", "x.png", {}), ("1", "x.png", {}), ("RGB", "x.bmp", {}), ("RGBA", "x.tga", {}),
+    ("L", "x.gif", {}), ("RGB", "x.sgi", {}), ("RGB", "x.webp", {"lossless": True}),
+))
+def test_8_bit_images_load_exactly(load, tmp_path, mode, name, options, width):
+    gray = Image.fromarray((np.arange(33 * width) % 256).reshape(33, width).astype(np.uint8))
+    alpha = gray.transpose(Image.Transpose.ROTATE_180)
+    if mode == "LA":
+        image = Image.merge("LA", (gray, alpha))
+    elif mode.startswith("RGB"):
+        image = Image.merge(mode, (gray, alpha, gray, alpha)[:len(mode)])
+    else:
+        image = gray.convert(mode)
+    image.save(tmp_path / name, **options)
+    with Image.open(tmp_path / name) as saved:
+        expected = torch.from_numpy(np.asarray(saved.convert("RGB")).astype(np.float32) / 255)[None]
+
+    loaded, mask = load(name)
+    assert torch.equal(loaded, expected)
+    assert loaded.max() == 1.0
+    if mode in ("LA", "RGBA"):
+        assert torch.equal(mask, 1 - torch.from_numpy(np.asarray(alpha).astype(np.float32) / 255)[None])
+
+
+def test_16_bit_gray_keeps_its_precision(load, tmp_path):
+    values = np.linspace(0, 65535, 33 * 64).reshape(33, 64).astype(np.uint16)
+    Image.fromarray(values).save(tmp_path / "x.png")
+    np.testing.assert_allclose(load("x.png")[0][0, ..., 0].numpy(), values / 65535, atol=1e-6)
