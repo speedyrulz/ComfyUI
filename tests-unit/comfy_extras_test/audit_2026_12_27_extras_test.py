@@ -3,6 +3,7 @@ import os
 from types import SimpleNamespace
 
 import numpy as np
+import kornia
 import pytest
 import scipy.ndimage
 import torch
@@ -17,7 +18,7 @@ import comfy.model_management  # noqa: E402
 import comfy.sampler_helpers  # noqa: E402
 import folder_paths  # noqa: E402
 import nodes  # noqa: E402
-from comfy_extras import compositor_blend, nodes_compositing, nodes_dataset, nodes_mask, nodes_post_processing, nodes_rebatch, nodes_upscale_model  # noqa: E402
+from comfy_extras import compositor_blend, nodes_canny, nodes_compositing, nodes_dataset, nodes_mask, nodes_post_processing, nodes_rebatch, nodes_upscale_model  # noqa: E402
 from comfy_extras import nodes_latent  # noqa: E402
 
 
@@ -240,3 +241,14 @@ def test_grow_mask_takes_half_precision():
     out = nodes_mask.GrowMask.execute(mask, 2, True).args[0]
     assert out.dtype == torch.float16
     assert torch.equal(out.float(), nodes_mask.GrowMask.execute(mask.float(), 2, True).args[0])
+
+
+def test_canny_filters_one_frame_at_a_time(monkeypatch):
+    video = torch.nn.functional.interpolate(torch.rand(3, 3, 6, 8, generator=torch.Generator().manual_seed(0)), size=(48, 64), mode="bilinear").movedim(1, -1)
+    edges = kornia.filters.canny(video.movedim(-1, 1), 0.1, 0.3)[1]
+    batches = []
+    canny = nodes_canny.canny
+    monkeypatch.setattr(nodes_canny, "canny", lambda x, *args: batches.append(len(x)) or canny(x, *args))
+    out = nodes_canny.Canny.execute(video, 0.1, 0.3).args[0]
+    assert batches == [1, 1, 1] and edges.any()
+    assert torch.equal(out, edges.repeat(1, 3, 1, 1).movedim(1, -1))
