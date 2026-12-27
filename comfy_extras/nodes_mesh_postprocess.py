@@ -1033,8 +1033,10 @@ def _render_view(tri, bvh, uv, faces, texture_hwc, eye, f, r, u, fov, H, W, ray_
 
 def _position_groups(vertices_np):
     """Group index per vertex; coincident positions (quantized to ~1e-5 of the bbox) share one."""
-    lo = vertices_np.min(0)
-    inv_tol = 1.0 / (max(float((vertices_np.max(0) - lo).max()), 1e-9) * 1e-5)
+    finite = np.isfinite(vertices_np)  # one NaN in the bbox would put every vertex in the same group
+    lo = vertices_np.min(0, where=finite, initial=np.inf)
+    hi = vertices_np.max(0, where=finite, initial=-np.inf)
+    inv_tol = 1.0 / (max(float((hi - lo).max()), 1e-9) * 1e-5)
     q = np.round((vertices_np - lo) * inv_tol).astype(np.int64)
     return np.unique(q, axis=0, return_inverse=True)[1]
 

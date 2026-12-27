@@ -201,6 +201,16 @@ def test_crease_angle_keeps_an_unwelded_box_sharp():
     assert torch.equal(out.normals[0].abs().max(-1).values, torch.ones(36))
 
 
+@pytest.mark.parametrize("crease_angle", (60.0, 180.0))
+@pytest.mark.parametrize("bad", (np.nan, np.inf))
+def test_smooth_normals_ignore_a_vertex_that_is_not_finite(crease_angle, bad):
+    vertices, faces = sphere()
+    expected = nodes_mesh_postprocess.MeshSmoothNormals.execute(make_mesh(vertices, faces), crease_angle).args[0].normals[0]
+    broken = np.concatenate([vertices, np.full((1, 3), bad, np.float32)])
+    out = nodes_mesh_postprocess.MeshSmoothNormals.execute(make_mesh(broken, faces), crease_angle).args[0].normals[0]
+    assert torch.equal(out[:len(expected)], expected)
+
+
 def strips(widths, n=8):
     """Separate open strips, like hair cards."""
     z = np.linspace(0, 1, n + 1)
