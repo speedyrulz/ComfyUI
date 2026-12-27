@@ -184,3 +184,18 @@ def test_repeated_images_and_texts_are_encoded_once(dataset):
     assert len(pixels) == 8 and prompts == ["", "caption 0", "caption 1", "caption 2", "caption 3"]
     assert all(torch.equal(latent["samples"], image.movedim(-1, 1) * 2) for latent, image in zip(latents, images, strict=True))
     assert [cond[0][0] for cond in conds] == texts
+
+
+@pytest.mark.parametrize("node", [nodes_dataset.LoadImageDataSetFromFolderNode, nodes_dataset.LoadImageTextDataSetFromFolderNode,
+                                  nodes_dataset.LoadVideoDataSetFromFolderNode, nodes_dataset.LoadVideoTextDataSetFromFolderNode, nodes_dataset.LoadTrainingDataset])
+def test_folder_loaders_notice_changed_files(dataset, node, monkeypatch):
+    monkeypatch.setattr(folder_paths, "get_folder_paths", lambda name: [str(dataset.parent)])
+    seen = [node.fingerprint_inputs("set")]
+    assert node.fingerprint_inputs("set") == seen[0]
+    (dataset / "img0.txt").write_text("a longer caption")
+    seen.append(node.fingerprint_inputs("set"))
+    (dataset / "2_cat" / "new.png").write_bytes(b"x")
+    seen.append(node.fingerprint_inputs("set"))
+    (dataset / "img1.png").unlink()
+    seen.append(node.fingerprint_inputs("set"))
+    assert all(a != b for a, b in zip(seen, seen[1:]))
