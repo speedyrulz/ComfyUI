@@ -11,13 +11,14 @@ if not torch.cuda.is_available():
 import comfy.ldm.ace.ace_step15  # noqa: E402
 import comfy.ldm.audio.dit  # noqa: E402
 import comfy.ldm.common_dit  # noqa: E402
+import comfy.ldm.hidream_o1.model  # noqa: E402
 import comfy.ldm.sam3.sam  # noqa: E402
 import comfy.model_management  # noqa: E402
 import comfy.model_patcher  # noqa: E402
 import comfy.ops  # noqa: E402
 import comfy.samplers  # noqa: E402
 import comfy.supported_models  # noqa: E402
-from comfy_extras import nodes_sam3  # noqa: E402
+from comfy_extras import nodes_hidream_o1, nodes_sam3  # noqa: E402
 
 CPU = torch.device("cpu")
 HUNYUAN_VIDEO = dict(image_model="hunyuan_video", in_channels=16, out_channels=16, vec_in_dim=32, context_in_dim=48, hidden_size=64, mlp_ratio=2.0, num_heads=2, depth=1,
@@ -286,3 +287,35 @@ def test_ace_step15_cache_compares_all_inputs():
     for change, expected in zip(changes, plain):
         assert torch.equal(model(timestep=torch.tensor([0.5]), **{**base, **change}), expected)
     assert len(model.condition_cache) == 4
+
+
+def test_hidream_o1_caches_hit_in_bf16_and_end_with_the_run(monkeypatch):
+    model = build("HiDreamO1", dict(image_model="hidream_o1", text_config_overrides=dict(vocab_size=151936, hidden_size=64, intermediate_size=96, num_hidden_layers=2, num_attention_heads=2,
+                                                                                       num_key_value_heads=1, head_dim=32, rope_dims=[6, 5, 5]),
+                                    vision_config_overrides=dict(hidden_size=32, num_heads=2, intermediate_size=48, depth=2)), cast=torch.bfloat16)
+    dit = model.diffusion_model
+    encoded, prefixes = [], []
+    dit.visual.register_forward_hook(lambda *args: encoded.append(1))
+    dit.language_model.layers[0].register_forward_pre_hook(lambda module, args, kwargs: prefixes.append(not kwargs.get("past_key_value")), with_kwargs=True)
+    refs = [torch.rand(1, 96, 64, 3, generator=torch.Generator().manual_seed(i)) for i in range(2)]
+
+    def cond(tokens, seed, ref):
+        ids = torch.randint(100, 1000, (1, tokens), generator=torch.Generator().manual_seed(seed))
+        cond = [[torch.zeros(1, 1, 1), {"pooled_output": None, "text_input_ids": torch.cat((ids, torch.tensor([[comfy.ldm.hidream_o1.model.TMS_TOKEN_ID]])), 1)}]]
+        return nodes_hidream_o1.HiDreamO1ReferenceImages.execute(positive=cond, negative=cond, images={"image_1": ref}).args[0]
+
+    def run(batch, negative_tokens, ref=refs[0], **kwargs):
+        encoded.clear()
+        prefixes.clear()
+        out = sample(model, rand(batch, 3, 64, 96), cond(12, 1, ref), cond(negative_tokens, 2, ref), **kwargs)
+        assert dit._visual_cache is None and dit._kv_cache_entries == []
+        return out
+
+    for batch, negative_tokens, passes in ((1, 9, 2), (2, 9, 2), (1, 12, 1)):
+        out = run(batch, negative_tokens)
+        assert len(encoded) == 1 and sum(prefixes) == passes
+        # hooks can change the weights between steps: nothing is reused, with the same result
+        torch.testing.assert_close(run(batch, negative_tokens, hook_patches={"hook": {}}), out)
+        assert len(encoded) == len(prefixes) == sum(prefixes) == 3 * passes
+
+    assert not torch.equal(run(1, 9, refs[1]), run(1, 9))

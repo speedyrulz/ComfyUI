@@ -2551,6 +2551,19 @@ class HiDreamO1(BaseModel):
     def __init__(self, model_config, model_type=ModelType.FLOW, device=None):
         super().__init__(model_config, model_type, device=device, unet_model=comfy.ldm.hidream_o1.model.HiDreamO1Transformer)
 
+    @property
+    def current_patcher(self):
+        return self._current_patcher
+
+    @current_patcher.setter
+    def current_patcher(self, patcher):
+        # set by pre_run / cleanup: the caches are freed after the run, and off when hooks can repatch weights mid-run
+        self._current_patcher = patcher
+        diffusion_model = getattr(self, "diffusion_model", None)
+        if diffusion_model is not None:
+            diffusion_model.clear_kv_cache()
+            diffusion_model.cache_enabled = patcher is None or len(patcher.hook_patches) == 0
+
     def extra_conds(self, **kwargs):
         # The prefix cache is only valid within one run, the weights may have been patched since.
         self.diffusion_model.clear_kv_cache()

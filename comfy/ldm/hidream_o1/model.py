@@ -14,7 +14,9 @@ import einops
 import torch
 import torch.nn as nn
 
+import comfy.conds
 import comfy.ldm.common_dit
+import comfy.model_management
 import comfy.patcher_extension
 from comfy.ldm.modules.attention import ComfyAttention
 from comfy.ldm.modules.diffusionmodules.mmdit import TimestepEmbedder
@@ -132,6 +134,7 @@ class HiDreamO1Transformer(nn.Module):
 
         self._visual_cache = None
         self._kv_cache_entries = []
+        self.cache_enabled = True
 
     def clear_kv_cache(self):
         self._kv_cache_entries = []
@@ -163,12 +166,15 @@ class HiDreamO1Transformer(nn.Module):
         vinputs = torch.cat([z, ref_patches.to(z.dtype)], dim=1) if ref_patches is not None else z
 
         inputs_embeds = self.language_model.embed_tokens(input_ids).to(x.dtype)
+        image_embeds = None
+        cache_enabled = self.cache_enabled and not comfy.model_management.in_training
 
         if ref_pixel_values is not None and ref_image_grid_thw is not None:
             # ViT output is constant across sampling steps within a generation
-            # identity-key by the input tensor so refs don't recompute every step.
-            cached = self._visual_cache
-            if cached is not None and cached[0] is ref_pixel_values:
+            # key by content: the conds are cast to new tensors on every step.
+            refs = (ref_pixel_values, ref_image_grid_thw)
+            cached = self._visual_cache if cache_enabled else None
+            if cached is not None and comfy.conds.is_equal(cached[0], refs):
                 image_embeds = cached[1]
             else:
                 ref_pv = ref_pixel_values.to(inputs_embeds.device)
@@ -179,7 +185,8 @@ class HiDreamO1Transformer(nn.Module):
                 if ref_grid.dim() == 3:
                     ref_grid = ref_grid[0]
                 image_embeds = self.visual(ref_pv, ref_grid).to(inputs_embeds.dtype)
-                self._visual_cache = (ref_pixel_values, image_embeds)
+                if cache_enabled:
+                    self._visual_cache = (refs, image_embeds)
             # image_pad positions identical across batch (input_ids shared cond/uncond).
             image_idx = (input_ids[0] == IMAGE_TOKEN_ID).nonzero(as_tuple=True)[0]
             if image_idx.shape[0] != image_embeds.shape[0]:
@@ -207,11 +214,10 @@ class HiDreamO1Transformer(nn.Module):
         transformer_options["total_blocks"] = len(self.language_model.layers)
         transformer_options["block_type"] = "double"
 
-        # Cache prefix K/V across steps. Key includes input_ids (prompt), ref_id
+        # Cache prefix K/V across steps. Key includes input_ids (prompt), image_embeds
         # (refs scatter into inputs_embeds), and position_ids (RoPE baked into cached K).
-        can_cache = not blocks_replace and ar_len > 0
+        can_cache = cache_enabled and not blocks_replace and ar_len > 0
         cache_len = ar_len if can_cache else 0
-        ref_id = id(ref_pixel_values) if ref_pixel_values is not None else None
         pos_ids_key = position_ids[..., :cache_len] if can_cache else position_ids
         cache_entries = self._kv_cache_entries
         # Drop stale entries from a previous device (model was unloaded and reloaded).
@@ -225,7 +231,7 @@ class HiDreamO1Transformer(nn.Module):
                 ep = entry["position_ids"]
                 if (entry["cache_len"] == cache_len
                         and ck.shape == input_ids.shape and torch.equal(ck, input_ids)
-                        and entry["ref_id"] == ref_id
+                        and entry["image_embeds"] is image_embeds
                         and ep.shape == pos_ids_key.shape and torch.equal(ep, pos_ids_key)):
                     kv_cache = entry
                     break
@@ -282,7 +288,7 @@ class HiDreamO1Transformer(nn.Module):
                     "input_ids": input_ids.clone(),
                     "cache_len": cache_len,
                     "kv": snapshots,
-                    "ref_id": ref_id,
+                    "image_embeds": image_embeds,
                     "position_ids": pos_ids_key.clone(),
                 }
                 self._kv_cache_entries = (cache_entries + [new_entry])[-2:]
