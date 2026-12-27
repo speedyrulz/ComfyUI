@@ -13,11 +13,13 @@ import comfy.audio_encoders.audio_encoders  # noqa: E402
 import comfy.bg_removal_model  # noqa: E402
 import comfy.clip_model  # noqa: E402
 import comfy.latent_formats  # noqa: E402
+import comfy.ldm.audio.vae_sa3  # noqa: E402
 import comfy.ldm.cogvideo.vae  # noqa: E402
 import comfy.ldm.lightricks.vae.audio_vae  # noqa: E402
 import comfy.ldm.minimax.audio_vae  # noqa: E402
 import comfy.model_management  # noqa: E402
 import comfy.model_patcher  # noqa: E402
+import comfy.ops  # noqa: E402
 import comfy.sd  # noqa: E402
 import comfy.taesd.taehv  # noqa: E402
 import comfy.taesd.taesd  # noqa: E402
@@ -274,3 +276,29 @@ def test_supir_control_is_known_to_the_model_patcher():
         if block in (2, 5):
             patches["forward_timestep_embed_patch"][0][1](lambda h, output_shape: h, x, None, None, options, None)
     assert patch.cached_features is None
+
+
+@pytest.mark.parametrize("length", [5, 17, 68, 70, 136, 200])
+def test_stable_audio_3_window_attention_matches_the_full_mask(length):
+    sa3 = comfy.ldm.audio.vae_sa3
+    generator = torch.Generator().manual_seed(0)
+    q, k, v = (torch.randn(2, 3, length, 8, generator=generator) for _ in range(3))
+    mask = sa3._sliding_window_mask(length, 17, q.device, q.dtype)
+    expected = sa3.optimized_attention(q, k, v, 3, mask=mask, skip_reshape=True)
+    out = sa3._window_attention(q, k, v, 3, 17, skip_reshape=True)
+    assert torch.allclose(out, expected, atol=1e-5)
+
+
+def test_stable_audio_3_vae_does_not_attend_to_the_whole_clip(monkeypatch):
+    sa3 = comfy.ldm.audio.vae_sa3
+    block = random_weights(sa3.TransformerResamplingBlock(8, 32, 16, type="decoder", transformer_depth=1, dim_heads=16, sliding_window=[1, 1],
+                                                          operations=comfy.ops.disable_weight_init))
+    attention = sa3.optimized_attention
+    keys = []
+
+    def record(q, k, v, heads, **kwargs):
+        keys.append(k.shape[2])
+        return attention(q, k, v, heads, **kwargs)
+    monkeypatch.setattr(sa3, "optimized_attention", record)
+    assert block(torch.randn(1, 8, 40)).shape == (1, 32, 640)
+    assert keys == [102, 102]

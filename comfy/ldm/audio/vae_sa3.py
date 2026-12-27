@@ -1,5 +1,8 @@
+from functools import partial
+
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 import comfy.ops
 import comfy.model_management
@@ -33,6 +36,23 @@ def _sliding_window_mask(seq_len, window, device, dtype):
         torch.full((1,), torch.finfo(dtype).min / 4, device=device, dtype=dtype),
         torch.zeros(1, device=device, dtype=dtype),
     )
+
+
+def _window_attention(q, k, v, heads, window, **kwargs):
+    """Attention with _sliding_window_mask, in blocks that only see the keys in reach: the full mask of a long clip needs gigabytes."""
+    B, H, N, D = q.shape
+    size = 4 * window
+    blocks = -(-N // size)
+    pad = blocks * size - N
+    q = F.pad(q, (0, 0, 0, pad)).reshape(B, H, blocks, size, D).transpose(1, 2).flatten(0, 1)
+    k, v = (F.pad(t, (0, 0, window, pad + window)).unfold(2, size + 2 * window, size).permute(0, 2, 1, 4, 3).flatten(0, 1) for t in (k, v))
+
+    mask = _sliding_window_mask(size + 2 * window, window, q.device, q.dtype)[window:-window]
+    keys = torch.arange(blocks, device=q.device)[:, None] * size + torch.arange(-window, size + window, device=q.device)
+    mask = mask.masked_fill(((keys < 0) | (keys >= N))[:, None], torch.finfo(q.dtype).min / 4)
+
+    out = optimized_attention(q, k, v, heads, mask=mask.repeat(B, 1, 1), **kwargs)
+    return out.reshape(B, blocks * size, -1)[:, :N]
 
 
 class DynamicTanh(nn.Module):
@@ -100,9 +120,10 @@ class Attention(nn.Module):
             self.q_norm = operations.RMSNorm(dim_heads, eps=qk_norm_eps, dtype=dtype, device=device)
             self.k_norm = operations.RMSNorm(dim_heads, eps=qk_norm_eps, dtype=dtype, device=device)
 
-    def forward(self, x, rotary_pos_emb=None, mask=None, **kwargs):
+    def forward(self, x, rotary_pos_emb=None, window=None, **kwargs):
         B, N, _ = x.shape
         h = self.num_heads
+        attention = optimized_attention if window is None else partial(_window_attention, window=window)
 
         qkv = self.to_qkv(x)
         if self.differential:
@@ -138,11 +159,11 @@ class Attention(nn.Module):
                 k_diff = _apply_rotary_pos_emb(k_diff.float(), freqs).to(k_dtype)
 
         if self.differential:
-            out = (optimized_attention(q, k, v, h, mask=mask, skip_reshape=True, low_precision_attention=False)
-                   - optimized_attention(q_diff, k_diff, v, h, mask=mask, skip_reshape=True, low_precision_attention=False))
+            out = (attention(q, k, v, h, skip_reshape=True, low_precision_attention=False)
+                   - attention(q_diff, k_diff, v, h, skip_reshape=True, low_precision_attention=False))
             del q, k, v, q_diff, k_diff
         else:
-            out = optimized_attention(q, k, v, h, mask=mask, skip_reshape=True, low_precision_attention=False)
+            out = attention(q, k, v, h, skip_reshape=True, low_precision_attention=False)
             del q, k, v
 
         return self.to_out(out)
@@ -208,10 +229,10 @@ class TransformerBlock(nn.Module):
                               dtype=dtype, device=device, operations=operations, **ff_kwargs)
         self.rope = RotaryEmbedding(dim_heads // 2, dtype=dtype, device=device) if add_rope else None
 
-    def forward(self, x, mask=None, **kwargs):
+    def forward(self, x, window=None, **kwargs):
         rope = self.rope.forward_from_seq_len(x.shape[-2], device=x.device) \
                if self.rope is not None else None
-        x = x + self.self_attn(self.pre_norm(x), rotary_pos_emb=rope, mask=mask)
+        x = x + self.self_attn(self.pre_norm(x), rotary_pos_emb=rope, window=window)
         x = x + self.ff(self.ff_norm(x))
         return x
 
@@ -338,9 +359,8 @@ class TransformerResamplingBlock(nn.Module):
                     x = layer(x)
                 x = x.reshape(B, -1, C)
             else:
-                attn_mask = _sliding_window_mask(x.shape[1], sliding_window[0], x.device, x.dtype)
                 for layer in self.transformers:
-                    x = layer(x, mask=attn_mask)
+                    x = layer(x, window=sliding_window[0])
 
             x = x.reshape(-1, sub_chunk, C)
             x = x[:, -output_seg:, :]
