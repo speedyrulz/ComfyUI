@@ -1,6 +1,7 @@
 import asyncio
 import base64
 from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -15,6 +16,7 @@ from comfy_api_nodes import (  # noqa: E402
     nodes_bfl,
     nodes_kling,
     nodes_meshy,
+    nodes_tripo,
 )
 from comfy_api_nodes.util import upload_helpers  # noqa: E402
 
@@ -95,3 +97,23 @@ def test_single_image_inputs_upload_one_image_of_a_batch(monkeypatch, uploads):
     ]
     assert requests == ["url1", "url2", "url4"]
     assert len(uploads) == 4
+
+
+def test_tripo_texture_keeps_each_view_on_its_side(monkeypatch, uploads):
+    front, left, back, right = (torch.full((1, 8, 8, 3), i / 4) for i in range(4))
+    reference = {
+        "reference": "multiview", "image_front": torch.cat([front, front]), "image_left": left, "image_back": back, "image_right": right,
+    }
+
+    async def send(cls, endpoint, data=None, **kwargs):
+        if endpoint.method == "GET":
+            return SimpleNamespace(data=SimpleNamespace(type="image_to_model"))
+        raise Sent
+
+    monkeypatch.setattr(nodes_tripo, "sync_op", send)
+    with pytest.raises(Sent):
+        asyncio.run(nodes_tripo.texture_model(
+            None, model_task_id="t", pbr=True, texture_seed=0, texture_quality=None, texture_alignment=None, texture_prompt="",
+            model_version=None, style_image=None, reference=reference, part_names="",
+        ))
+    assert [Image.open(BytesIO(file)).getpixel((0, 0))[0] for file in uploads] == [0, 63, 127, 191]

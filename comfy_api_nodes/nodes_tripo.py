@@ -1055,7 +1055,7 @@ async def texture_model(
     if mode == "image":
         prompt = TripoTexturePrompt(image=await upload_image_reference(cls, reference["reference_image"]))
     elif mode == "multiview":
-        views = [reference[k] for k in ("image_front", "image_left", "image_back", "image_right")]
+        views = [reference[k][:1] for k in ("image_front", "image_left", "image_back", "image_right")]
         urls = await upload_images_to_comfyapi(cls, views, max_images=4)
         prompt = TripoTexturePrompt(images=[TripoFileReference(root=TripoUrlReference(url=u, type="jpeg")) for u in urls])
     elif text:
