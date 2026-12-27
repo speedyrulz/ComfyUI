@@ -7,6 +7,7 @@ if not torch.cuda.is_available():
     cli_args.cpu = True
 
 import comfy.ldm.audio.dit  # noqa: E402
+import comfy.ldm.common_dit  # noqa: E402
 import comfy.ops  # noqa: E402
 import comfy.supported_models  # noqa: E402
 
@@ -89,3 +90,18 @@ def test_stable_audio3_block_replace_original_block():
         return transformer(x, context=context, global_cond=global_cond, local_add_cond=local, transformer_options=options)
 
     assert torch.equal(run(pass_through(2)), run({}))
+
+
+def wan22_fun():
+    return build("WAN22_T2V", dict(image_model="wan2.1", model_type="t2v", dim=72, out_dim=48, num_heads=2, ffn_dim=96, num_layers=1, patch_size=(1, 2, 2), freq_dim=256, window_size=(-1, -1),
+                                   qk_norm=True, cross_attn_norm=True, eps=1e-6, in_dim=48, in_dim_ref_conv=48, text_dim=48, text_len=32)).diffusion_model
+
+
+def test_wan_reference_latent_odd_size():
+    model = wan22_fun()
+    x, t, context, ref = rand(1, 48, 2, 5, 8), torch.tensor([700.0]), rand(1, 6, 48, seed=1), rand(1, 48, 5, 8, seed=2)
+    out = model(x, t, context, reference_latent=ref)
+    assert out.shape == x.shape
+    # both are padded the same way
+    pad = comfy.ldm.common_dit.pad_to_patch_size
+    torch.testing.assert_close(out, model(pad(x, (1, 2, 2)), t, context, reference_latent=pad(ref, (2, 2)))[..., :5, :])
