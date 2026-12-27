@@ -125,8 +125,9 @@ class FluxProUltraImageNode(IO.ComfyNode):
         )
 
     @classmethod
-    def validate_inputs(cls, aspect_ratio: str):
-        validate_aspect_ratio_string(aspect_ratio, (1, 4), (4, 1))
+    def validate_inputs(cls, aspect_ratio: str | None):
+        if aspect_ratio is not None:  # None when linked
+            validate_aspect_ratio_string(aspect_ratio, (1, 4), (4, 1))
         return True
 
     @classmethod
@@ -140,6 +141,7 @@ class FluxProUltraImageNode(IO.ComfyNode):
         image_prompt: Input.Image | None = None,
         image_prompt_strength: float = 0.1,
     ) -> IO.NodeOutput:
+        validate_aspect_ratio_string(aspect_ratio, (1, 4), (4, 1))
         if image_prompt is None:
             validate_string(prompt, strip_whitespace=False)
         else:
