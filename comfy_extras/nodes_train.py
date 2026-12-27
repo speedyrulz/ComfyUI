@@ -1199,6 +1199,7 @@ class TrainLoraNode(io.ComfyNode):
             existing_weights, existing_steps = _load_existing_lora(existing_lora)
 
             # Setup LoRA adapters
+            torch.manual_seed(seed)
             bypass_manager = None
             if bypass_mode:
                 logging.debug("Using bypass mode for training")

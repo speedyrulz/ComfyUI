@@ -252,3 +252,25 @@ def test_offload_checkpoint_trains_layers_whose_input_needs_no_grad():
     layer(x).square().sum().backward()
     assert all(torch.equal(p.grad, e) for p, e in zip(layer.parameters(), expected))
     assert not x.requires_grad
+
+
+def train(positive, bucket_mode=False, images=(1,)):
+    def make(disable_dynamic=False):
+        model = tiny_wan()
+        model.cached_patcher_init = (make, ())
+        return model
+
+    options = dict(batch_size=1, steps=1, grad_accumulation_steps=1, learning_rate=0.01, rank=2, optimizer="AdamW", loss_function="MSE", seed=5,
+                   training_dtype="none", lora_dtype="fp32", quantized_backward=False, algorithm="LoRA", gradient_checkpointing=True, checkpoint_depth=1,
+                   offloading=False, existing_lora="[None]", bucket_mode=bucket_mode, bypass_mode=False)
+    latents = [{"samples": torch.ones(n, 16, 1, 4, 4 + 2 * i)} for i, n in enumerate(images)]
+    return nodes_train.TrainLoraNode.execute(model=[make()], latents=latents, positive=positive, **{k: [v] for k, v in options.items()}).args
+
+
+def test_train_lora_seed_controls_the_initialisation(monkeypatch):
+    monkeypatch.setattr(comfy.model_management, "training_fp8_bwd", comfy.model_management.training_fp8_bwd)
+    monkeypatch.setattr(comfy.utils, "PROGRESS_BAR_ENABLED", False)
+    first = train([cond()])[0]
+    torch.rand(3)  # the global random state differs between runs
+    second = train([cond()])[0]
+    assert all(torch.equal(first[k], second[k]) for k in first)
