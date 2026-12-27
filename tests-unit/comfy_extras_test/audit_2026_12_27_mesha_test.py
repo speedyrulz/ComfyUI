@@ -1,3 +1,5 @@
+import json
+import struct
 from types import SimpleNamespace
 
 
@@ -11,6 +13,8 @@ if not torch.cuda.is_available():
 
 import comfy_extras.nodes_mesh_postprocess as pp  # noqa: E402
 from comfy_api.latest import Types  # noqa: E402
+from comfy_extras.mesh3d.fileio import gltf_read  # noqa: E402
+from comfy_extras.nodes_save_3d import mesh_item_to_glb_bytes  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -73,3 +77,15 @@ def test_unwrap_drops_the_texture_of_the_old_uvs(monkeypatch):
     monkeypatch.setattr(pp.UnwrapMesh, "hidden", SimpleNamespace(unique_id=None), raising=False)
     out = pp.UnwrapMesh.execute(textured_grid(), "adaptive", 64, 1, 0.0).result[0]
     assert out.uvs is not None and out.texture is None
+
+
+def glb_json(glb):
+    return json.loads(glb[20:20 + struct.unpack_from("<I", glb, 12)[0]])
+
+
+@pytest.mark.parametrize("pbr", [{}, {"baseColorFactor": [1.0, 1.0, 1.0, 1.0]}, {"baseColorFactor": [1.0, 0.0, 0.0, 1.0]}])
+def test_base_color_of_a_loaded_material_survives_saving(pbr):
+    v, f, _ = quad_grid(1)
+    material = gltf_read.extract_material({"materials": [{"pbrMetallicRoughness": pbr}]}, [], None, 0, None)["material"]
+    saved = glb_json(mesh_item_to_glb_bytes(Types.MESH(v[None], f[None], material=material), 0))
+    assert saved["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] == pbr.get("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
