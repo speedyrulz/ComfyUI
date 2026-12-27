@@ -823,9 +823,9 @@ class VideoFromFile(VideoInput):
                         # APNG carries the file's display matrix on the first frame only.
                         if orientation is None or not apng:
                             orientation = orientation_reader.read(frame)
-                        if frame.pts < start_pts:
+                        if frame.pts is not None and frame.pts < start_pts:
                             continue
-                        if duration and frame.pts >= end_pts:
+                        if duration and frame.pts is not None and frame.pts >= end_pts:
                             video_done = True
                             break
 
