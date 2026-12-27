@@ -5,8 +5,8 @@ import av
 import numpy as np
 import pytest
 
-from comfy_api.latest._input_impl.video_types import VideoFromFile
-from comfy_api.latest._util import VideoContainer
+from comfy_api.latest._input_impl.video_types import VideoFromFile, VideoFromList
+from comfy_api.latest._util import VideoComponents, VideoContainer
 
 FPS = 25
 CUE = 2.0  # seconds: the picture turns white and the tone starts
@@ -95,3 +95,51 @@ def test_reencoding_keeps_the_last_frames_of_avi_and_mpg(tmp_path, format, video
     images = reencode(VideoFromFile(path)).get_components().images
     assert images.shape[0] == VideoFromFile(path).get_components().images.shape[0] == 30
     assert images[-1].mean() * 255 == pytest.approx(29 * 8, abs=4)
+
+
+STARTS = [(0.0, 1.0), (1.0, 0.0), (0.0, 0.0)]
+
+
+@pytest.mark.parametrize("video_start,audio_start", STARTS)
+@pytest.mark.parametrize("format,video_codec,audio_codec", [
+    ("mp4", "libx264", "aac"),
+    ("matroska", "libx264", "aac"),
+    ("webm", "libvpx-vp9", "libopus"),
+    ("mpegts", "libx264", "aac"),
+])
+def test_sound_and_picture_that_start_apart_stay_in_sync(tmp_path, format, video_codec, audio_codec, video_start, audio_start):
+    path = make_clip(str(tmp_path / "clip"), video_start, audio_start, format=format, video_codec=video_codec, audio_codec=audio_codec)
+    for video in (VideoFromFile(path), VideoFromFile(path, start_time=0.52), VideoFromFile(path, start_time=0.52, duration=2.0)):
+        picture, sound = cues(video.get_components())
+        assert sound == pytest.approx(picture, abs=0.06)
+        saved = reencode(video)
+        picture, sound = cues(saved.get_components())
+        assert sound == pytest.approx(picture, abs=0.06)
+        assert saved.get_duration() <= video.get_duration() + 0.1
+
+
+@pytest.mark.parametrize("crf", [None, 30])
+@pytest.mark.parametrize("video_start,audio_start", STARTS)
+def test_concatenated_clips_that_start_apart_stay_in_sync(tmp_path, video_start, audio_start, crf):
+    path = make_clip(str(tmp_path / "clip.mp4"), video_start, audio_start)
+    joined = VideoFromList([VideoFromFile(path), VideoFromFile(path)])
+    buffer = io.BytesIO()
+    joined.save_to(buffer, format=VideoContainer.MP4, crf=crf)
+    clip_frames = round((3.0 - video_start) * FPS)
+    for components in (joined.get_components(), VideoFromFile(buffer).get_components()):
+        assert components.images.shape[0] == 2 * clip_frames
+        for clip in range(2):
+            rate = components.audio["sample_rate"]
+            waveform = components.audio["waveform"][..., round(clip * clip_frames / FPS * rate):].clone()
+            waveform[..., :rate // 100] = 0  # AAC smears the end of the first clip over the cut
+            picture, sound = cues(VideoComponents(
+                images=components.images[clip * clip_frames:],
+                audio={"waveform": waveform, "sample_rate": rate},
+                frame_rate=components.frame_rate,
+            ))
+            assert sound == pytest.approx(picture, abs=0.06)
+
+
+def test_sound_after_the_last_picture_is_not_moved_into_the_video(tmp_path):
+    path = make_clip(str(tmp_path / "clip.mkv"), audio_start=2.0)
+    assert reencode(VideoFromFile(path, duration=1.0)).get_components().audio is None

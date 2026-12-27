@@ -243,6 +243,12 @@ def frames_to_tensor(frames, store: "HostFrames | FrameChunks") -> torch.Tensor:
     return store.tensor() if len(store) else torch.zeros(0, 0, 0, 3)
 
 
+def audio_delay_samples(audio_time: float, video_time: float, sample_rate: int) -> int:
+    """How much later the sound starts than the first picture, negative when it starts earlier."""
+    delay = round((audio_time - video_time) * sample_rate)
+    return delay if abs(delay) > sample_rate // 20 else 0  # codec padding makes small differences normal
+
+
 def last_decodable_audio_stream(container: InputContainer):
     """Streams FFmpeg has no decoder for have no codec context, and decoding their
     packets crashes the process (e.g. APAC spatial-audio track in iPhone)."""
@@ -757,6 +763,8 @@ class VideoFromFile(VideoInput):
 
         streams = [video_stream]
         has_first_audio_frame = False
+        first_audio_time = None
+        first_video_time = None
         checked_alpha = False
         orientation_reader = _FrameOrientationReader()
         orientation = None
@@ -867,6 +875,8 @@ class VideoFromFile(VideoInput):
                         if alpha_channel:
                             alphas.append(img[..., -1:].copy())
                             img = img[..., :-1]
+                        if first_video_time is None:
+                            first_video_time = frame.time
                         yield img
                 except av.error.InvalidDataError:
                     logging.info("pyav decode error")
@@ -888,9 +898,18 @@ class VideoFromFile(VideoInput):
                         to_skip = max(0, int(offset_seconds * audio_stream.sample_rate))
                         if to_skip < frame.samples:
                             has_first_audio_frame = True
+                            first_audio_time = frame.time + to_skip / audio_stream.sample_rate
                             audio_frames.append(frame.to_ndarray()[..., to_skip:])
                     else:
                         audio_frames.append(frame.to_ndarray())
+
+        if first_audio_time is not None and first_video_time is not None:
+            delay = audio_delay_samples(first_audio_time, first_video_time, audio_stream.sample_rate)
+            if delay > 0:
+                audio_frames.insert(0, np.zeros((audio_frames[0].shape[0], delay), np.float32))
+            elif delay < 0:
+                waveform = np.concatenate(audio_frames, axis=1)[..., -delay:]
+                audio_frames[:] = [waveform] if waveform.shape[1] else []
 
     def get_components_internal(self, container: InputContainer) -> VideoComponents:
         video_stream = self._get_first_video_stream(container)
@@ -1112,6 +1131,8 @@ class VideoFromFile(VideoInput):
         crop_rect = None
         crop_filter = None
         audio_started = False
+        audio_start = None
+        samples_to_drop = 0
         samples_written = 0
         pending_audio = []
         # The output opens lazily on the first kept frame: it decides the geometry (90/270 rotation swaps dims),
@@ -1141,13 +1162,26 @@ class VideoFromFile(VideoInput):
 
         def drain_audio(final=False):
             # Audio may cover the pts span of the video written so far, capped by the requested duration
-            nonlocal samples_written, audio_done
+            nonlocal samples_written, samples_to_drop, audio_start, audio_done, duration_cap
+            if audio_start is not None and video_pts_offset is not None:
+                # the first kept picture becomes time 0: keep the distance of the sound to it
+                delay = audio_delay_samples(audio_start, float(video_pts_offset * video_stream.time_base), sample_rate)
+                samples_written = max(delay, 0)
+                samples_to_drop = max(-delay, 0)
+                if duration_cap is not None:
+                    duration_cap += delay
+                audio_start = None
             if last_video_end is None:
                 cap = 0
             else:
                 cap = math.ceil(last_video_end * video_stream.time_base * sample_rate)
             if duration_cap is not None:
                 cap = min(cap, duration_cap)
+            while pending_audio and samples_to_drop:
+                frame = pending_audio.pop(0)
+                if frame.samples > samples_to_drop:
+                    pending_audio.insert(0, audio_frame_from_ndarray(frame.to_ndarray()[..., samples_to_drop:]))
+                samples_to_drop = max(samples_to_drop - frame.samples, 0)
             while pending_audio and not audio_done:
                 frame = pending_audio[0]
                 if samples_written + frame.samples <= cap:
@@ -1158,7 +1192,7 @@ class VideoFromFile(VideoInput):
                     pending_audio.pop(0)
                     continue
                 if final:
-                    keep = frame.to_ndarray()[..., :cap - samples_written]
+                    keep = frame.to_ndarray()[..., :max(cap - samples_written, 0)]
                     if keep.shape[-1] > 0:
                         tail = audio_frame_from_ndarray(keep)
                         tail.pts = samples_written
@@ -1348,6 +1382,8 @@ class VideoFromFile(VideoInput):
                             if to_skip >= resampled.samples:
                                 continue
                             audio_started = True
+                            if resampled.pts is not None:
+                                audio_start = frame_start + to_skip / sample_rate
                             if duration and frame_start > start_time:
                                 duration_cap = min(duration_cap, math.ceil((start_time + duration - frame_start) * sample_rate))
                             if to_skip:
@@ -1908,18 +1944,25 @@ class VideoFromList(VideoInput):
                             output.mux(packet)
                     clip_start, video_offset = video_offset, video_end
                     if audio_stream is not None:
-                        missing = round(float(clip_start) * output_audio.rate) - audio_pts
+                        end_pts = round(float(video_offset) * output_audio.rate)
+                        container.seek(0, stream=audio_stream)
+                        frames = itertools.chain.from_iterable(packet.decode() for packet in container.demux(audio_stream))
+                        first_frame = next(frames, None)
+                        if first_frame is None:
+                            continue
+                        if first_frame.time < origin - Fraction(1, 10):  # cut the sound before the first picture
+                            frames = itertools.dropwhile(lambda frame: frame.time < origin, frames)
+                            first_frame = next(frames, None)
+                            if first_frame is None:
+                                continue
+                        missing = round((float(clip_start - origin) + first_frame.time) * output_audio.rate) - audio_pts
                         if missing > output_audio.rate // 10:  # codec padding makes small differences normal
                             silence = av.AudioFrame.from_ndarray(
                                 np.zeros((output_audio.layout.nb_channels, missing), np.float32), format="fltp", layout=audio_layout
                             )
                             silence.sample_rate = output_audio.rate
-                            mux_audio_frames((silence,), audio_pts + missing)
-                        container.seek(0)
-                        write_audio_frames(
-                            itertools.chain.from_iterable(packet.decode() for packet in container.demux(audio_stream)),
-                            round(float(video_offset) * output_audio.rate),
-                        )
+                            mux_audio_frames((silence,), end_pts)
+                        write_audio_frames(itertools.chain((first_frame,), frames), end_pts)
 
             if output_audio is not None:
                 if self.complete_audio is not None:
