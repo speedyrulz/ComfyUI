@@ -7,6 +7,7 @@ if not torch.cuda.is_available():
     cli_args.cpu = True
 
 import comfy.latent_formats  # noqa: E402
+import comfy.model_management  # noqa: E402
 import comfy.sd  # noqa: E402
 import comfy.taesd.taehv  # noqa: E402
 import comfy.taesd.taesd  # noqa: E402
@@ -87,3 +88,20 @@ def test_video_preview_shows_what_vae_decode_shows(monkeypatch, latent_format, d
     monkeypatch.setattr(latent_preview, "preview_to_image", lambda image, do_scale: seen.append(image.clone()))
     previewer.decode_latent_to_preview(x0)
     assert torch.equal(seen[0], previewer.taesd.decode(latent_format.process_out(x0))[0, 0])
+
+
+def test_decode_oom_fallback_uses_tiles_of_512_pixels(monkeypatch):
+    sizes = {}
+    for ratio, sd in ((8, comfy.taesd.taesd.TAESD().state_dict()), (16, comfy.taesd.taesd.TAESD(latent_channels=64).state_dict())):
+        vae = comfy.sd.VAE(sd=sd, dtype=torch.float32, device=CPU)
+        sizes[ratio] = seen = []
+
+        def decode(z):
+            height, width = z.shape[2] * ratio, z.shape[3] * ratio
+            seen.append((height, width))
+            if height * width > 768 * 768:
+                raise comfy.model_management.OOM_EXCEPTION("out of memory")
+            return torch.zeros(1, vae.output_channels, height, width)
+        monkeypatch.setattr(vae.first_stage_model, "decode", decode)
+        assert vae.decode(torch.zeros(1, vae.latent_channels, 1024 // ratio, 1024 // ratio)).shape[1:3] == (1024, 1024)
+    assert set(sizes[8]) == set(sizes[16])

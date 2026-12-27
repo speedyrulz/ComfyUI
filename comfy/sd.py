@@ -1488,7 +1488,8 @@ class VAE:
                         overlap = tile // 4
                         pixel_samples = self._decode_tiled_owned(samples_in, tile_x=tile, tile_y=tile, overlap=overlap)
                     else:
-                        pixel_samples = self.decode_tiled_(samples_in)
+                        tile = min(64, 512 // self.spacial_compression_decode())
+                        pixel_samples = self.decode_tiled_(samples_in, tile_x=tile, tile_y=tile, overlap=tile // 4)
                 elif dims == 3:
                     tile = 256 // self.spacial_compression_decode()
                     # A VAE that can size its own tiles raises the 256-pixel floor.
