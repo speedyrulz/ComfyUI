@@ -308,3 +308,31 @@ def test_hook_that_patches_every_weight_works_again_from_the_cache():
         torch.testing.assert_close(patcher.model.weight.detach(), before + 1)
         patcher.patch_hooks(None)
         torch.testing.assert_close(patcher.model.weight.detach(), before)
+
+
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_saving_does_not_patch_loaded_weights_twice(monkeypatch, dynamic):
+    """The loader patches small layers (dynamic VRAM) and layers with a resizing LoRA in place."""
+    cls = comfy.model_patcher.ModelPatcher
+    if dynamic:
+        cls = comfy.model_patcher.ModelPatcherDynamic
+        monkeypatch.setattr(cls, "__new__", staticmethod(lambda cls, *args, **kwargs: object.__new__(cls)))
+        monkeypatch.setattr(cls, "__del__", lambda self: None)
+        monkeypatch.setattr(comfy.model_patcher.comfy_aimdo.host_buffer, "HostBuffer", MagicMock())
+    model = torch.nn.Module()
+    for name in ("small", "resized"):
+        layer = comfy.ops.disable_weight_init.Linear(4, 4, bias=False)
+        layer.weight = torch.nn.Parameter(torch.ones(4, 4), requires_grad=False)
+        setattr(model, name, layer)
+    patcher = cls(model, CPU, CPU)
+    patcher.add_patches({
+        "small.weight": ("diff", (torch.full((4, 4), 2.0),)),
+        "resized.weight": ("diff", (torch.full((4, 6), 2.0), {"pad_weight": True})),
+    })
+    if dynamic:
+        patcher.partially_load(CPU)
+    else:
+        patcher.partially_load(CPU, 1)
+    saved = {k: v.to("cpu") for k, v in patcher.model_state_dict_for_saving().items()}
+    assert torch.equal(saved["small.weight"], torch.full((4, 4), 3.0))
+    assert torch.equal(saved["resized.weight"], torch.nn.functional.pad(torch.ones(4, 4), (0, 2)) + 2)

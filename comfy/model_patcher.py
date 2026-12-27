@@ -926,6 +926,9 @@ class ModelPatcher:
         if key not in self.patches and not force_cast:
             return weight
 
+        if return_weight and key in self.backup: # the weight in the model is patched already
+            weight = self.backup[key].weight
+
         inplace_update = self.weight_inplace_update or inplace_update
 
         if key not in self.backup and not return_weight:
