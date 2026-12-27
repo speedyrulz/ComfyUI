@@ -17,6 +17,7 @@ import comfy.ldm.cogvideo.vae  # noqa: E402
 import comfy.ldm.lightricks.vae.audio_vae  # noqa: E402
 import comfy.ldm.minimax.audio_vae  # noqa: E402
 import comfy.model_management  # noqa: E402
+import comfy.model_patcher  # noqa: E402
 import comfy.sd  # noqa: E402
 import comfy.taesd.taehv  # noqa: E402
 import comfy.taesd.taesd  # noqa: E402
@@ -25,6 +26,7 @@ import folder_paths  # noqa: E402
 import latent_preview  # noqa: E402
 import nodes  # noqa: E402
 from comfy.cli_args import LatentPreviewMethod  # noqa: E402
+from comfy.ldm.supir.supir_patch import SUPIRPatch  # noqa: E402
 from comfy_extras.nodes_audio import VAEDecodeAudio, VAEDecodeAudioTiled, VAEEncodeAudio  # noqa: E402
 
 CPU = torch.device("cpu")
@@ -251,3 +253,24 @@ def test_minimax_h3_tae_is_not_tiled_in_time(monkeypatch):
     oom_once(monkeypatch, vae, "decode")
     monkeypatch.setattr(vae, "memory_used_decode", lambda shape, dtype: shape[2] * 2**50)
     assert torch.equal(vae.clone().decode(samples)[0], decoded)
+
+
+def test_supir_control_is_known_to_the_model_patcher():
+    control = comfy.model_patcher.ModelPatcher(torch.nn.Linear(1, 1), CPU, CPU)
+    control.model.control_model = lambda *args: [torch.ones(1)] * 10
+    adapters = [lambda c, h, h_ori=None, control_scale=1: h] * 12
+    model = comfy.model_patcher.ModelPatcher(torch.nn.Linear(1, 1), CPU, CPU)
+    patch = SUPIRPatch(control, adapters, torch.ones(1, 4, 2, 2), 1.0, 1.0)
+    patch.register(model)
+    assert model.model_patches_models() == [control]
+
+    patches = model.model_options["transformer_options"]["patches"]
+    x = torch.ones(1, 4, 2, 2)
+    patches["middle_block_after_patch"][0]({"h": x, "x": x, "timesteps": x, "context": x, "y": x, "transformer_options": {}})
+    options = {"block": ("output", 0)}
+    for block in range(9):
+        assert patch.cached_features is not None
+        patches["output_block_patch"][0](x, x, options)
+        if block in (2, 5):
+            patches["forward_timestep_embed_patch"][0][1](lambda h, output_shape: h, x, None, None, options, None)
+    assert patch.cached_features is None
