@@ -27,8 +27,10 @@ from comfy_api_nodes.util._helpers import (
     default_base_url,
     get_comfy_api_headers,
     get_node_id,
+    is_processing_interrupted,
     refresh_partner_token,
 )
+from comfy_api_nodes.util.common_exceptions import ProcessingInterrupted
 from server import PromptServer
 
 logger = logging.getLogger(__name__)
@@ -278,6 +280,9 @@ async def _stream_sonilo_music(
                 raise Exception(f"Sonilo API error ({resp.status}): {msg}")
 
             while True:
+                if is_processing_interrupted():  # a line that is already here is returned without this check
+                    raise ProcessingInterrupted("Task cancelled")
+
                 raw_line = await await_with_interrupt(resp.content.readline())
                 if not raw_line:
                     break

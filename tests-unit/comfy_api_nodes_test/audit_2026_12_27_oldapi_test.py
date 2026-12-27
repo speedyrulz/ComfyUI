@@ -208,6 +208,28 @@ def test_cancel_stops_a_silent_sonilo_request(monkeypatch, silent):
         mm.interrupt_current_processing(False)
 
 
+def test_cancel_stops_a_steady_sonilo_stream(monkeypatch):
+    lines = []
+
+    async def handler(request):
+        response = web.StreamResponse()
+        await response.prepare(request)
+        for i in range(20):
+            await response.write(b'{"type": "audio_chunk", "data": "YWI="}\n')
+            lines.append(i)
+            if i == 2:
+                mm.interrupt_current_processing()
+            await asyncio.sleep(0.05)
+        return response
+
+    try:
+        with pytest.raises(ProcessingInterrupted):
+            stream_sonilo(monkeypatch, handler)
+    finally:
+        mm.interrupt_current_processing(False)
+    assert len(lines) < 20
+
+
 def test_sonilo_joins_the_streamed_audio(monkeypatch):
     async def handler(request):
         lines = [{"type": "audio_chunk", "data": base64.b64encode(data).decode()} for data in (b"ab", b"cd")]
