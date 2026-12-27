@@ -267,6 +267,11 @@ import asyncio
 import threading
 import gc
 
+gc_threshold = gc.get_threshold()
+if __name__ == "__main__":
+    # The imports create a million objects that stay, so do not scan them again and again
+    gc.set_threshold(100_000, 20, 1_000)
+
 if 'torch' in sys.modules:
     logging.warning("WARNING: Potential Error in code: Torch already imported, torch should never be imported before this point.")
 
@@ -664,6 +669,10 @@ def start_comfyui(asyncio_loop=None):
     hook_breaker_ac10a0.save_functions()
     if args.lazy_custom_nodes:
         lazy_custom_nodes.enable(prompt_server)
+    # Later collections skip the core modules. Nodes are not frozen, as custom ones may drop what they create here.
+    gc.collect()
+    gc.freeze()
+    gc.set_threshold(*gc_threshold)
     asyncio_loop.run_until_complete(nodes.init_extra_nodes(
         init_custom_nodes=(not args.disable_all_custom_nodes) or len(args.whitelist_custom_nodes) > 0,
         init_api_nodes=not args.disable_partner_nodes

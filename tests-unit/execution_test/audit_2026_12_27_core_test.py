@@ -1,6 +1,8 @@
 import asyncio
+import gc
 import uuid
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 import torch
@@ -11,6 +13,7 @@ if not torch.cuda.is_available():
     args.cpu = True
 
 import execution  # noqa: E402
+import main  # noqa: E402
 import nodes  # noqa: E402
 from comfy_api.latest import io, ui  # noqa: E402
 from comfy_execution.graph_utils import ExecutionBlocker  # noqa: E402
@@ -112,3 +115,36 @@ def test_v3_node_can_return_a_silent_blocker_in_a_dict(register, is_async):
     assert result.success, result.status_messages
     assert received == []
     assert result.history_result["outputs"]["1"] == {"state": ["blocked"]}
+
+
+def test_nodes_load_with_the_core_modules_out_of_the_collector(monkeypatch):
+    class Loaded(Exception):
+        pass
+
+    seen = []
+
+    async def init_extra_nodes(**kwargs):
+        seen.append((gc.get_freeze_count(), gc.get_threshold()))
+        raise Loaded
+
+    monkeypatch.setattr(main.server, "PromptServer", MagicMock())
+    monkeypatch.setattr(main.nodes, "init_extra_nodes", init_extra_nodes)
+    monkeypatch.setattr(main, "default_asset_manager", MagicMock())
+    monkeypatch.setattr(main.hook_breaker_ac10a0, "save_functions", lambda: None)
+    monkeypatch.setattr(main.feature_flags, "set_server_feature", lambda *args: None)
+    monkeypatch.setattr(args, "disable_assets", True)
+    monkeypatch.setattr(args, "enable_manager", False)
+    monkeypatch.setattr(args, "lazy_custom_nodes", False)
+    monkeypatch.setattr(args, "temp_directory", None)
+    threshold = gc.get_threshold()
+    loop = asyncio.new_event_loop()
+    try:
+        gc.set_threshold(100_000, 20, 1_000)
+        with pytest.raises(Loaded):
+            main.start_comfyui(loop)
+        assert seen[0][0] > 100_000
+        assert seen[0][1] == main.gc_threshold == threshold
+    finally:
+        gc.set_threshold(*threshold)
+        gc.unfreeze()
+        loop.close()
