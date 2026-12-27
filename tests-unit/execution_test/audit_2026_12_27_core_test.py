@@ -3,6 +3,7 @@ import base64
 import gc
 import json
 import os
+import struct
 import subprocess
 import sys
 import uuid
@@ -274,3 +275,14 @@ def test_view_rgb_channel_is_encoded_fast_and_lossless(tmp_path, monkeypatch, mo
     status, body = get("/view?filename=photo.png&type=input&channel=rgb")
     assert status == 200 and levels == [1]
     assert Image.open(BytesIO(body)).tobytes() == image.convert("RGB").tobytes()
+
+
+@pytest.mark.parametrize("content,expected", [
+    (b"", (404, b"")),
+    (struct.pack("<Q", 50) + b'{"__metadata__": {"a"', (404, b"")),
+    (struct.pack("<Q", 28) + b'{"__metadata__": {"a": "b"}}', (200, b'{"a": "b"}')),
+])
+def test_view_metadata_of_a_broken_file_is_not_found(tmp_path, monkeypatch, content, expected):
+    (tmp_path / "x.safetensors").write_bytes(content)
+    monkeypatch.setitem(folder_paths.folder_names_and_paths, "loras", ([str(tmp_path)], {".safetensors"}))
+    assert get("/view_metadata/loras?filename=x.safetensors") == expected

@@ -816,10 +816,13 @@ class PromptServer():
             safetensors_path = folder_paths.get_full_path(folder_name, filename)
             if safetensors_path is None:
                 return web.Response(status=404)
-            out = comfy.utils.safetensors_header(safetensors_path, max_size=1024*1024)
-            if out is None:
+            try:
+                out = comfy.utils.safetensors_header(safetensors_path, max_size=1024*1024)
+                if out is None:
+                    return web.Response(status=404)
+                dt = json.loads(out)
+            except (struct.error, ValueError):  # an empty or cut off file
                 return web.Response(status=404)
-            dt = json.loads(out)
             if "__metadata__" not in dt:
                 return web.Response(status=404)
             return web.json_response(dt["__metadata__"])
