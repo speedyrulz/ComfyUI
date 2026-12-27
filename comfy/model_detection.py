@@ -1427,7 +1427,13 @@ def model_config_from_unet(state_dict, unet_key_prefix, use_base_if_no_match=Fal
         model_config = comfy.supported_models_base.BASE(unet_config)
 
     if metadata is not None and model_config is not None:
-        model_config.detection_metadata = {k: metadata[k] for k in ("config", "is_512") if k in metadata}
+        model_config.detection_metadata = {"is_512": metadata["is_512"]} if "is_512" in metadata else {}
+        try:
+            config = json.loads(metadata.get("config", "{}"))
+        except ValueError:  # other tools store text that is not JSON here
+            config = {}
+        if isinstance(config, dict) and "transformer" in config:  # not the "vae" part: the model may be saved with another VAE
+            model_config.detection_metadata["config"] = json.dumps({"transformer": config["transformer"]})
 
     # Detect per-layer quantization (mixed precision)
     quant_config = comfy.utils.detect_layer_quantization(state_dict, unet_key_prefix)

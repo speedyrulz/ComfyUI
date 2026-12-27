@@ -269,9 +269,19 @@ def test_save_checkpoint_keeps_the_metadata_the_model_was_detected_with(monkeypa
     assert metadata == {"config": "{}"}
     assert not model.causal_temporal_positioning
 
+    # The saved file may hold another VAE than the one the config describes.
+    metadata, model = save({"config": json.dumps({"transformer": {"causal_temporal_positioning": True}, "vae": {"version": 2}})}, None)
+    assert metadata == {"config": LTXV_CONFIG}
+
     metadata, model = save(None, {"prompt": "new"})
     assert metadata == {"prompt": "new"}
     assert not model.causal_temporal_positioning
+
+
+def test_detection_accepts_a_config_that_is_not_json():
+    sd = random_state_dict(sdxl_model().diffusion_model, 1)
+    config = comfy.model_detection.model_config_from_unet(sd, "", use_base_if_no_match=True, metadata={"config": "model: v1"})
+    assert config.detection_metadata == {}
 
 
 def test_save_checkpoint_accepts_a_model_config_that_is_not_derived_from_base(monkeypatch, tmp_path):
