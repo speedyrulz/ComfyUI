@@ -1107,7 +1107,7 @@ class WanHuMoImageToVideo(io.ComfyNode):
             positive = node_helpers.conditioning_set_values(positive, {"audio_embed": audio_emb})
             negative = node_helpers.conditioning_set_values(negative, {"audio_embed": audio_emb_neg})
         else:
-            zero_audio = torch.zeros([batch_size, latent_t + 1, 8, 5, 1280], device=comfy.model_management.intermediate_device())
+            zero_audio = torch.zeros([batch_size, latent_t, 8, 5, 1280], device=comfy.model_management.intermediate_device())
             positive = node_helpers.conditioning_set_values(positive, {"audio_embed": zero_audio})
             negative = node_helpers.conditioning_set_values(negative, {"audio_embed": zero_audio})
 
