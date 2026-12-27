@@ -12,7 +12,7 @@ if not torch.cuda.is_available():
 
 import execution  # noqa: E402
 import nodes  # noqa: E402
-from comfy_api.latest import io  # noqa: E402
+from comfy_api.latest import io, ui  # noqa: E402
 
 
 def run(prompt):
@@ -82,3 +82,15 @@ def test_prompt_with_a_list_widget_can_be_queued_again(register):
         assert errors == {} and result.success
     assert received == [boxes, boxes]
     assert prompt["1"]["inputs"] == {"boxes": {"__value__": boxes}}
+
+
+@pytest.mark.parametrize("sizes", [(3, 1), (1, 3)])
+def test_ui_values_of_a_mapped_node_keep_keys_that_some_results_lack(register, sizes):
+    register("Source", [], lambda cls: io.NodeOutput(list(sizes)), outputs=[io.Int.Output(is_output_list=True)])
+    register("Save", [io.Int.Input("n")], lambda cls, n: io.NodeOutput(
+        ui=ui.SavedImages([ui.SavedResult(f"{n}.png", "", io.FolderType.output)], is_animated=n > 1)), is_output_node=True)
+    _, result, _ = run({"1": {"class_type": "Source"}, "2": {"class_type": "Save", "inputs": {"n": ["1", 0]}}})
+    assert result.success, result.status_messages
+    output = result.history_result["outputs"]["2"]
+    assert [image["filename"] for image in output["images"]] == [f"{n}.png" for n in sizes]
+    assert output["animated"] == [True]

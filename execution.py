@@ -435,7 +435,9 @@ def get_output_from_returns(return_values, obj):
     # They'll get cached without the completed subgraphs. It's an edge case and I'm not aware of
     # any nodes that use both subgraph expansion and custom UI outputs, but might be a problem in the future.
     if len(uis) > 0:
-        ui = {k: [y for x in uis for y in x[k]] for k in uis[0].keys()}
+        for x in uis:
+            for k, v in x.items():
+                ui.setdefault(k, []).extend(v)
     return output, ui, has_subgraph
 
 def format_value(x):
