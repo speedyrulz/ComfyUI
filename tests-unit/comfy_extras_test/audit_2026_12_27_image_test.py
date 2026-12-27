@@ -112,3 +112,10 @@ def test_heic_photo_made_of_tiles_is_refused(load, tmp_path, monkeypatch):
     monkeypatch.setattr(av, "open", lambda *args, **kwargs: Container())
     with pytest.raises(ValueError, match="grid of tiles"):
         load("IMG_0001.heic")
+
+
+def test_tiny_avif_is_refused_before_the_encoder_runs(tmp_path):
+    path = tmp_path / "x.avif"
+    with pytest.raises(ValueError, match="8x8"):
+        nodes_images._save_avif(torch.zeros(1, 8, 8, 3), str(path), "auto", "sRGB", 18)
+    assert not path.exists()

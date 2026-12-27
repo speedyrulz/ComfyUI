@@ -2070,6 +2070,10 @@ def _save_avif(
     loop_count: int | None = None,
     metadata: dict | None = None,
 ) -> None:
+    height, width = images.shape[1:3]
+    if max(width, height) <= 8:
+        # libsvtav1 corrupts the heap at this size, which kills the process
+        raise ValueError(f"AVIF can't store an image as small as {width}x{height}. One side has to be larger than 8 pixels.")
     if bit_depth == "auto":
         bit_depth = "10-bit YUV420" if colorspace in ("HDR", "HDR PQ") else "8-bit YUV420"
     pixel_format = "yuv420p10le" if bit_depth == "10-bit YUV420" else "yuv420p"
