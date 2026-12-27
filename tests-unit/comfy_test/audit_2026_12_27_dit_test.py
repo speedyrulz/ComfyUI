@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 import torch
 
@@ -8,8 +10,10 @@ if not torch.cuda.is_available():
 
 import comfy.ldm.audio.dit  # noqa: E402
 import comfy.ldm.common_dit  # noqa: E402
+import comfy.model_management  # noqa: E402
 import comfy.ops  # noqa: E402
 import comfy.supported_models  # noqa: E402
+from comfy_extras import nodes_sam3  # noqa: E402
 
 CPU = torch.device("cpu")
 HUNYUAN_VIDEO = dict(image_model="hunyuan_video", in_channels=16, out_channels=16, vec_in_dim=32, context_in_dim=48, hidden_size=64, mlp_ratio=2.0, num_heads=2, depth=1,
@@ -152,3 +156,42 @@ def test_wan_memory_estimate_counts_context_latents():
     for size in (loading, batching):
         assert model.memory_required(shape, cond_shapes={"context_latents": [size]}) == pytest.approx(3 * text_only)
     assert model.extra_conds_shapes() == {}
+
+
+@pytest.fixture(scope="module")
+def sam31():
+    return build("SAM31", dict(image_model="SAM31", embed_dim=64, depth=1, global_att_blocks=(), num_queries=8)).diffusion_model
+
+
+def set_presence(model, logit):
+    head = [m for m in model.detector.transformer.decoder.presence_token_head.modules() if isinstance(m, torch.nn.Linear)][-1]
+    head.weight.data.zero_()
+    head.bias.data.fill_(logit)
+
+
+def test_sam3_video_detection_uses_presence(sam31, monkeypatch):
+    trunk, prompts = rand(1, 64, 6, 6), [(rand(1, 5, 64, seed=i), torch.ones(1, 5)) for i in range(2)]
+    monkeypatch.setattr(sam31.tracker, "track_video_with_detection", lambda backbone_fn, images, initial_masks, detect_fn, **kwargs: detect_fn(trunk)["scores"].sigmoid())
+    set_presence(sam31, 20.0)
+    present = sam31.forward_video(None, None, text_prompts=prompts)
+    assert present.shape == (1, 16) and present.max() > 0.1
+    set_presence(sam31, 0.0)
+    torch.testing.assert_close(sam31.forward_video(None, None, text_prompts=prompts), present / 2)
+    set_presence(sam31, -20.0)
+    assert sam31.forward_video(None, None, text_prompts=prompts).max() < 1e-6
+
+
+def test_sam3_detect_uses_presence(monkeypatch):
+    scores = torch.tensor([[2.0, 0.0]])
+
+    def detect(presence, threshold=0.5):
+        results = {"boxes": torch.tensor([[[0.0, 0.0, 0.5, 0.5], [0.5, 0.5, 1.0, 1.0]]]), "scores": scores, "masks": torch.ones(1, 2, 4, 4), "presence": torch.tensor([[presence]])}
+        model = SimpleNamespace(model=SimpleNamespace(get_dtype=lambda: torch.float32, diffusion_model=lambda *args, **kwargs: results))
+        cond = [[torch.zeros(1, 5, 64), {}]]
+        return nodes_sam3.SAM3_Detect.execute(model, torch.zeros(1, 16, 16, 3), conditioning=cond, threshold=threshold, refine_iterations=0).args[1][0]
+
+    monkeypatch.setattr(comfy.model_management, "load_model_gpu", lambda model: None)
+    monkeypatch.setattr(comfy.model_management, "get_torch_device", lambda: CPU)
+    assert [d["score"] for d in detect(20.0)] == pytest.approx([scores[0, 0].sigmoid().item()])
+    assert detect(-20.0) == []
+    assert [d["score"] for d in detect(0.0, 0.4)] == pytest.approx([scores[0, 0].sigmoid().item() / 2])

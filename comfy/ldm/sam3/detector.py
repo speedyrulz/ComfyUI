@@ -491,7 +491,7 @@ class SAM3Detector(nn.Module):
         """Run detection using a pre-computed ViTDet trunk output.
 
         text_embeddings must already be resized through language_backbone.resizer.
-        Returns dict with boxes (normalized xyxy), scores, masks at detector resolution.
+        Returns dict with boxes (normalized xyxy), scores, masks at detector resolution, presence.
         """
         bb = self.backbone["vision_backbone"]
         features = [conv(trunk_out) for conv in bb.convs]
@@ -500,8 +500,8 @@ class SAM3Detector(nn.Module):
         if text_mask is not None:
             text_mask = text_mask.bool()
 
-        boxes_xyxy, scores, masks, _ = self._detect(features, positions, text_embeddings, text_mask)
-        return {"boxes": boxes_xyxy, "scores": scores, "masks": masks}
+        boxes_xyxy, scores, masks, dec_out = self._detect(features, positions, text_embeddings, text_mask)
+        return {"boxes": boxes_xyxy, "scores": scores, "masks": masks, "presence": dec_out["presence"]}
 
 
 class SAM3Model(nn.Module):
@@ -581,7 +581,7 @@ class SAM3Model(nn.Module):
                 all_scores, all_masks = [], []
                 for emb, mask in resized:
                     det = self.detector.forward_from_trunk(trunk_out, emb, mask)
-                    all_scores.append(det["scores"])
+                    all_scores.append(torch.logit(det["scores"].float().sigmoid() * det["presence"].float().sigmoid()))
                     all_masks.append(det["masks"])
                 return {"scores": torch.cat(all_scores, dim=1), "masks": torch.cat(all_masks, dim=1)}
 

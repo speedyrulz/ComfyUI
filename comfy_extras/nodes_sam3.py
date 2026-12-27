@@ -215,7 +215,7 @@ class SAM3_Detect(io.ComfyNode):
                 scores = results["scores"][0]
                 masks = results["masks"][0]  # detector resolution, one per query: only the kept ones are upsampled
 
-                probs = scores.sigmoid()
+                probs = scores.sigmoid() * results["presence"][0].sigmoid()  # presence: whether the image contains the prompt at all
                 keep = probs > threshold
                 kept_boxes = pred_boxes[keep].cpu()
                 kept_scores = probs[keep].cpu()
