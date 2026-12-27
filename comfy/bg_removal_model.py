@@ -30,13 +30,12 @@ class BackgroundRemovalModel():
     def encode_image(self, image, image_size=None):
         comfy.model_management.load_model_gpu(self.patcher)
         H, W = image.shape[1], image.shape[2]
-        pixel_values = comfy.clip_model.clip_preprocess(image.to(device=self.load_device, dtype=torch.float32), size=image_size or 1024, mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225], crop=False).to(self.dtype)
-
-        out = torch.cat([self.model(pixel_values=pixel_values[i:i + 1]) for i in range(pixel_values.shape[0])], dim=0).float()
-        out = torch.nn.functional.interpolate(out, size=(H, W), mode="bicubic", antialias=False)
-
-        mask = out.sigmoid().to(device=comfy.model_management.intermediate_device(), dtype=comfy.model_management.intermediate_dtype())
-        return mask.squeeze(1)  # (B, 1, H, W) -> (B, H, W)
+        mask = torch.empty((image.shape[0], H, W), device=comfy.model_management.intermediate_device(), dtype=comfy.model_management.intermediate_dtype())
+        for i in range(image.shape[0]):  # one frame at a time: a whole clip does not fit in VRAM
+            pixel_values = comfy.clip_model.clip_preprocess(image[i:i + 1].to(device=self.load_device, dtype=torch.float32), size=image_size or 1024, mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225], crop=False).to(self.dtype)
+            out = self.model(pixel_values=pixel_values).float()
+            mask[i] = torch.nn.functional.interpolate(out, size=(H, W), mode="bicubic", antialias=False).sigmoid()[0, 0]
+        return mask
 
 
 def load_background_removal_model(sd):

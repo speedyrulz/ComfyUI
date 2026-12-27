@@ -9,6 +9,8 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.bg_removal_model  # noqa: E402
+import comfy.clip_model  # noqa: E402
 import comfy.latent_formats  # noqa: E402
 import comfy.ldm.lightricks.vae.audio_vae  # noqa: E402
 import comfy.ldm.minimax.audio_vae  # noqa: E402
@@ -171,3 +173,27 @@ def test_ltx_audio_vae_tiles_along_time(monkeypatch):
     oom_once(monkeypatch, vae, "encode")
     with pytest.raises(RuntimeError, match="Not enough memory"):
         VAEEncodeAudio.execute(vae, {"waveform": torch.zeros(1, 2, 44100), "sample_rate": 44100})
+
+
+def test_background_removal_loads_one_frame_at_a_time(monkeypatch):
+    class Model(torch.nn.Module):
+        def __init__(self, dtype, device, operations):
+            super().__init__()
+
+        def forward(self, pixel_values):
+            return pixel_values.mean(dim=1, keepdim=True)
+
+    preprocess = comfy.clip_model.clip_preprocess
+    batches = []
+
+    def record(image, **kwargs):
+        batches.append(image.shape[0])
+        return preprocess(image, **kwargs)
+    monkeypatch.setattr(comfy.clip_model, "clip_preprocess", record)
+    model = comfy.bg_removal_model.BackgroundRemovalModel(Model, [torch.float32])
+    image = torch.rand(3, 40, 60, 3)
+    masks = model.encode_image(image, 32)
+    assert batches == [1, 1, 1]
+    pixels = preprocess(image, size=32, mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225], crop=False)
+    expected = torch.nn.functional.interpolate(pixels.mean(dim=1, keepdim=True), size=(40, 60), mode="bicubic").sigmoid()[:, 0]
+    assert torch.allclose(masks, expected, atol=1e-6)
