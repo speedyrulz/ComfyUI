@@ -199,3 +199,30 @@ def test_crease_angle_keeps_an_unwelded_box_sharp():
     soup = corners[quads[:, [0, 1, 2, 0, 2, 3]]].reshape(-1, 3)
     out = nodes_mesh_postprocess.MeshSmoothNormals.execute(make_mesh(soup, np.arange(36).reshape(-1, 3)), 60.0).args[0]
     assert torch.equal(out.normals[0].abs().max(-1).values, torch.ones(36))
+
+
+def strips(widths, n=8):
+    """Separate open strips, like hair cards."""
+    z = np.linspace(0, 1, n + 1)
+    vertices = [[[i * 0.1 + s * w, 0, h] for h in z for s in (0, 1)] for i, w in enumerate(widths)]
+    k = 2 * np.arange(n)[:, None]
+    faces = np.concatenate([k + [0, 1, 2], k + [1, 3, 2]])
+    return np.array(vertices, np.float32).reshape(-1, 3), np.concatenate([faces + i * 2 * (n + 1) for i in range(len(widths))])
+
+
+def test_fill_holes_keeps_open_strips():
+    vertices, faces = strips([0.002, 0.004, 0.008, 0.03])
+    out = nodes_mesh_postprocess.FillHoles.execute(make_mesh(vertices, faces), 1e-4, 1e-5, 16, False).args[0]
+    assert torch.equal(out.vertices[0], torch.from_numpy(vertices))
+    assert torch.equal(out.faces[0], torch.from_numpy(faces))
+
+
+def test_fill_holes_still_welds_an_unwelded_mesh_with_slivers():
+    vertices, faces = sphere()
+    a, b, c = faces[100]
+    sliver = vertices[a] + (vertices[b] - vertices[a]) * 1e-4  # splits one face into a normal and a very thin one
+    vertices, faces = np.concatenate([vertices, sliver[None]]), np.concatenate([faces, [[a, len(vertices), c]]])
+    faces[100] = [len(vertices) - 1, b, c]
+    soup = vertices[faces].reshape(-1, 3) + np.random.default_rng(0).normal(size=(faces.size, 3)).astype(np.float32) * 2e-4
+    out = nodes_mesh_postprocess.FillHoles.execute(make_mesh(soup, np.arange(faces.size).reshape(-1, 3)), 1e-4, 1e-5, 16, False).args[0]
+    assert out.vertices.shape[1] < len(faces) < len(soup)

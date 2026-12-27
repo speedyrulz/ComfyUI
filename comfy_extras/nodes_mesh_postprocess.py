@@ -2558,23 +2558,31 @@ def fill_holes_v2_fn(vertices, faces, max_perimeter=0.03, colors=None, weld_epsi
         WELDED_THRESHOLD = 1.0   # V/F below this is welded enough
         total_welded = 0
         n_escalations = 0
+        first_weld = None
         while True:
             vertices, faces, colors, n = weld_vertices_fn(
                 vertices, faces, epsilon=None, epsilon_rel=eps, colors=colors,
             )
             total_welded += n
-            ratio = vertices.shape[0] / max(faces.shape[0], 1)
+            if first_weld is None:
+                first_weld = vertices, faces, colors, n
+            # Collapsed faces don't count, or flattened hair cards would look welded.
+            solid = (faces != faces.roll(1, dims=1)).all(dim=1).sum().item()
+            ratio = vertices.shape[0] / max(solid, 1)
             if ratio < WELDED_THRESHOLD or eps >= WELD_CAP:
                 break
             eps = min(eps * 2.0, WELD_CAP)
             n_escalations += 1
+        if ratio >= WELDED_THRESHOLD:
+            vertices, faces, colors, total_welded = first_weld
         if total_welded > 0 or n_escalations > 0:
             tag = f" (escalated weld epsilon_rel→{eps:.1e} after {n_escalations} step{'s' if n_escalations != 1 else ''})" if n_escalations > 0 else ""
             logging.info(f"[FillHoles] pre-welded {total_welded} verts, V/F={ratio:.2f}{tag}")
         if ratio >= WELDED_THRESHOLD:
             logging.warning(
                 f"[FillHoles] even at weld epsilon_rel={WELD_CAP} the mesh stays "
-                f"unwelded (V/F={ratio:.2f}, want < {WELDED_THRESHOLD}). Source mesh has "
+                f"unwelded (V/F={ratio:.2f}, want < {WELDED_THRESHOLD}), so weld_epsilon_rel={weld_epsilon_rel} "
+                f"is kept. That is normal for open strips such as hair cards. Otherwise the source mesh has "
                 f"duplicate verts at distances >{WELD_CAP}× bbox; fix upstream "
                 f"(decimate node settings) or run WeldVertices manually with a larger epsilon."
             )
