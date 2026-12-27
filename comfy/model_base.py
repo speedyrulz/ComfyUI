@@ -3122,7 +3122,7 @@ class HunyuanVideo15(HunyuanVideo):
         if mask is None:
             mask = torch.zeros_like(noise)[:, :1]
         else:
-            mask = 1.0 - mask
+            mask = 1.0 - torch.mean(mask, dim=1, keepdim=True)
             mask = utils.common_upscale(mask.to(device), noise.shape[-1], noise.shape[-2], "bilinear", "center")
             if mask.shape[-3] < noise.shape[-3]:
                 mask = torch.nn.functional.pad(mask, (0, 0, 0, 0, 0, noise.shape[-3] - mask.shape[-3]), mode='constant', value=0)
@@ -3201,7 +3201,7 @@ class Kandinsky5(BaseModel):
         if mask is None:
             mask = torch.zeros_like(noise)[:, :1]
         else:
-            mask = 1.0 - mask
+            mask = 1.0 - torch.mean(mask, dim=1, keepdim=True)
             mask = utils.common_upscale(mask.to(device), noise.shape[-1], noise.shape[-2], "bilinear", "center")
             if mask.shape[-3] < noise.shape[-3]:
                 mask = torch.nn.functional.pad(mask, (0, 0, 0, 0, 0, noise.shape[-3] - mask.shape[-3]), mode='constant', value=0)

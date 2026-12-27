@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from comfy.cli_args import args as cli_args
@@ -11,6 +12,8 @@ CPU = torch.device("cpu")
 HUNYUAN_VIDEO = dict(image_model="hunyuan_video", in_channels=16, out_channels=16, vec_in_dim=32, context_in_dim=48, hidden_size=64, mlp_ratio=2.0, num_heads=2, depth=1,
                      depth_single_blocks=1, axes_dim=[8, 12, 12], theta=256, patch_size=[1, 2, 2], qkv_bias=True, guidance_embed=True, byt5=False, meanflow=False,
                      use_cond_type_embedding=False, vision_in_dim=None, meanflow_sum=False)
+KANDINSKY5 = dict(image_model="kandinsky5", in_visual_dim=16, out_visual_dim=16, in_text_dim=48, in_text_dim2=32, time_dim=32, model_dim=64, ff_dim=96, visual_embed_dim=132,
+                  patch_size=(1, 2, 2), num_text_blocks=1, num_visual_blocks=2, axes_dims=(8, 12, 12))
 
 
 def rand(*shape, seed=0):
@@ -52,3 +55,13 @@ def test_hunyuan_video_ref_latent_batch():
         return model(x[items], torch.full((2,), 0.7)[items], context[items], y=y[items], guidance=torch.full((2,), 6.0)[items], ref_latent=ref[items])
 
     torch.testing.assert_close(run(slice(None))[1:], run(slice(1, 2)))
+
+
+@pytest.mark.parametrize("name, config, channels", [("HunyuanVideo15", {**HUNYUAN_VIDEO, "in_channels": 65, "out_channels": 32, "patch_size": [1, 1, 1]}, 32), ("Kandinsky5", KANDINSKY5, 16)])
+def test_noise_mask_gives_one_mask_channel(name, config, channels):
+    noise = rand(1, channels, 3, 8, 8)
+    mask = rand(1, 1, 3, 8, 8, seed=1).sigmoid()
+    # the sampler expands the noise mask to the channels of the latent
+    out = build(name, config).concat_cond(noise=noise, device=CPU, denoise_mask=mask.expand_as(noise))
+    assert out.shape[1] == channels + 1
+    torch.testing.assert_close(out[:, -1:], 1.0 - mask)
