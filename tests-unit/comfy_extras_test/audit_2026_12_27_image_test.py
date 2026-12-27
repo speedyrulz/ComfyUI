@@ -68,3 +68,9 @@ def test_odd_width_keeps_its_last_column(load, tmp_path, extension):
     Image.new("RGB", (301, 101), (200, 150, 100)).save(tmp_path / f"x.{extension}", quality=95)
     image = load(f"x.{extension}")[0]
     assert (image - torch.tensor([200, 150, 100]) / 255).abs().max() < 0.02
+
+
+def test_animated_avif_loads_all_frames(load, tmp_path):
+    frames = torch.linspace(0, 1, 4)[:, None, None, None].expand(-1, 48, 64, 3)
+    nodes_images._save_avif(frames, str(tmp_path / "x.avif"), "auto", "sRGB", 18, fps=6.0)
+    np.testing.assert_allclose(load("x.avif")[0].mean((1, 2, 3)).numpy(), [0, 1 / 3, 2 / 3, 1], atol=0.02)

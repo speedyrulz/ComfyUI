@@ -1464,6 +1464,9 @@ class VideoFromFile(VideoInput):
 
     def _get_first_video_stream(self, container: InputContainer):
         if len(container.streams.video):
+            if container.metadata.get("major_brand") in ("avif", "avis"):
+                # an animated AVIF has its cover picture as the first stream
+                return max(container.streams.video, key=lambda stream: stream.frames)
             return container.streams.video[0]
         raise ValueError(f"No video stream found in file '{self.__file}'")
 
