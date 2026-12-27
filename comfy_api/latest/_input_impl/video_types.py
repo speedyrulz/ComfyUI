@@ -1048,7 +1048,8 @@ class VideoFromFile(VideoInput):
         start_pts = int(start_time / video_stream.time_base)
         end_pts = int((start_time + duration) / video_stream.time_base) if duration else None
         stream_end_pts = None
-        if video_stream.duration is not None:
+        # AVI and MPEG durations are estimates or leave out the B-frame delay
+        if video_stream.duration is not None and "mp4" in container.format.name.split(","):
             stream_end_pts = (video_stream.start_time or 0) + video_stream.duration
         output_end_pts = end_pts
         if stream_end_pts is not None and (output_end_pts is None or stream_end_pts < output_end_pts):

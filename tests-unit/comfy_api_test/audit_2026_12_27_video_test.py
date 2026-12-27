@@ -79,3 +79,19 @@ def test_saving_a_video_from_memory_does_not_move_its_read_position():
     shown = (images[:, 30, 160, 0] * 255 / 4).round().int().tolist()
     assert len(shown) == 40
     assert all(abs(number - expected) <= 1 for number, expected in zip(shown, range(20, 60)))
+
+
+@pytest.mark.parametrize("format,video_codec", [("avi", "libx264"), ("mpeg", "mpeg2video")])
+def test_reencoding_keeps_the_last_frames_of_avi_and_mpg(tmp_path, format, video_codec):
+    path = str(tmp_path / "clip")
+    with av.open(path, "w", format=format) as container:
+        stream = container.add_stream(video_codec, rate=FPS)
+        stream.width, stream.height, stream.pix_fmt = 64, 64, "yuv420p"
+        stream.codec_context.max_b_frames = 2
+        for i in range(30):
+            container.mux(stream.encode(av.VideoFrame.from_ndarray(np.full((64, 64, 3), i * 8, np.uint8), format="rgb24")))
+        container.mux(stream.encode(None))
+
+    images = reencode(VideoFromFile(path)).get_components().images
+    assert images.shape[0] == VideoFromFile(path).get_components().images.shape[0] == 30
+    assert images[-1].mean() * 255 == pytest.approx(29 * 8, abs=4)
