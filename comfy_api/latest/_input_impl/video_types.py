@@ -261,6 +261,14 @@ def last_decodable_audio_stream(container: InputContainer):
     return stream
 
 
+def decode_audio(packet) -> list[av.AudioFrame]:
+    try:
+        return packet.decode()
+    except av.error.InvalidDataError:
+        logging.info("pyav decode error")
+        return []
+
+
 def probe_audio_params(container: InputContainer, audio_stream, max_packets: int = 200):
     """Containers probed only up to a window (mpegts) leave audio codec parameters unset when
     audio starts beyond it; learn them by decoding ahead. The caller must seek back afterwards.
@@ -886,7 +894,7 @@ class VideoFromFile(VideoInput):
                     continue
 
                 aframes = itertools.chain.from_iterable(
-                    map(resampler.resample, packet.decode())
+                    map(resampler.resample, decode_audio(packet))
                 )
                 for frame in aframes:
                     if duration and frame.time > start_time + duration:
@@ -1366,7 +1374,7 @@ class VideoFromFile(VideoInput):
                         pbar.update(1)
 
                 elif packet.stream == audio_stream and not audio_done:
-                    for resampled in itertools.chain.from_iterable(map(resampler.resample, packet.decode())):
+                    for resampled in itertools.chain.from_iterable(map(resampler.resample, decode_audio(packet))):
                         frame_start = None
                         if resampled.pts is not None:
                             # passthrough frames keep the source stream's time base
@@ -1946,7 +1954,7 @@ class VideoFromList(VideoInput):
                     if audio_stream is not None:
                         end_pts = round(float(video_offset) * output_audio.rate)
                         container.seek(0, stream=audio_stream)
-                        frames = itertools.chain.from_iterable(packet.decode() for packet in container.demux(audio_stream))
+                        frames = itertools.chain.from_iterable(map(decode_audio, container.demux(audio_stream)))
                         first_frame = next(frames, None)
                         if first_frame is None:
                             continue

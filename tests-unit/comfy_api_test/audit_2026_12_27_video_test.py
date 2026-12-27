@@ -7,6 +7,7 @@ import pytest
 
 from comfy_api.latest._input_impl.video_types import VideoFromFile, VideoFromList
 from comfy_api.latest._util import VideoComponents, VideoContainer
+from comfy_extras.nodes_audio import load
 
 FPS = 25
 CUE = 2.0  # seconds: the picture turns white and the tone starts
@@ -143,3 +144,24 @@ def test_concatenated_clips_that_start_apart_stay_in_sync(tmp_path, video_start,
 def test_sound_after_the_last_picture_is_not_moved_into_the_video(tmp_path):
     path = make_clip(str(tmp_path / "clip.mkv"), audio_start=2.0)
     assert reencode(VideoFromFile(path, duration=1.0)).get_components().audio is None
+
+
+def test_a_damaged_audio_packet_is_skipped(tmp_path):
+    path = make_clip(str(tmp_path / "clip.mp4"))
+    with av.open(path) as container:
+        packets = [(packet.pos, packet.size) for packet in container.demux(audio=0) if packet.size]
+    position, size = packets[len(packets) // 2]
+    with open(path, "r+b") as file:
+        file.seek(position)
+        file.write(np.random.default_rng(1).bytes(size))
+    with av.open(path) as container, pytest.raises(av.error.InvalidDataError):
+        list(container.decode(audio=0))
+
+    frames = round(3.0 * FPS)
+    buffer = io.BytesIO()
+    VideoFromList([VideoFromFile(path)]).save_to(buffer, format=VideoContainer.MP4)
+    for video in (VideoFromFile(path), reencode(VideoFromFile(path)), VideoFromFile(buffer)):
+        components = video.get_components()
+        assert components.images.shape[0] == frames
+        assert components.audio["waveform"].shape[-1] / 48000 == pytest.approx(3.0, abs=0.1)
+    assert load(path)[0].shape[-1] / 48000 == pytest.approx(3.0, abs=0.1)
