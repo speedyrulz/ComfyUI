@@ -60,3 +60,22 @@ def test_trimmed_audio_uses_the_time_base_of_its_frames(tmp_path, format, video_
     picture, sound = cues(VideoFromFile(path, start_time=1.0).get_components())
     assert picture == pytest.approx(1.0, abs=0.05)
     assert sound == pytest.approx(picture, abs=0.05)
+
+
+def test_saving_a_video_from_memory_does_not_move_its_read_position():
+    noise = np.random.default_rng(0).integers(0, 60, (240, 320, 3), dtype=np.uint8)
+    source = io.BytesIO()
+    with av.open(source, "w", format="matroska") as container:
+        stream = container.add_stream("mpeg4", rate=FPS)
+        stream.width, stream.height, stream.pix_fmt = 320, 240, "yuv420p"
+        stream.bit_rate = 4_000_000
+        for i in range(60):
+            image = np.roll(noise, i * 7, axis=1)
+            image[:60] = i * 4
+            container.mux(stream.encode(av.VideoFrame.from_ndarray(image, format="rgb24")))
+        container.mux(stream.encode(None))
+
+    images = reencode(VideoFromFile(source, start_time=0.8)).get_components().images
+    shown = (images[:, 30, 160, 0] * 255 / 4).round().int().tolist()
+    assert len(shown) == 40
+    assert all(abs(number - expected) <= 1 for number, expected in zip(shown, range(20, 60)))

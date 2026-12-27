@@ -607,8 +607,16 @@ class VideoFromFile(VideoInput):
             container.seek(int(start_time / video_stream.time_base), stream=video_stream)
 
     def _get_raw_duration(self) -> float:
-        if isinstance(self.__file, io.BytesIO):
+        if not isinstance(self.__file, io.BytesIO):
+            return self._read_raw_duration()
+        position = self.__file.tell()  # an open container may still be reading this buffer
+        try:
             self.__file.seek(0)
+            return self._read_raw_duration()
+        finally:
+            self.__file.seek(position)
+
+    def _read_raw_duration(self) -> float:
         with av.open(self.__file, mode="r") as container:
             if container.duration is not None:
                 duration = container.duration
