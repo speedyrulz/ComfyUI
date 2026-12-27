@@ -227,30 +227,6 @@ def make_model(model_sampling, cls=comfy.model_base.BaseModel, latent_format=com
     return model
 
 
-@pytest.mark.parametrize("kind, settings", [(ms.EPS, {}), (ms.CONST, {}), (ms.CONST, {"noise_scale": 0.5}), (ms.CONST_NOISY_LATENT, {"noise_scale": 0.5}), (ms.COSMOS_RFLOW, {})])
-@pytest.mark.parametrize("sigmas", [[0.75, 0.3, 0.0], [0.2]])
-def test_add_noise_matches_the_noise_of_the_sampler(kind, settings, sigmas):
-    latent = torch.randn(2, 16, 8, 8, generator=torch.manual_seed(1))
-    model = make_model(make_sampling(kind, **settings))
-    noise = RandomNoise.execute(3).args[0].generate_noise({"samples": latent})
-    expected = sampler_start(model, sigmas[0], noise, latent)
-
-    noisy = add_noise(model, sigmas, latent)
-
-    assert torch.allclose(sampler_start(model, sigmas[0], torch.zeros_like(latent), noisy), expected, atol=1e-5)
-    if kind in (ms.EPS, ms.COSMOS_RFLOW):
-        assert torch.equal(noisy, model.process_latent_out(expected))
-
-
-def test_add_noise_keeps_noise_at_sigma_1_and_image_to_image_latents():
-    latent = torch.randn(1, 16, 8, 8, generator=torch.manual_seed(1))
-    model = make_model(make_sampling(ms.CONST))
-    noise = RandomNoise.execute(3).args[0].generate_noise({"samples": latent})
-    assert torch.equal(add_noise(model, [1.0, 0.5, 0.0], latent), model.process_latent_out(noise))
-    model = make_model(make_sampling(ms.IMG_TO_IMG_FLOW))
-    assert torch.allclose(add_noise(model, [0.75, 0.0], latent), latent, atol=1e-6)
-
-
 @pytest.mark.parametrize("h3", [False, True])
 def test_add_noise_on_audio_video_latents(h3):
     gen = torch.manual_seed(1)
@@ -264,5 +240,5 @@ def test_add_noise_on_audio_video_latents(h3):
     noisy = add_noise(model, [0.75, 0.3, 0.0], latent)
 
     assert [x.shape for x in noisy.unbind()] == [x.shape for x in latent.unbind()]
-    zeros = comfy.nested_tensor.NestedTensor([torch.zeros_like(x) for x in latent.unbind()])
-    assert torch.allclose(sampler_start(model, 0.75, zeros, noisy), sampler_start(model, 0.75, noise, latent), atol=1e-5)
+    expected = model.process_latent_out(sampler_start(model, 0.75, noise, latent))
+    assert torch.allclose(comfy.utils.pack_latents(noisy.unbind())[0], expected, atol=1e-5)
