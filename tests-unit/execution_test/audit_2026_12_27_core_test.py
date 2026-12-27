@@ -35,6 +35,7 @@ import server  # noqa: E402
 from app.assets.manager import NoAssets  # noqa: E402
 from comfy_api.latest import io, ui  # noqa: E402
 from comfy.text_encoders import bpe_tokenizer, gemma4, gpt_oss, muse_glimmer  # noqa: E402
+from comfy_extras import nodes_attention_multiply  # noqa: E402
 from comfy_extras.nodes_model_merging import VAESave  # noqa: E402
 from comfy_execution.graph import DynamicPrompt  # noqa: E402
 from comfy_execution.graph_utils import ExecutionBlocker  # noqa: E402
@@ -353,3 +354,36 @@ def test_save_vae_keeps_the_metadata_the_vae_was_detected_with(monkeypatch, tmp_
 
     assert save({"config": "{}", "prompt": "old", "tae_latent_channels": 128}) == {"config": "{}", "prompt": '{"new": 1}'}
     assert save(None) == {"prompt": '{"new": 1}'}
+
+
+@pytest.mark.parametrize("node,names,strengths", [
+    (nodes_attention_multiply.UNetSelfAttentionMultiply, ("attn1.to_q", "attn1.to_k", "attn1.to_v", "attn1.to_out.0"), (2.0, 3.0, 4.0, 5.0)),
+    (nodes_attention_multiply.CLIPAttentionMultiply, ("self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.out_proj"), (2.0, 3.0, 4.0, 5.0)),
+    (nodes_attention_multiply.UNetTemporalAttentionMultiply,
+     ("attn1.to_out.0", "a.time_stack.attn1.to_out.0", "attn2.to_out.0", "a.time_stack.attn2.to_out.0"), (2.0, 3.0, 4.0, 5.0)),
+])
+def test_attention_multiply_adds_the_patches_of_a_strength_at_once(monkeypatch, node, names, strengths):
+    model = torch.nn.Module()
+    for name in (*names, "attn1.norm", "other.0"):
+        for block in ("x", "y"):
+            parent = model
+            *path, last = [block, *name.split(".")]
+            for part in path:
+                if not hasattr(parent, part):
+                    parent.add_module(part, torch.nn.Module())
+                parent = getattr(parent, part)
+            parent.add_module(last, torch.nn.Linear(2, 2))
+    patcher = comfy.model_patcher.ModelPatcher(model, CPU, CPU)
+    calls = []
+    add_patches = comfy.model_patcher.ModelPatcher.add_patches
+    monkeypatch.setattr(comfy.model_patcher.ModelPatcher, "add_patches", lambda *args: (calls.append(1), add_patches(*args))[1])
+    if node is nodes_attention_multiply.CLIPAttentionMultiply:
+        clip = SimpleNamespace(patcher=patcher, clone=lambda: clip, add_patches=patcher.add_patches)
+        node.execute(clip, *strengths)
+    else:
+        patcher = node.execute(patcher, *strengths)[0]
+    assert {key: [patch[:3] for patch in patches] for key, patches in patcher.patches.items()} == {
+        f"{block}.{name}.{kind}": [(0.0, (None,), strength)]
+        for name, strength in zip(names, strengths) for block in ("x", "y") for kind in ("weight", "bias")
+    }
+    assert len(calls) == 4
