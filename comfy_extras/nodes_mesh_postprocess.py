@@ -1564,7 +1564,7 @@ class MeshTextureToImage(IO.ComfyNode):
                 "BakeTextureFromVoxel first (PaintMesh only sets vertex colors, not a texture)."
             )
         if mr is None:
-            mr = torch.zeros_like(base)
+            mr = torch.ones_like(base) * torch.tensor([0.0, 1.0, 0.0])   # rough and not metallic, as SaveGLB writes it
         if normal_map is None:
             normal_map = torch.ones_like(base) * torch.tensor([0.5, 0.5, 1.0])   # neutral flat normal
         # Unpack the ORM map (R=occlusion, G=roughness, B=metallic) to 3-channel grayscale.

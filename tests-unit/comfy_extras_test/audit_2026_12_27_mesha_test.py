@@ -108,3 +108,8 @@ def test_baked_normal_map_points_right_and_up(axis, channel):
     expected = [0.5, 0.5, 0.979]
     expected[channel] = 0.644
     torch.testing.assert_close(image[0, 16, 16], torch.tensor(expected), atol=2e-3, rtol=0)
+
+
+def test_mesh_without_a_roughness_map_gives_a_rough_image():
+    _, metallic, roughness, occlusion, _ = pp.MeshTextureToImage.execute(textured_grid()).result
+    assert (metallic == 0).all() and (roughness == 1).all() and (occlusion == 1).all()
