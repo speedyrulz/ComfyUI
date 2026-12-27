@@ -19,6 +19,7 @@ from comfy_api_nodes.util import (
     router_op,
     sync_op,
     tensor_to_bytesio,
+    validate_single_images,
     validate_string,
 )
 
@@ -404,6 +405,7 @@ class Krea3ImageNode(IO.ComfyNode):
             raise ValueError("thinking_mode ultra needs at least one image.")
         if ultra and model["precise_edit"]:
             raise ValueError("precise_edit is not supported with thinking_mode ultra.")
+        validate_single_images(model["images"])
         prompt = _resolve_image_refs(model["prompt"], len(model["images"]))
         resolution = "2K" if ultra else model["resolution"]
         reference_pixels = 1024 * 1024 if resolution == "1K" else 2048 * 2048

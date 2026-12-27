@@ -433,10 +433,13 @@ class RecraftCreateStyleNode(IO.ComfyNode):
         style: str,
         images: IO.Autogrow.Type,
     ) -> IO.NodeOutput:
+        references = style_reference_images(images)
+        if len(references) > 5:
+            raise ValueError(f"At most 5 images are allowed; got {len(references)}.")
         files = []
         total_size = 0
         max_total_size = 5 * 1024 * 1024  # 5 MB limit
-        for i, img in enumerate(list(images.values())):
+        for i, img in enumerate(references):
             file_bytes = tensor_to_bytesio(img, total_pixels=2048 * 2048, mime_type="image/webp").read()
             total_size += len(file_bytes)
             if total_size > max_total_size:

@@ -28,10 +28,20 @@ from comfy_api.latest import InputImpl, Types, _io  # noqa: E402
 from comfy_api_nodes import (  # noqa: E402
     nodes_bfl,
     nodes_bytedance,
+    nodes_creatify,
     nodes_hitpaw,
     nodes_kling,
+    nodes_krea,
+    nodes_luma,
     nodes_meshy,
+    nodes_minimax,
     nodes_openrouter,
+    nodes_pika,
+    nodes_pixverse,
+    nodes_quiver,
+    nodes_recast,
+    nodes_recraft,
+    nodes_reve,
     nodes_sonilo,
     nodes_tripo,
     nodes_veed,
@@ -345,3 +355,73 @@ def test_optional_inputs_can_be_left_out():
                     default = schema_input.default if schema_input.default is not None else options[0] if options else ""
                     assert parameter.default == default, f"{node.__name__}.{schema_input.id}"
     assert missing == []
+
+
+BATCH = {"image_1": torch.zeros(1, 512, 512, 3), "image_2": torch.zeros(2, 512, 512, 3)}
+VIDEO = SimpleNamespace(get_duration=lambda: 6.0, get_dimensions=lambda: (512, 512), get_frame_count=lambda: 124, get_frame_rate=lambda: 24)
+REFERENCES = {
+    "prompt": "p", "reference_images": BATCH, "reference_videos": {}, "reference_audios": {}, "ratio": "16:9", "video": VIDEO,
+    "resume_time": 2.0, "start_time": 1.0, "duration": 5,
+}
+NUMBERED_REFERENCE_NODES = {
+    "MiniMax H3": lambda: nodes_minimax.MinimaxHailuo03ReferenceNode.execute({**REFERENCES, "model": "MiniMax H3"}, 0, False),
+    "MiniMax H3 Max": lambda: nodes_minimax.MinimaxHailuo03ReferenceNode.execute({**REFERENCES, "model": "MiniMax H3 Max"}, 0, False),
+    "MiniMax H3 Context IR": lambda: nodes_minimax.MinimaxHailuo03ContextIRNode.execute({**REFERENCES, "model": "MiniMax H3"}),
+    "MiniMax H3 Regenerate": lambda: nodes_minimax.MinimaxHailuo03RegenerateNode.execute({**REFERENCES, "model": "MiniMax H3"}, VIDEO, False),
+    "MiniMax H3 Max Recast": lambda: nodes_minimax.MinimaxHailuo03MaxRecastNode.execute(REFERENCES),
+    "MiniMax H3 Max Insert": lambda: nodes_minimax.MinimaxHailuo03MaxInsertVideoNode.execute(REFERENCES),
+    "Wan 2.7 Edit": lambda: nodes_wan.Wan2VideoEditApi.execute(REFERENCES, VIDEO, 0, "auto", False),
+    "Wan 2.7 Reference": lambda: nodes_wan.Wan2ReferenceVideoApi.execute(REFERENCES, 0, False),
+    "HappyHorse Edit": lambda: nodes_wan.HappyHorseVideoEditApi.execute(REFERENCES, VIDEO, 0, False),
+    "HappyHorse Reference": lambda: nodes_wan.HappyHorseReferenceVideoApi.execute(REFERENCES, 0, False),
+    "Luma": lambda: nodes_luma.LumaImageNode.execute(
+        "p", {"model": "uni-1", "aspect_ratio": "auto", "style": "auto", "web_search": False, "image_ref": BATCH}, 0),
+    "Reve": lambda: nodes_reve.ReveImageRemixNode.execute(BATCH, "p", {}, {}, False, 0),
+    "PixVerse V6": lambda: nodes_pixverse.PixverseV6FusionVideoNode.execute({}, BATCH, {}, {"model": "PixVerse V6",
+        "prompt": "p", "negative_prompt": "", "aspect_ratio": "16:9", "quality": "540p", "duration_seconds": 5, "seed": 0,
+        "generate_audio": False, "off_peak": False}),
+    "PixVerse V7": lambda: nodes_pixverse.PixverseV7ReferenceToVideoNode.execute({"images": BATCH, "aspect_ratio": "16:9"}),
+    "Creatify": lambda: nodes_creatify.CreatifyBorealH3ReferenceVideoNode.execute(BATCH, {}, {}, "p", "768p", "auto", 5, "auto", 0),
+    "Krea 3": lambda: nodes_krea.Krea3ImageNode.execute({"prompt": "p", "thinking_mode": "fast", "images": BATCH}),
+    "Pika": lambda: nodes_pika.PikaH3FlexReferenceVideoNode.execute(BATCH, {}, {}, "p", True, "768p", "auto", 5, True, 0),
+    "Recast": lambda: nodes_recast.RecastProNode.execute(VIDEO, BATCH, "", False, "720p", 0),
+}
+
+
+@pytest.mark.parametrize("execute", NUMBERED_REFERENCE_NODES.values(), ids=NUMBERED_REFERENCE_NODES)
+def test_numbered_reference_inputs_reject_a_batch(uploads, execute):
+    with pytest.raises(ValueError, match="'image_2' takes one image, got a batch of 2"):
+        asyncio.run(execute())
+    assert uploads == []
+
+
+@pytest.mark.parametrize("execute, limit", [
+    (lambda images: nodes_quiver.QuiverTextToSVGNode.execute("p", {"model": "arrow-2"}, 0, reference_images=images), 4),
+    (lambda images: nodes_quiver.QuiverTextToSVGNodeV2.execute({"model": "arrow-2.5", "prompt": "p", "reference_images": images}), 14),
+    (lambda images: nodes_quiver.QuiverIconsNode.execute("cat", "arrow-2.5", style_reference_images=images), 14),
+])
+def test_quiver_sends_every_image_of_a_reference_batch(monkeypatch, uploads, execute, limit):
+    images = {"ref_0": torch.zeros(1, 8, 8, 3), "ref_1": torch.ones(2, 8, 8, 3)}
+    request = request_of(monkeypatch, nodes_quiver, lambda: execute(images), op="sync_op")
+    references = request.style.references if hasattr(request, "style") else request.references
+    assert [reference.url for reference in references] == ["url1", "url2", "url3"]
+    assert [Image.open(BytesIO(file)).getpixel((0, 0))[0] for file in uploads] == [0, 255, 255]
+    with pytest.raises(ValueError, match=f"At most {limit} reference images are allowed; got {limit + 1}"):
+        asyncio.run(execute({"ref_0": torch.zeros(limit + 1, 8, 8, 3)}))
+    assert len(uploads) == 3
+
+
+def test_recraft_style_sends_every_image_of_a_batch(monkeypatch):
+    sent = []
+
+    async def send(*args, files, **kwargs):
+        sent.extend(files)
+        return SimpleNamespace(id="style")
+
+    monkeypatch.setattr(nodes_recraft, "sync_op", send)
+    images = {"image0": torch.zeros(1, 8, 8, 3), "image1": torch.ones(2, 8, 8, 3)}
+    asyncio.run(nodes_recraft.RecraftCreateStyleNode.execute("realistic_image", images))
+    assert [name for name, _ in sent] == ["file1", "file2", "file3"]
+    assert [Image.open(BytesIO(data)).getpixel((0, 0))[0] for _, data in sent] == [0, 255, 255]
+    with pytest.raises(ValueError, match="At most 5 images are allowed; got 6"):
+        asyncio.run(nodes_recraft.RecraftCreateStyleNode.execute("realistic_image", {"image0": torch.zeros(6, 8, 8, 3)}))

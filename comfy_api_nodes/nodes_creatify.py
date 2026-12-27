@@ -19,6 +19,7 @@ from comfy_api_nodes.util import (
     upload_image_to_comfyapi,
     upload_video_to_comfyapi,
     validate_image_dimensions,
+    validate_single_images,
     validate_string,
     validate_video_duration,
 )
@@ -289,6 +290,7 @@ class CreatifyBorealH3ReferenceVideoNode(IO.ComfyNode):
     ) -> IO.NodeOutput:
         if not reference_images and not reference_videos:
             raise ValueError("Connect at least one reference image or video.")
+        validate_single_images(reference_images)
         if len(reference_images) + len(reference_videos) + len(reference_audios) > 12:
             raise ValueError("At most 12 references are supported in total.")
         for video in reference_videos.values():

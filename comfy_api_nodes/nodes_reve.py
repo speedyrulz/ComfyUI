@@ -14,6 +14,7 @@ from comfy_api_nodes.util import (
     bytesio_to_image_tensor,
     sync_op_raw,
     tensor_to_base64_string,
+    validate_single_images,
     validate_string,
 )
 
@@ -375,6 +376,7 @@ class ReveImageRemixNode(IO.ComfyNode):
         validate_string(prompt, min_length=1, max_length=2560)
         if not reference_images:
             raise ValueError("At least one reference image is required.")
+        validate_single_images(reference_images)
         ref_base64_list = []
         for key in reference_images:
             ref_base64_list.append(tensor_to_base64_string(reference_images[key]))

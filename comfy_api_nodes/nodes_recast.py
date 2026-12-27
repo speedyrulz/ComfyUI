@@ -11,6 +11,7 @@ from comfy_api_nodes.util import (
     upload_video_to_comfyapi,
     validate_image_aspect_ratio,
     validate_image_dimensions,
+    validate_single_images,
     validate_string,
     validate_video_dimensions,
     validate_video_duration,
@@ -93,6 +94,7 @@ class RecastProNode(IO.ComfyNode):
     ) -> IO.NodeOutput:
         validate_video_duration(video, min_duration=5, max_duration=45)
         validate_video_dimensions(video, min_width=256, min_height=256)
+        validate_single_images(reference_images)
         for image in reference_images.values():
             validate_image_dimensions(image, min_width=256, min_height=256)
             validate_image_aspect_ratio(image, (2, 5), (5, 2), strict=False)

@@ -56,6 +56,7 @@ from comfy_api_nodes.util import (
     validate_audio_duration,
     validate_image_aspect_ratio,
     validate_image_dimensions,
+    validate_single_images,
     validate_string,
     validate_video_dimensions,
     validate_video_duration,
@@ -1384,8 +1385,9 @@ class Wan2VideoEditApi(IO.ComfyNode):
         validate_string(model["prompt"], strip_whitespace=False, min_length=1)
         validate_video_duration(video, min_duration=2, max_duration=10)
         duration = 0 if model["duration"] == "auto" else int(model["duration"])
-        media = [Wan27MediaItem(type="video", url=await upload_video_to_comfyapi(cls, video))]
         reference_images = model.get("reference_images", {})
+        validate_single_images(reference_images)
+        media = [Wan27MediaItem(type="video", url=await upload_video_to_comfyapi(cls, video))]
         for key in reference_images:
             media.append(
                 Wan27MediaItem(
@@ -1530,13 +1532,14 @@ class Wan2ReferenceVideoApi(IO.ComfyNode):
         watermark: bool,
     ):
         validate_string(model["prompt"], strip_whitespace=False, min_length=1)
+        reference_images = model.get("reference_images", {})
+        validate_single_images(reference_images)
         media = []
         reference_videos = model.get("reference_videos", {})
         for key in reference_videos:
             media.append(
                 Wan27MediaItem(type="reference_video", url=await upload_video_to_comfyapi(cls, reference_videos[key]))
             )
-        reference_images = model.get("reference_images", {})
         for key in reference_images:
             media.append(
                 Wan27MediaItem(
@@ -2442,8 +2445,9 @@ class HappyHorseVideoEditApi(IO.ComfyNode):
     ):
         validate_string(model["prompt"], strip_whitespace=False, min_length=1)
         validate_video_duration(video, min_duration=3, max_duration=60)
-        media = [Wan27MediaItem(type="video", url=await upload_video_to_comfyapi(cls, video))]
         reference_images = model.get("reference_images", {})
+        validate_single_images(reference_images)
+        media = [Wan27MediaItem(type="video", url=await upload_video_to_comfyapi(cls, video))]
         for key in reference_images:
             media.append(
                 Wan27MediaItem(
@@ -2637,6 +2641,7 @@ class HappyHorseReferenceVideoApi(IO.ComfyNode):
     ):
         validate_string(model["prompt"], strip_whitespace=False, min_length=1)
         reference_images = model.get("reference_images", {})
+        validate_single_images(reference_images)
         for key in reference_images:
             validate_image_dimensions(reference_images[key], min_width=400, min_height=400)
             validate_image_aspect_ratio(reference_images[key], (1, 2.5), (2.5, 1), strict=False)

@@ -19,7 +19,6 @@ from comfy_api_nodes.apis.pruna import (
 from comfy_api_nodes.util import (
     download_url_to_video_output,
     downscale_video_to_max_pixels,
-    get_number_of_images,
     router_op,
     upload_audio_to_comfyapi,
     upload_file_to_comfyapi,
@@ -27,6 +26,7 @@ from comfy_api_nodes.util import (
     upload_video_to_comfyapi,
     validate_audio_duration,
     validate_images_aspect_ratio_closeness,
+    validate_single_images,
     validate_string,
     validate_video_duration,
 )
@@ -353,15 +353,6 @@ def _validate_generation_inputs(model: dict) -> None:
         validate_audio_duration(model["audio"], MIN_AUDIO_DURATION)
 
 
-def _validate_single_images(images: dict) -> None:
-    for name, image in images.items():
-        if image is not None and get_number_of_images(image) != 1:
-            raise ValueError(
-                f"Input '{name}' takes one image, got a batch of {get_number_of_images(image)}. "
-                "Connect each image to its own input."
-            )
-
-
 async def _upload_audio(cls: type[IO.ComfyNode], audio: Input.Audio | None) -> str | None:
     if audio is None:
         return None
@@ -609,7 +600,7 @@ class PrunaReferenceToVideoNode(IO.ComfyNode):
     @classmethod
     async def execute(cls, model: dict):
         validate_string(model["prompt"], strip_whitespace=True, min_length=1, max_length=MAX_PROMPT_LENGTH)
-        _validate_single_images(model["images"])
+        validate_single_images(model["images"])
         images = list(model["images"].values())
         videos = list(model["videos"].values())
         audios = list(model["audios"].values())
@@ -907,7 +898,7 @@ class PrunaReplaceNode(IO.ComfyNode):
         seed: int,
     ) -> IO.NodeOutput:
         validate_string(prompt, max_length=MAX_PROMPT_LENGTH)
-        _validate_single_images(images)
+        validate_single_images(images)
         photos = [image for image in images.values() if image is not None]
         if not photos:
             raise ValueError("Connect at least one photo of the new person.")

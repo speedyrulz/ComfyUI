@@ -19,8 +19,10 @@ from comfy_api_nodes.apis.quiver import (
 )
 from comfy_api_nodes.util import (
     ApiEndpoint,
+    get_number_of_images,
     sync_op,
     upload_image_to_comfyapi,
+    upload_images_to_comfyapi,
     validate_string,
 )
 from comfy_extras.nodes_images import SVG
@@ -229,6 +231,18 @@ def _v2_model_tail(model):
     return inputs
 
 
+async def _upload_references(
+    cls: type[IO.ComfyNode], images: IO.Autogrow.Type | None, max_images: int
+) -> list[QuiverImageObject] | None:
+    if not images:
+        return None
+    count = sum(get_number_of_images(image) for image in images.values())
+    if count > max_images:
+        raise ValueError(f"At most {max_images} reference images are allowed; got {count}.")
+    urls = await upload_images_to_comfyapi(cls, list(images.values()), max_images=count, mime_type="image/png")
+    return [QuiverImageObject(url=url) for url in urls]
+
+
 def _v2_text_option(model):
     cap = _REFERENCE_CAP
     return IO.DynamicCombo.Option(
@@ -388,12 +402,7 @@ class QuiverTextToSVGNode(IO.ComfyNode):
     ) -> IO.NodeOutput:
         validate_string(prompt, strip_whitespace=False, min_length=1)
 
-        references = None
-        if reference_images:
-            references = []
-            for key in reference_images:
-                url = await upload_image_to_comfyapi(cls, reference_images[key], mime_type="image/png")
-                references.append(QuiverImageObject(url=url))
+        references = await _upload_references(cls, reference_images, 4)
 
         instructions_val = instructions.strip() if instructions else None
         if instructions_val == "":
@@ -546,13 +555,7 @@ class QuiverTextToSVGNodeV2(IO.ComfyNode):
     async def execute(cls, model: dict) -> IO.NodeOutput:
         validate_string(model["prompt"], strip_whitespace=False, min_length=1)
 
-        references = None
-        reference_images = model.get("reference_images")
-        if reference_images:
-            references = []
-            for key in reference_images:
-                url = await upload_image_to_comfyapi(cls, reference_images[key], mime_type="image/png")
-                references.append(QuiverImageObject(url=url))
+        references = await _upload_references(cls, model.get("reference_images"), _REFERENCE_CAP)
 
         instructions = (model.get("instructions") or "").strip() or None
 
@@ -807,12 +810,7 @@ class QuiverIconsNode(IO.ComfyNode):
         saved_style = style_ref.strip() or None
         style = None
         if saved_style is None:
-            references = None
-            if style_reference_images:
-                references = [
-                    QuiverImageObject(url=await upload_image_to_comfyapi(cls, image, mime_type="image/png"))
-                    for image in style_reference_images.values()
-                ]
+            references = await _upload_references(cls, style_reference_images, _REFERENCE_CAP)
             style = _icon_style(
                 style_prompt.strip() or None, references, colors, stroke_width, line_cap, fill_style
             )

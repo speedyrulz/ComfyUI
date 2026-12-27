@@ -47,6 +47,7 @@ from comfy_api_nodes.util import (
     upload_images_to_comfyapi,
     upload_video_to_comfyapi,
     validate_image_aspect_ratio,
+    validate_single_images,
     validate_string,
     validate_video_dimensions,
     validate_video_duration,
@@ -1030,6 +1031,7 @@ class PixverseV6FusionVideoNode(IO.ComfyNode):
         if not subjects and not backgrounds and not videos:
             raise ValueError("Connect at least one subject, background or reference video.")
 
+        validate_single_images(subjects | backgrounds)
         is_omni = bool(videos)
         image_count = len(subjects) + len(backgrounds)
         max_images = V6_MAX_REFERENCE_IMAGES_OMNI if is_omni else V6_MAX_REFERENCE_IMAGES_PLAIN
@@ -1367,6 +1369,7 @@ class PixverseV7ReferenceToVideoNode(IO.ComfyNode):
         audios = model.get("audios") or {}
         if not images and not videos and not audios:
             raise ValueError("Connect at least one reference image, video or audio.")
+        validate_single_images(images)
         if model["aspect_ratio"] == "auto" and not images and not videos:
             raise ValueError("aspect_ratio 'auto' needs a reference image or video; choose a fixed aspect ratio.")
         validate_string(
