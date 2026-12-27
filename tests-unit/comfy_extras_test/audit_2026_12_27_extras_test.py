@@ -172,3 +172,15 @@ def test_folder_loaders_sort_the_files(dataset):
     images, texts = nodes_dataset.LoadImageTextDataSetFromFolderNode.execute("set").args
     assert reds(images) == [10, 11, 12, 13] * 2 + [0, 1, 2, 3]
     assert texts == [""] * 8 + [f"caption {i}" for i in range(4)]
+
+
+def test_repeated_images_and_texts_are_encoded_once(dataset):
+    images, texts = nodes_dataset.LoadImageTextDataSetFromFolderNode.execute("set").args
+    assert len({id(image) for image in images}) == 8
+    pixels, prompts = [], []
+    vae = SimpleNamespace(encode=lambda x: pixels.append(x) or x.movedim(-1, 1) * 2)
+    clip = SimpleNamespace(tokenize=lambda text: text, encode_from_tokens_scheduled=lambda t: prompts.append(t) or [[t, {}]])
+    latents, conds = nodes_dataset.MakeTrainingDataset.execute(images, [vae], [clip], texts).args
+    assert len(pixels) == 8 and prompts == ["", "caption 0", "caption 1", "caption 2", "caption 3"]
+    assert all(torch.equal(latent["samples"], image.movedim(-1, 1) * 2) for latent, image in zip(latents, images, strict=True))
+    assert [cond[0][0] for cond in conds] == texts

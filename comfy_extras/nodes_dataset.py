@@ -29,8 +29,12 @@ def load_and_process_images(image_files, input_dir):
         raise ValueError("No valid images found in input")
 
     output_images = []
+    loaded = {}  # repeated files share one tensor
 
     for file in image_files:
+        if file in loaded:
+            output_images.append(loaded[file])
+            continue
         image_path = os.path.join(input_dir, file)
         img = node_helpers.pillow(Image.open, image_path)
         img = node_helpers.pillow(ImageOps.exif_transpose, img)
@@ -40,6 +44,7 @@ def load_and_process_images(image_files, input_dir):
         img = img.convert("RGB")
         img_array = np.array(img).astype(np.float32) / 255.0
         img_tensor = torch.from_numpy(img_array)[None,]
+        loaded[file] = img_tensor
         output_images.append(img_tensor)
 
     return output_images
@@ -1932,21 +1937,21 @@ class MakeTrainingDataset(io.ComfyNode):
         # Encode images with VAE
         logging.info(f"Encoding {num_images} images with VAE...")
         latents_list = []  # list[{"samples": tensor}]
+        encoded = {}  # repeated images share one tensor, see load_and_process_images
         for img_tensor in images:
             # img_tensor is [1, H, W, 3]
-            latent_tensor = vae.encode(img_tensor[:, :, :, :3])
-            latents_list.append({"samples": latent_tensor})
+            if id(img_tensor) not in encoded:
+                encoded[id(img_tensor)] = vae.encode(img_tensor[:, :, :, :3])
+            latents_list.append({"samples": encoded[id(img_tensor)]})
 
         # Encode texts with CLIP
         logging.info(f"Encoding {len(texts)} texts with CLIP...")
         conditioning_list = []  # list[list[cond]]
+        encoded = {}
         for text in texts:
-            if text == "":
-                cond = clip.encode_from_tokens_scheduled(clip.tokenize(""))
-            else:
-                tokens = clip.tokenize(text)
-                cond = clip.encode_from_tokens_scheduled(tokens)
-            conditioning_list.append(cond)
+            if text not in encoded:
+                encoded[text] = clip.encode_from_tokens_scheduled(clip.tokenize(text))
+            conditioning_list.append(encoded[text])
 
         logging.info(
             f"Created dataset with {len(latents_list)} latents and {len(conditioning_list)} conditioning."
