@@ -2,6 +2,7 @@ from av.bitstream import BitStreamFilterContext
 from av.container import InputContainer
 from av.subtitles.stream import SubtitleStream
 from av.video.reformatter import ColorPrimaries, ColorRange, ColorTrc, VideoReformatter
+from contextlib import contextmanager
 from fractions import Fraction
 from typing import Optional
 from .._input import AudioInput, VideoInput
@@ -99,6 +100,19 @@ def get_open_write_kwargs(
         open_kwargs["options"] = {"movflags": movflags}
 
     return open_kwargs
+
+
+@contextmanager
+def open_output(path: str | io.BytesIO, **open_kwargs):
+    """Open a container for writing and delete the partial file when writing it fails or is cancelled."""
+    output = av.open(path, **open_kwargs)
+    try:
+        with output:
+            yield output
+    except BaseException:
+        if isinstance(path, (str, os.PathLike)) and os.path.exists(path):
+            os.remove(path)
+        raise
 
 
 def video_stream_bit_depth(stream) -> int:
@@ -778,6 +792,9 @@ class VideoFromFile(VideoInput):
         has_first_audio_frame = False
         first_audio_time = None
         first_video_time = None
+        seconds = duration or (container.duration or 0) / av.time_base - start_time + trim_origin
+        # also raises when the user cancels
+        pbar = comfy.utils.ProgressBar(max(1, round(seconds * float(video_stream.average_rate or 1))))
         checked_alpha = False
         orientation_reader = _FrameOrientationReader()
         orientation = None
@@ -891,6 +908,7 @@ class VideoFromFile(VideoInput):
                         if first_video_time is None:
                             first_video_time = frame.time
                         yield img
+                        pbar.update(1)
                 except av.error.InvalidDataError:
                     logging.info("pyav decode error")
 
@@ -1567,7 +1585,7 @@ class VideoFromComponents(VideoInput):
         height_alignment = 2 if output_codec == VideoCodec.H264 and pix_fmt.startswith("yuv420p") else 1
         out_width = self.__components.images.shape[2] - self.__components.images.shape[2] % width_alignment
         out_height = self.__components.images.shape[1] - self.__components.images.shape[1] % height_alignment
-        with av.open(path, **open_kwargs) as output:
+        with open_output(path, **open_kwargs) as output:
             # Add metadata before writing any streams
             if metadata is not None:
                 for key, value in metadata.items():
@@ -1607,6 +1625,7 @@ class VideoFromComponents(VideoInput):
             elif color_space in HDR_COLOR_TRANSFERS:
                 dst_colorspace = BT2020_NCL
             images = self.__components.images
+            pbar = comfy.utils.ProgressBar(images.shape[0])  # also raises when the user cancels
             batch = max(1, min(8, (1 << 21) // (images.shape[1] * images.shape[2])))
             for start in range(0, images.shape[0], batch):
                 chunk = images[start:start + batch]
@@ -1629,6 +1648,7 @@ class VideoFromComponents(VideoInput):
                     if color_space is not None:
                         set_video_color_properties(frame, color_space)
                     output.mux(video_stream.encode(frame))
+                    pbar.update(1)
 
             # Flush video
             packet = video_stream.encode(None)

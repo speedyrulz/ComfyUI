@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 
+import comfy.utils
 import folder_paths
 from comfy_api.latest._input_impl.video_types import VideoFromComponents, VideoFromFile, VideoFromList
 from comfy_api.latest._io import FolderType
@@ -254,3 +255,32 @@ def test_trimming_a_created_video_cuts_its_tensors(start_time, duration, first, 
     assert (trimmed.get_bit_depth(), trimmed.get_color_space(), trimmed.get_chroma_subsampling()) == (10, "HDR", "444")
     assert video.get_components().images.shape[0] == 30
     assert video.as_trimmed(1.2, 0, strict_duration=False) is None
+
+
+class Cancelled(BaseException):
+    pass
+
+
+def test_saving_and_decoding_a_video_can_be_cancelled(tmp_path, monkeypatch):
+    path = str(tmp_path / "video.mp4")
+    video = VideoFromComponents(VideoComponents(images=torch.zeros(30, 64, 64, 3), frame_rate=Fraction(FPS)))
+    steps = []
+    monkeypatch.setattr(comfy.utils, "PROGRESS_BAR_HOOK", lambda value, total, preview, node_id=None: steps.append((value, total)))
+    video.save_to(path)
+    assert steps[-1] == (30, 30)
+    steps.clear()
+    assert VideoFromFile(path).get_components().images.shape[0] == 30
+    assert steps[-1] == (30, 30)
+    steps.clear()
+    assert VideoFromFile(path, start_time=0.4).get_components().images.shape[0] == 20
+    assert steps[-1] == (20, 20)
+
+    def cancel(*args, **kwargs):
+        raise Cancelled
+
+    monkeypatch.setattr(comfy.utils, "PROGRESS_BAR_HOOK", cancel)
+    with pytest.raises(Cancelled):
+        VideoFromFile(path).get_components()
+    with pytest.raises(Cancelled):
+        video.save_to(str(tmp_path / "cancelled.mp4"))
+    assert not (tmp_path / "cancelled.mp4").exists()
