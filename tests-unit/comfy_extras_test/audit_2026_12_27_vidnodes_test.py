@@ -274,3 +274,11 @@ def test_train_lora_seed_controls_the_initialisation(monkeypatch):
     torch.rand(3)  # the global random state differs between runs
     second = train([cond()])[0]
     assert all(torch.equal(first[k], second[k]) for k in first)
+
+
+def test_train_lora_bucket_mode_repeats_a_single_prompt(monkeypatch):
+    monkeypatch.setattr(comfy.model_management, "training_fp8_bwd", comfy.model_management.training_fp8_bwd)
+    monkeypatch.setattr(comfy.utils, "PROGRESS_BAR_ENABLED", False)
+    assert len(train([cond()], bucket_mode=True, images=(2, 2))[1]["loss"]) == 1
+    with pytest.raises(ValueError, match="does not match number of images"):
+        train([cond(), cond(1)], bucket_mode=True, images=(2, 2))

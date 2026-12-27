@@ -660,9 +660,6 @@ def _validate_and_expand_conditioning(positive, num_images, bucket_mode):
     Raises:
         ValueError: If conditioning count doesn't match image count
     """
-    if bucket_mode:
-        return positive  # Skip validation in bucket mode
-
     logging.debug(f"Total Images: {num_images}, Total Captions: {len(positive)}")
     if len(positive) == 1 and num_images > 1:
         return positive * num_images
