@@ -55,3 +55,17 @@ def test_sam3d_body_smooth_covers_face_keypoints():
         assert not np.allclose(person["pred_face_keypoints_3d"], raw)
         for dim in ("2d", "3d"):
             np.testing.assert_array_equal(person[f"pred_face_keypoints_{dim}"], person[f"pred_keypoints_{dim}"])
+
+
+def test_sam3_track_masks_are_resized_one_frame_at_a_time(monkeypatch):
+    packed = torch.randint(0, 256, (5, 2, 8, 2), dtype=torch.uint8, generator=torch.Generator().manual_seed(0))
+    packed[3, 1] = 0
+    resized = torch.nn.functional.interpolate(sam3d_utils.unpack_masks(packed).float(), size=(30, 50), mode="bilinear", align_corners=False)
+    expected = (resized > 0.5).to(torch.uint8)
+    sizes = []
+    interpolate = torch.nn.functional.interpolate
+    monkeypatch.setattr(sam3d_utils.F, "interpolate", lambda x, *args, **kwargs: sizes.append(x.shape[0]) or interpolate(x, *args, **kwargs))
+    boxes, masks = sam3d_utils.inputs_from_sam3_track({"packed_masks": packed}, 5, 30, 50)
+    assert sizes == [2] * 5
+    assert torch.equal(torch.stack(masks), expected[..., None])
+    assert torch.equal(torch.stack(boxes), torch.stack([torch.stack([sam3d_utils._bbox_from_mask(m) for m in f]) for f in expected]))

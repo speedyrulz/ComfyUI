@@ -50,24 +50,16 @@ def inputs_from_sam3_track(track_data, B: int, H: int, W: int):
         return None, None
 
     device = comfy.model_management.get_torch_device()
-    unpacked = unpack_masks(packed.to(device))  # (N, K, Hm, Wm) bool
-    Hm, Wm = unpacked.shape[2], unpacked.shape[3]
-    resized = F.interpolate(
-        unpacked.float().reshape(N * K, 1, Hm, Wm),
-        size=(H, W), mode="bilinear", align_corners=False,
-    )
-    arr_gpu = (resized > 0.5).to(torch.uint8).reshape(N, K, H, W)
-    arr = arr_gpu.cpu()
-
-    per_frame_masks = [arr[f, :, :, :, None].contiguous() for f in range(N)]
+    per_frame_masks = []
     per_frame_bboxes = []
+    # One frame at a time: full-res float masks of a whole clip can take many GB of VRAM.
     for f in range(N):
-        derived = []
-        for k in range(K):
-            # Erosion + argmax bbox on GPU; CPU max_pool2d over N*K full-res masks is slow.
-            b = _bbox_from_mask(arr_gpu[f, k])
-            derived.append(b.cpu())
-        per_frame_bboxes.append(torch.stack(derived, dim=0))
+        unpacked = unpack_masks(packed[f].to(device))  # (K, Hm, Wm) bool
+        resized = F.interpolate(unpacked[:, None].float(), size=(H, W), mode="bilinear", align_corners=False)
+        masks = (resized[:, 0] > 0.5).to(torch.uint8)
+        # Erosion + argmax bbox on GPU; CPU max_pool2d over N*K full-res masks is slow.
+        per_frame_bboxes.append(torch.stack([_bbox_from_mask(m) for m in masks]).cpu())
+        per_frame_masks.append(masks.cpu()[..., None])
     return per_frame_bboxes, per_frame_masks
 
 
