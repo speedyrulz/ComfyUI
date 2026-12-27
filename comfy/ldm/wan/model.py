@@ -598,6 +598,9 @@ class WanModel(torch.nn.Module):
                 full_ref = self.ref_conv(full_ref).flatten(2).transpose(1, 2)
                 x = torch.concat((full_ref, x), dim=1)
                 img_offset = full_ref.shape[1]
+                if e0.shape[1] > 1:  # one timestep per latent frame, the reference takes that of the last one
+                    e = torch.cat((e[:, -1:], e), dim=1)
+                    e0 = torch.cat((e0[:, -1:], e0), dim=1)
 
         # In-context reference (Bernini)
         context_latents = kwargs.get("context_latents", None)

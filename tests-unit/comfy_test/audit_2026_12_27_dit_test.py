@@ -105,3 +105,19 @@ def test_wan_reference_latent_odd_size():
     # both are padded the same way
     pad = comfy.ldm.common_dit.pad_to_patch_size
     torch.testing.assert_close(out, model(pad(x, (1, 2, 2)), t, context, reference_latent=pad(ref, (2, 2)))[..., :5, :])
+
+
+def test_wan_reference_latent_with_timestep_per_frame():
+    model = wan22_fun()
+    seen = []
+    model.blocks[0].self_attn.register_forward_pre_hook(lambda module, args: seen.append(args[0]))
+    # zero weights leave only the timestep modulation of each token
+    model.patch_embedding.weight.data.zero_()
+    model.patch_embedding.bias.data.zero_()
+    model.ref_conv.weight.data.zero_()
+    model.ref_conv.bias.data.zero_()
+    model(rand(1, 48, 4, 4, 4), torch.tensor([[0.0, 700.0, 700.0, 700.0]]), rand(1, 6, 48, seed=1), reference_latent=rand(1, 48, 4, 4, seed=2))
+    reference, kept, *others = seen[0][0].split(4)
+    torch.testing.assert_close(reference, others[0])
+    assert (kept == kept[0]).all() and (kept[0] - others[0][0]).abs().max() > 1e-3
+    assert all(torch.equal(frame, others[0]) for frame in others)
