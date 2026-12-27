@@ -73,3 +73,11 @@ def test_ltxv_scheduler_stretch_matches_exact_sigmas(shape):
     complement = [(20 / (20 - i) - 1) / (1 + (20 / (20 - i) - 1) * math.exp(-shift)) for i in range(20)]
     expected = torch.tensor([1 - c / complement[-1] * 0.9 for c in complement] + [0.0])
     assert torch.allclose(sigmas, expected, atol=1e-5)
+
+
+def test_hunyuan_sr_start_image_mask_keeps_low_quality_latent():
+    latent = {"samples": torch.full((1, 32, 5, 4, 4), 0.25)}
+    out = nodes_hunyuan.HunyuanVideo15SuperResolution.execute(cond(), cond(), latent, 0.7, vae=MeanVAE(32, 16), start_image=torch.rand(1, 64, 64, 3)).args
+    concat = out[0][0][1]["concat_latent_image"]
+    assert concat[0, 32, :, 0, 0].tolist() == [1, 0, 0, 0, 0]
+    assert torch.equal(concat[:, 33:65], latent["samples"])
