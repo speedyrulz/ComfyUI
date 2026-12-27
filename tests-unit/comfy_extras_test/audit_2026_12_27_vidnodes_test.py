@@ -241,3 +241,14 @@ def test_continued_lora_starts_with_the_changes_in_the_file(algorithm, alpha):
     assert torch.equal(bias.bias, sd["m.diff_b"]) and bias.bias.requires_grad
     weight, _ = nodes_train._create_weight_adapter(norm, "n", sd, algorithm, torch.float32, 2)
     assert torch.equal(weight.bias, sd["n.diff"]) and weight.bias.requires_grad
+
+
+def test_offload_checkpoint_trains_layers_whose_input_needs_no_grad():
+    layer, x = torch.nn.Linear(4, 3), torch.randn(2, 4)
+    layer(x).square().sum().backward()
+    expected = [p.grad for p in layer.parameters()]
+    layer.zero_grad()
+    nodes_train.patch(layer, offloading=True)
+    layer(x).square().sum().backward()
+    assert all(torch.equal(p.grad, e) for p, e in zip(layer.parameters(), expected))
+    assert not x.requires_grad
