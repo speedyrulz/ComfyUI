@@ -803,7 +803,7 @@ class LTXVScheduler(io.ComfyNode):
         else:
             tokens = math.prod(latent["samples"].shape[2:])
 
-        sigmas = torch.linspace(1.0, 0.0, steps + 1)
+        timesteps = torch.linspace(1.0, 0.0, steps + 1)
 
         x1 = 1024
         x2 = 4096
@@ -813,16 +813,17 @@ class LTXVScheduler(io.ComfyNode):
 
         power = 1
         sigmas = torch.where(
-            sigmas != 0,
-            math.exp(sigma_shift) / (math.exp(sigma_shift) + (1 / sigmas - 1) ** power),
+            timesteps != 0,
+            math.exp(sigma_shift) / (math.exp(sigma_shift) + (1 / timesteps - 1) ** power),
             0,
         )
 
         # Stretch sigmas so that its final value matches the given terminal value.
         if stretch and steps > 1:
-            non_zero_mask = sigmas != 0
-            non_zero_sigmas = sigmas[non_zero_mask]
-            one_minus_z = 1.0 - non_zero_sigmas
+            non_zero_mask = timesteps != 0
+            # 1 - sigma times exp(sigma_shift), which cancels below. Subtracting from 1 loses all precision at large shifts
+            odds = (1 / timesteps[non_zero_mask] - 1) ** power
+            one_minus_z = odds / (1.0 + odds * math.exp(-sigma_shift))
             scale_factor = one_minus_z[-1] / (1.0 - terminal)
             stretched = 1.0 - (one_minus_z / scale_factor)
             sigmas[non_zero_mask] = stretched

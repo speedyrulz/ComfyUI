@@ -63,3 +63,13 @@ def test_humo_silence_has_the_frames_of_encoded_audio():
     shapes = [nodes_wan.WanHuMoImageToVideo.execute(cond(), cond(), MeanVAE(), 64, 48, 17, 1, audio_encoder_output=a).args[0][0][1]["audio_embed"].shape
               for a in (None, audio)]
     assert shapes[0] == shapes[1] == (1, 5, 8, 5, 1280)
+
+
+@pytest.mark.parametrize("shape", [(4, 8, 8), (13, 16, 24), (31, 34, 60), (16, 68, 120), (31, 68, 120)])
+def test_ltxv_scheduler_stretch_matches_exact_sigmas(shape):
+    latent = {"samples": torch.zeros(1, 1, 1, 1, 1).expand(1, 1, *shape)}
+    sigmas = nodes_lt.LTXVScheduler.execute(20, 2.05, 0.95, True, 0.1, latent).args[0]
+    shift = math.prod(shape) * (2.05 - 0.95) / 3072 + 0.95 - (2.05 - 0.95) / 3
+    complement = [(20 / (20 - i) - 1) / (1 + (20 / (20 - i) - 1) * math.exp(-shift)) for i in range(20)]
+    expected = torch.tensor([1 - c / complement[-1] * 0.9 for c in complement] + [0.0])
+    assert torch.allclose(sigmas, expected, atol=1e-5)
