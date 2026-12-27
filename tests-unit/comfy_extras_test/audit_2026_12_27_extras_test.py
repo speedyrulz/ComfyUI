@@ -57,3 +57,29 @@ def test_batch_latents_joins_masks_of_video_latents():
     b = {"samples": torch.zeros(1, 4, 3, 8, 8), "noise_mask": torch.ones(1, 1, 3, 8, 8)}
     mask = nodes_post_processing.batch_latents([a, b])["noise_mask"]
     assert mask.shape == (2, 1, 3, 8, 8) and mask[0].max() == 0 and mask[1].min() == 1
+
+
+def test_latent_concat_and_cut_follow_with_the_mask():
+    left, right = masked_latent(range(0, 4)), masked_latent(range(12, 16))
+    unmasked = {"samples": torch.zeros(1, 4, 8, 16)}
+    concat = nodes_latent.LatentConcat.execute
+    assert repainted_columns(concat(left, right, "x").args[0]) == [[*range(4), *range(28, 32)]]
+    assert repainted_columns(concat(left, right, "-x").args[0]) == [[*range(12, 20)]]
+    assert repainted_columns(concat(left, unmasked, "x").args[0]) == [[*range(4), *range(16, 32)]]
+    assert concat(left, right, "t").args[0]["noise_mask"] is left["noise_mask"]  # joins channels here
+    assert "noise_mask" not in concat(unmasked, unmasked, "x").args[0]
+    cut = nodes_latent.LatentCut.execute
+    assert repainted_columns(cut(left, "x", 2, 8).args[0]) == [[0, 1]]
+    assert repainted_columns(cut(left, "x", 8, 8).args[0]) == [[]]
+
+
+def test_latent_cut_to_batch_cuts_the_mask_and_drops_the_batch_index():
+    latent = {**masked_latent(range(0, 4)), "batch_index": [3]}
+    out = nodes_latent.LatentCutToBatch.execute(latent, "x", 8).args[0]
+    assert out["samples"].shape == (2, 4, 8, 8) and "batch_index" not in out
+    assert repainted_columns(out) == [[*range(4)], []]
+    s = torch.rand(1, 4, 8, 16)
+    out = nodes_latent.LatentCutToBatch.execute({"samples": s, "batch_index": [3]}, "x", 5).args[0]
+    assert torch.equal(out["samples"], torch.cat((s[..., :5], s[..., 5:10], s[..., 10:15])))
+    out = nodes_latent.LatentCutToBatch.execute({"samples": s, "batch_index": [3]}, "x", 99).args[0]
+    assert torch.equal(out["samples"], s) and out["batch_index"] == [3]

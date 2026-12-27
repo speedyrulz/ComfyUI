@@ -5,7 +5,6 @@ import nodes
 from typing_extensions import override
 from comfy_api.latest import ComfyExtension, io
 import logging
-import math
 
 def reshape_latent_to(target_shape, latent, repeat_batch=True):
     if latent.shape[1:] != target_shape[1:]:
@@ -166,10 +165,9 @@ class LatentConcat(io.ComfyNode):
         s2 = samples2["samples"]
         s2 = comfy.utils.repeat_to_batch_size(s2, s1.shape[0])
 
+        latents = (samples1, {**samples2, "samples": s2})
         if "-" in dim:
-            c = (s2, s1)
-        else:
-            c = (s1, s2)
+            latents = latents[::-1]
 
         if "x" in dim:
             dim = -1
@@ -178,7 +176,9 @@ class LatentConcat(io.ComfyNode):
         elif "t" in dim:
             dim = -3
 
-        samples_out["samples"] = torch.cat(c, dim=dim)
+        samples_out["samples"] = torch.cat([latent["samples"] for latent in latents], dim=dim)
+        if dim + s1.ndim > 1 and any("noise_mask" in latent for latent in latents):
+            samples_out["noise_mask"] = torch.cat([latent_noise_mask(latent) for latent in latents], dim=dim)
         return io.NodeOutput(samples_out)
 
 class LatentCut(io.ComfyNode):
@@ -220,6 +220,8 @@ class LatentCut(io.ComfyNode):
             amount = min(-index, amount)
 
         samples_out["samples"] = torch.narrow(s1, dim, index, amount)
+        if dim > 1 and "noise_mask" in samples:
+            samples_out["noise_mask"] = torch.narrow(latent_noise_mask(samples), dim, index, amount)
         return io.NodeOutput(samples_out)
 
 class LatentCutToBatch(io.ComfyNode):
@@ -255,13 +257,18 @@ class LatentCutToBatch(io.ComfyNode):
         if dim < 2:
             return io.NodeOutput(samples)
 
-        s = s1.movedim(dim, 1)
-        if s.shape[1] < slice_size:
-            slice_size = s.shape[1]
-        elif s.shape[1] % slice_size != 0:
-            s = s[:, :math.floor(s.shape[1] / slice_size) * slice_size]
-        new_shape = [-1, slice_size] + list(s.shape[2:])
-        samples_out["samples"] = s.reshape(new_shape).movedim(1, dim)
+        slice_size = min(slice_size, s1.shape[dim])
+
+        def cut(s):
+            s = s.movedim(dim, 1)
+            s = s[:, :s.shape[1] // slice_size * slice_size]
+            return s.reshape([-1, slice_size] + list(s.shape[2:])).movedim(1, dim)
+
+        samples_out["samples"] = cut(s1)
+        if "noise_mask" in samples:
+            samples_out["noise_mask"] = cut(latent_noise_mask(samples))
+        if samples_out["samples"].shape[0] != s1.shape[0]:
+            samples_out.pop("batch_index", None)
         return io.NodeOutput(samples_out)
 
 class LatentBatch(io.ComfyNode):
