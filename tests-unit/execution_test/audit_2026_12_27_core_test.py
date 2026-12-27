@@ -1,5 +1,7 @@
 import asyncio
+import base64
 import gc
+import json
 import os
 import subprocess
 import sys
@@ -19,6 +21,7 @@ import execution  # noqa: E402
 import main  # noqa: E402
 import nodes  # noqa: E402
 from comfy_api.latest import io, ui  # noqa: E402
+from comfy.text_encoders import bpe_tokenizer  # noqa: E402
 from comfy_execution.graph_utils import ExecutionBlocker  # noqa: E402
 
 
@@ -167,3 +170,19 @@ assert numpy.allclose(body._smoothing_kernel("savgol", 5), [-3 / 35, 12 / 35, 17
 assert not loaded, loaded
 """
     subprocess.run([sys.executable, "-c", code], check=True, cwd=os.path.dirname(main.__file__))
+
+
+def test_tekken_vocabulary_keeps_special_tokens_apart():
+    def encode(token):
+        return base64.b64encode(token).decode()
+
+    tokens = [b"a", b"b", b" ", b"\xc3", b"\xa9", b"ab", b" ab", b"\xc3\xa9", b"[BYTES]"]
+    tokenizer = bpe_tokenizer.from_tekken_json(json.dumps({
+        "config": {"default_vocab_size": 100, "default_num_special_tokens": 3},
+        "vocab": [{"rank": i, "token_bytes": encode(token)} for i, token in enumerate(tokens)],
+        "special_tokens": [{"rank": 0, "token_str": "<s>"}, {"rank": 1, "token_str": "ab"}, {"rank": 2, "token_bytes": encode(b"[BYTES]")}],
+    }))
+    assert tokenizer.get_vocab() == {
+        "<s>": 0, "ab": 8, "[BYTES]": 11, "a": 3, "b": 4, "\u0120": 5, "\u00c3": 6, "\u00a9": 7, "\u0120ab": 9, "\u00c3\u00a9": 10,
+    }
+    assert tokenizer("<s>b ab\u00e9[BYTES]")["input_ids"] == [0, 4, 5, 8, 10, 11]
