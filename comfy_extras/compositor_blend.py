@@ -322,8 +322,9 @@ def placed_bounds(
     hw = w / 2
     hh = h / 2
     corners = ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))
-    xs = [cx + dx * cos - dy * sin for dx, dy in corners]
-    ys = [cy + dx * sin + dy * cos for dx, dy in corners]
+    # rounded so that right angles do not grow the box by a pixel
+    xs = [round(cx + dx * cos - dy * sin, 6) for dx, dy in corners]
+    ys = [round(cy + dx * sin + dy * cos, 6) for dx, dy in corners]
     bx = math.floor(min(xs))
     by = math.floor(min(ys))
     bw = max(1, math.ceil(max(xs)) - bx)
