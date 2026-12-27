@@ -22,7 +22,7 @@ import comfy.context_windows
 import comfy.multigpu
 import comfy.utils
 from comfy.internal_logging import detail
-import scipy.stats
+import scipy
 import numpy
 
 

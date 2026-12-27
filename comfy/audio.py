@@ -28,7 +28,7 @@
 import math
 
 import numpy as np
-import scipy.signal
+import scipy
 import torch
 import torch.nn.functional as F
 

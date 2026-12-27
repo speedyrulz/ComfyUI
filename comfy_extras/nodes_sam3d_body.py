@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import torch
 from tqdm import tqdm
-from scipy.signal import savgol_coeffs
+import scipy
 
 import comfy.model_management
 import comfy.model_patcher
@@ -608,7 +608,7 @@ def _smoothing_kernel(method: str, window: int) -> np.ndarray:
         window += 1
     if method == "savgol":
         order = 3 if window >= 5 else min(window - 1, 1)
-        return savgol_coeffs(window, order).astype(np.float32)
+        return scipy.signal.savgol_coeffs(window, order).astype(np.float32)
     # gaussian (default)
     sigma = max(1.0, window / 5.0)
     x = np.arange(window) - (window - 1) / 2.0

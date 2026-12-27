@@ -14,7 +14,7 @@ aiohttp>=3.11.8
 yarl>=1.18.0
 pyyaml
 Pillow>=10.1.0
-scipy
+scipy>=1.9.0
 tqdm
 psutil
 alembic

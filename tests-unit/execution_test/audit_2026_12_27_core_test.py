@@ -1,5 +1,8 @@
 import asyncio
 import gc
+import os
+import subprocess
+import sys
 import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -148,3 +151,19 @@ def test_nodes_load_with_the_core_modules_out_of_the_collector(monkeypatch):
         gc.set_threshold(*threshold)
         gc.unfreeze()
         loop.close()
+
+
+def test_scipy_signal_and_stats_load_on_first_use():
+    code = """
+import sys
+sys.argv = ["x", "--cpu"]
+import comfy.options
+comfy.options.enable_args_parsing()
+import comfy.audio, comfy.samplers, comfy_extras.nodes_sam3d_body as body, comfy_extras.nodes_wandancer, numpy, torch
+loaded = {'scipy.signal', 'scipy.stats'} & set(sys.modules)
+sampling = type("Sampling", (), {"sigmas": torch.arange(1000.0)})
+assert comfy.samplers.beta_scheduler(sampling, 4).tolist() == [999.0, 823.0, 500.0, 176.0, 0.0]
+assert numpy.allclose(body._smoothing_kernel("savgol", 5), [-3 / 35, 12 / 35, 17 / 35, 12 / 35, -3 / 35])
+assert not loaded, loaded
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=os.path.dirname(main.__file__))

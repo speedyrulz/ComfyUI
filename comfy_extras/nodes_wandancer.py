@@ -10,10 +10,7 @@ import logging
 from typing_extensions import override
 from comfy_api.latest import ComfyExtension, io
 
-import scipy.signal
-import scipy.ndimage
-import scipy.fft
-import scipy.sparse
+import scipy
 
 # Audio Processing Functions - Derived from librosa (https://github.com/librosa/librosa)
 # Copyright (c) 2013--2023, librosa development team.
