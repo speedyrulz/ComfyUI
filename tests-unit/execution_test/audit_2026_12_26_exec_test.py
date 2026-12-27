@@ -1,3 +1,4 @@
+import functools
 import asyncio
 import hashlib
 import io
@@ -190,7 +191,9 @@ def test_worker_survives_an_executor_that_fails_itself(register):
     assert [history[prompt_id]["status"]["status_str"] for prompt_id in ("a", "b")] == ["error", "success"]
 
 
-def test_ctrl_c_still_stops_an_executor_on_the_main_thread(register):
+def test_ctrl_c_still_stops_an_executor_on_the_main_thread(register, request):
+    # A shell starts background jobs with SIGINT ignored, and Python then installs no handler.
+    request.addfinalizer(functools.partial(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler)))
     register("Interrupts", lambda self: signal.raise_signal(signal.SIGINT) or (1,), returns=("INT",))
     register("Out", lambda self, v: (), ["v"], output=True)
     with pytest.raises(KeyboardInterrupt):
