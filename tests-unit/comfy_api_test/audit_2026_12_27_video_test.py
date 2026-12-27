@@ -4,8 +4,9 @@ from fractions import Fraction
 import av
 import numpy as np
 import pytest
+import torch
 
-from comfy_api.latest._input_impl.video_types import VideoFromFile, VideoFromList
+from comfy_api.latest._input_impl.video_types import VideoFromComponents, VideoFromFile, VideoFromList
 from comfy_api.latest._util import VideoComponents, VideoContainer
 from comfy_extras.nodes_audio import load
 
@@ -189,3 +190,30 @@ def test_concatenated_clips_keep_their_own_rotation(tmp_path, rotations):
     expected = joined.get_components().images
     assert (expected[0] - expected[-1]).abs().mean() > 0.2
     assert (VideoFromFile(buffer).get_components().images - expected).abs().mean() < 0.05
+
+
+def tone(sample_rate):
+    t = torch.arange(sample_rate) / sample_rate
+    return {"waveform": (0.5 * torch.sin(2 * torch.pi * 440 * t))[None, None], "sample_rate": sample_rate}
+
+
+def assert_tone(path, sample_rate):
+    waveform, rate = load(path)
+    assert rate == sample_rate
+    middle = waveform[0, rate // 4:rate // 4 + rate // 2]
+    assert middle.abs().max() == pytest.approx(0.5, abs=0.05)
+    assert int(torch.fft.rfft(middle).abs().argmax()) == pytest.approx(220, abs=2)  # 440 Hz over half a second
+
+
+@pytest.mark.parametrize("sample_rate,saved_rate", [(192000, 96000), (50000, 64000), (44100, 44100)])
+def test_video_audio_is_resampled_to_a_rate_aac_supports(tmp_path, sample_rate, saved_rate):
+    images = torch.zeros(FPS, 64, 64, 3)
+    created = VideoFromComponents(VideoComponents(images=images, audio=tone(sample_rate), frame_rate=Fraction(FPS)))
+    source = make_clip(str(tmp_path / "source.mkv"), seconds=0.2, audio_codec="flac", sample_rate=sample_rate)
+    path = str(tmp_path / "saved.mp4")
+    created.save_to(path, format=VideoContainer.MP4)
+    assert_tone(path, saved_rate)
+    VideoFromList([created], complete_audio=tone(sample_rate)).save_to(path, format=VideoContainer.MP4)
+    assert_tone(path, saved_rate)
+    for video in (VideoFromFile(source), VideoFromList([VideoFromFile(source)])):
+        assert reencode(video).get_components().audio["sample_rate"] == saved_rate

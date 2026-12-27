@@ -40,6 +40,7 @@ WEBM_STREAM_CODECS = {
     "audio": {"opus", "vorbis"},
     "subtitle": {"webvtt"},
 }
+AAC_SAMPLE_RATES = (7350, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000)
 BT2020_NCL = 9
 BT709_NCL = 1
 HDR_COLOR_TRANSFERS = {
@@ -241,6 +242,10 @@ def frames_to_tensor(frames, store: "HostFrames | FrameChunks") -> torch.Tensor:
     if isinstance(store, HostFrames):
         return store.tensor() if store.count > 0 else torch.zeros(0, 0, 0, 3)
     return store.tensor() if len(store) else torch.zeros(0, 0, 0, 3)
+
+
+def aac_sample_rate(rate: int) -> int:
+    return next((supported for supported in AAC_SAMPLE_RATES if supported >= rate), AAC_SAMPLE_RATES[-1])
 
 
 def audio_delay_samples(audio_time: float, video_time: float, sample_rate: int) -> int:
@@ -1105,7 +1110,7 @@ class VideoFromFile(VideoInput):
                     logging.warning("Audio stream parameters could not be determined; ignoring audio.")
                     audio_stream = None
         if audio_stream is not None:
-            sample_rate = 48000 if output_format == VideoContainer.WEBM else audio_sample_rate or sample_rate
+            sample_rate = 48000 if output_format == VideoContainer.WEBM else aac_sample_rate(audio_sample_rate or sample_rate)
             audio_time_base = Fraction(1, sample_rate)
             layout = audio_layout or {1: "mono", 2: "stereo", 6: "5.1"}.get(channels, "stereo")
             resampler = av.audio.resampler.AudioResampler(format="fltp", layout=layout, rate=sample_rate)
@@ -1580,7 +1585,7 @@ class VideoFromComponents(VideoInput):
             audio_stream: Optional[av.AudioStream] = None
             if self.__components.audio:
                 source_audio_sample_rate = int(self.__components.audio['sample_rate'])
-                audio_sample_rate = 48000 if output_format == VideoContainer.WEBM else source_audio_sample_rate
+                audio_sample_rate = 48000 if output_format == VideoContainer.WEBM else aac_sample_rate(source_audio_sample_rate)
                 waveform = self.__components.audio['waveform']
                 waveform = waveform[0, :, :math.ceil((source_audio_sample_rate / frame_rate) * self.__components.images.shape[0])]
                 layout = {1: 'mono', 3: '3.0', 4: 'quad', 5: '5.0', 6: '5.1', 7: '6.1', 8: '7.1'}.get(waveform.shape[0], 'stereo')
@@ -1932,7 +1937,7 @@ class VideoFromList(VideoInput):
                         else:
                             source_rate = layout = None
                         if layout is not None:
-                            target_rate = 48000 if output_format == VideoContainer.WEBM else source_rate
+                            target_rate = 48000 if output_format == VideoContainer.WEBM else aac_sample_rate(source_rate)
                             audio_layout = layout
                             output_audio = output.add_stream(
                                 "libopus" if output_format == VideoContainer.WEBM else "aac",
