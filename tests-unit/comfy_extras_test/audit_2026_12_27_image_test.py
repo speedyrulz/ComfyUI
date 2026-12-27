@@ -60,3 +60,11 @@ def test_16_bit_gray_keeps_its_precision(load, tmp_path):
     values = np.linspace(0, 65535, 33 * 64).reshape(33, 64).astype(np.uint16)
     Image.fromarray(values).save(tmp_path / "x.png")
     np.testing.assert_allclose(load("x.png")[0][0, ..., 0].numpy(), values / 65535, atol=1e-6)
+
+
+@pytest.mark.parametrize("extension", ("webp", "avif"))
+def test_odd_width_keeps_its_last_column(load, tmp_path, extension):
+    pytest.importorskip("PIL._avif" if extension == "avif" else "PIL._webp")
+    Image.new("RGB", (301, 101), (200, 150, 100)).save(tmp_path / f"x.{extension}", quality=95)
+    image = load(f"x.{extension}")[0]
+    assert (image - torch.tensor([200, 150, 100]) / 255).abs().max() < 0.02

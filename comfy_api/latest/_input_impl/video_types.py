@@ -882,7 +882,9 @@ class VideoFromFile(VideoInput):
                                 g_src = g.add_buffer(width=frame.width, height=frame.height,
                                                      format=frame.format.name, time_base=video_stream.time_base)
                                 g_pad = g.add('pad', f'{pad_w}:{pad_h}:0:0')
-                                g_fill = g.add('fillborders', f'left=0:right={pad_w - frame.width}:top=0:bottom={pad_h - frame.height}:mode=smear')
+                                # pad drops the last columns of a width that is not a multiple of the chroma subsampling
+                                lost = frame.width % (4 // frame.format.chroma_width(4))
+                                g_fill = g.add('fillborders', f'left=0:right={pad_w - frame.width + lost}:top=0:bottom={pad_h - frame.height}:mode=smear')
                                 g_sink = g.add('buffersink')
                                 g_src.link_to(g_pad)
                                 g_pad.link_to(g_fill)
