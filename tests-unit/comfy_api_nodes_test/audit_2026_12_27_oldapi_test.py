@@ -13,7 +13,9 @@ if not torch.cuda.is_available():
 
 from comfy_api_nodes import (  # noqa: E402
     nodes_bfl,
+    nodes_kling,
 )
+from comfy_api_nodes.util import upload_helpers  # noqa: E402
 
 
 class Sent(Exception):
@@ -53,3 +55,27 @@ def test_flux_expand_scales_the_borders_with_the_image(monkeypatch, width, heigh
     sent = Image.open(BytesIO(base64.b64decode(request.image)))
     assert sent.width * sent.height <= 2048 * 2048 and sent.width == 2 * sent.height
     assert (request.left, request.right, request.top, request.bottom) == borders
+
+
+@pytest.fixture
+def uploads(monkeypatch):
+    """The content of every file a node uploads."""
+    files = []
+
+    async def upload(cls, file, *args, **kwargs):
+        files.append(file.getvalue())
+        return f"url{len(files)}"
+
+    for module in (upload_helpers,):
+        monkeypatch.setattr(module, "upload_file_to_comfyapi", upload, raising=False)
+    return files
+
+
+def test_kling_try_on_shows_why_the_request_was_rejected(monkeypatch, uploads):
+    async def reject(*args, response_model, **kwargs):
+        return response_model(code=1102, message="Account balance not enough", request_id="r")
+
+    monkeypatch.setattr(nodes_kling, "sync_op", reject)
+    image = torch.zeros(1, 64, 64, 3)
+    with pytest.raises(Exception, match="1102, Message: Account balance not enough"):
+        asyncio.run(nodes_kling.KlingTryOnNode.execute(image, image, True, 0))

@@ -2774,6 +2774,7 @@ class KlingTryOnNode(IO.ComfyNode):
                 settings=KlingTryOnSettings(keep_pose=keep_pose),
             ),
         )
+        validate_task_creation_response(response)
         final_response = await poll_op(
             cls,
             ApiEndpoint(path="/proxy/kling/solutions", query_params={"task_ids": response.data.task_id}),
