@@ -298,6 +298,7 @@ class PromptServer():
         self.prompt_queue = execution.PromptQueue(self)
         self.loop = loop
         self.messages = asyncio.Queue()
+        self.latest_progress_state = {} # (sid, prompt_id) -> newest progress_state that was not sent yet
         self.client_session:Optional[aiohttp.ClientSession] = None
         self.number = 0
 
@@ -1640,6 +1641,9 @@ class PromptServer():
                 # prompt may already have finished and dropped its metadata.
                 data = (data[0], {**self.workflow_metadata.get(data[1]["prompt_id"], {}), **data[1]})
 
+        if event == "progress_state":
+            self.latest_progress_state[sid, data.get("prompt_id")] = data
+
         self.loop.call_soon_threadsafe(
             self.messages.put_nowait, (event, data, sid))
 
@@ -1648,11 +1652,16 @@ class PromptServer():
 
     async def publish_loop(self):
         while True:
-            msg = await self.messages.get()
+            event, data, sid = await self.messages.get()
+            if event == "progress_state":
+                # Each one holds the state of all nodes: send the newest and skip the others that wait
+                data = self.latest_progress_state.pop((sid, data.get("prompt_id")), None)
+                if data is None:
+                    continue
             try:
-                await self.send(*msg)
+                await self.send(event, data, sid)
             except Exception:
-                logging.exception(f"Failed to send websocket message {msg[0]}")
+                logging.exception(f"Failed to send websocket message {event}")
 
     async def start(self, address, port, verbose=True, call_on_start=None):
         await self.start_multi_address([(address, port)], call_on_start=call_on_start)

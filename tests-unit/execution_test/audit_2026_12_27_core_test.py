@@ -20,9 +20,13 @@ if not torch.cuda.is_available():
 import execution  # noqa: E402
 import main  # noqa: E402
 import nodes  # noqa: E402
+import server  # noqa: E402
+from app.assets.manager import NoAssets  # noqa: E402
 from comfy_api.latest import io, ui  # noqa: E402
 from comfy.text_encoders import bpe_tokenizer, gemma4, gpt_oss, muse_glimmer  # noqa: E402
+from comfy_execution.graph import DynamicPrompt  # noqa: E402
 from comfy_execution.graph_utils import ExecutionBlocker  # noqa: E402
+from comfy_execution.progress import ProgressRegistry, WebUIProgressHandler  # noqa: E402
 
 
 def run(prompt):
@@ -33,9 +37,9 @@ def run(prompt):
         if not valid:
             return errors, None, []
         events = []
-        server = SimpleNamespace(client_id=None, last_node_id=None, sockets_metadata={},
-                                 send_sync=lambda event, data, sid=None: events.append((event, data)), queue_updated=lambda: None)
-        executor = execution.PromptExecutor(server, cache_type=execution.CacheType.NONE, cache_args={"ram": 0, "ram_inactive": 0})
+        fake_server = SimpleNamespace(client_id=None, last_node_id=None, sockets_metadata={},
+                                      send_sync=lambda event, data, sid=None: events.append((event, data)), queue_updated=lambda: None)
+        executor = execution.PromptExecutor(fake_server, cache_type=execution.CacheType.NONE, cache_args={"ram": 0, "ram_inactive": 0})
         return errors, await executor.execute_async(prompt, prompt_id, execute_outputs=outputs), events
     return asyncio.run(go())
 
@@ -197,3 +201,48 @@ def test_embedded_tokenizer_is_read_without_a_python_list(monkeypatch, tokenizer
     monkeypatch.setattr(torch.Tensor, "tolist", None)
     tokenizer = tokenizer_class.from_pretrained(torch.frombuffer(bytearray(data), dtype=torch.uint8))
     assert tokenizer("a\u732b")["input_ids"] == [0, 1]
+
+
+def test_waiting_progress_states_are_sent_once_with_the_newest_state():
+    async def go():
+        prompt_server = server.PromptServer(asyncio.get_running_loop(), NoAssets(args))
+        prompt_server.workflow_metadata = {"p1": {"workflow_id": "w"}}
+        sent = []
+
+        async def send(event, data, sid=None):
+            sent.append((event, data, sid))
+
+        prompt_server.send = send
+        registries = {}
+        for prompt_id in ("p1", "p2"):
+            registry = registries[prompt_id] = ProgressRegistry(prompt_id, DynamicPrompt({"1": {}, "2": {}}), "client")
+            handler = WebUIProgressHandler(prompt_server)
+            handler.set_registry(registry)
+            registry.register_handler(handler)
+
+        publish = asyncio.create_task(prompt_server.publish_loop())
+        registries["p1"].start_progress("1")
+        registries["p2"].start_progress("1")
+        registries["p1"].update_progress("1", 3, 20)
+        prompt_server.send_sync("executing", {"node": "2", "prompt_id": "p1"}, "client")
+        registries["p1"].finish_progress("1")
+        registries["p1"].start_progress("2")
+        await asyncio.sleep(0.05)
+        first, sent[:] = sent[:], []
+        registries["p1"].update_progress("2", 1, 2)
+        await asyncio.sleep(0.05)
+        publish.cancel()
+        return first, sent
+
+    def state(prompt_id, node_id, value, maximum, name):
+        return {"value": value, "max": maximum, "state": name, "node_id": node_id, "prompt_id": prompt_id,
+                "display_node_id": node_id, "parent_node_id": None, "real_node_id": node_id}
+
+    first, second = asyncio.run(go())
+    done = state("p1", "1", 20, 20, "finished")
+    assert first == [
+        ("progress_state", {"workflow_id": "w", "prompt_id": "p1", "nodes": {"1": done, "2": state("p1", "2", 0, 1, "running")}}, "client"),
+        ("progress_state", {"prompt_id": "p2", "nodes": {"1": state("p2", "1", 0, 1, "running")}}, "client"),
+        ("executing", {"workflow_id": "w", "node": "2", "prompt_id": "p1"}, "client"),
+    ]
+    assert second == [("progress_state", {"workflow_id": "w", "prompt_id": "p1", "nodes": {"1": done, "2": state("p1", "2", 1, 2, "running")}}, "client")]
