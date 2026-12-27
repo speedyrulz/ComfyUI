@@ -402,7 +402,7 @@ class _GptOssRawTokenizer:
 
     def __init__(self, tokenizer_json_bytes=None, **kwargs):
         if isinstance(tokenizer_json_bytes, torch.Tensor):
-            tokenizer_json_bytes = bytes(tokenizer_json_bytes.tolist())
+            tokenizer_json_bytes = tokenizer_json_bytes.cpu().numpy().tobytes()
         if tokenizer_json_bytes is None:
             raise ValueError(
                 "Lens tokenizer requires the ``tokenizer_json`` byte tensor in the "

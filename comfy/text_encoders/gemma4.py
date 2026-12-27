@@ -1592,7 +1592,7 @@ class _Gemma4Tokenizer:
     """Tokenizer using the tokenizers (Gemma4 doesn't come with sentencepiece model)"""
     def __init__(self, tokenizer_json_bytes=None, **kwargs):
         if isinstance(tokenizer_json_bytes, torch.Tensor):
-            tokenizer_json_bytes = bytes(tokenizer_json_bytes.tolist())
+            tokenizer_json_bytes = tokenizer_json_bytes.cpu().numpy().tobytes()
         self.tokenizer = tokenizer_from_json(tokenizer_json_bytes)
 
     @classmethod

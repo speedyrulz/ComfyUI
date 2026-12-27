@@ -21,7 +21,7 @@ import execution  # noqa: E402
 import main  # noqa: E402
 import nodes  # noqa: E402
 from comfy_api.latest import io, ui  # noqa: E402
-from comfy.text_encoders import bpe_tokenizer  # noqa: E402
+from comfy.text_encoders import bpe_tokenizer, gemma4, gpt_oss, muse_glimmer  # noqa: E402
 from comfy_execution.graph_utils import ExecutionBlocker  # noqa: E402
 
 
@@ -186,3 +186,14 @@ def test_tekken_vocabulary_keeps_special_tokens_apart():
         "<s>": 0, "ab": 8, "[BYTES]": 11, "a": 3, "b": 4, "\u0120": 5, "\u00c3": 6, "\u00a9": 7, "\u0120ab": 9, "\u00c3\u00a9": 10,
     }
     assert tokenizer("<s>b ab\u00e9[BYTES]")["input_ids"] == [0, 4, 5, 8, 10, 11]
+
+
+@pytest.mark.parametrize("tokenizer_class", [gemma4._Gemma4Tokenizer, gpt_oss._GptOssRawTokenizer, muse_glimmer._MuseTokenizer])
+def test_embedded_tokenizer_is_read_without_a_python_list(monkeypatch, tokenizer_class):
+    data = json.dumps({
+        "version": "1.0", "added_tokens": [], "normalizer": None, "pre_tokenizer": None, "post_processor": None, "decoder": None,
+        "model": {"type": "BPE", "vocab": {"a": 0, "\u732b": 1}, "merges": []},
+    }, ensure_ascii=False).encode()
+    monkeypatch.setattr(torch.Tensor, "tolist", None)
+    tokenizer = tokenizer_class.from_pretrained(torch.frombuffer(bytearray(data), dtype=torch.uint8))
+    assert tokenizer("a\u732b")["input_ids"] == [0, 1]
