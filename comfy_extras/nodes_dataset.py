@@ -219,7 +219,7 @@ class LoadImageDataSetFromFolderNode(io.ComfyNode):
         valid_extensions = [".png", ".jpg", ".jpeg", ".webp"]
         image_files = [
             f
-            for f in os.listdir(sub_input_dir)
+            for f in sorted(os.listdir(sub_input_dir))
             if any(f.lower().endswith(ext) for ext in valid_extensions)
         ]
         output_tensor = load_and_process_images(image_files, sub_input_dir)
@@ -265,7 +265,7 @@ class LoadImageTextDataSetFromFolderNode(io.ComfyNode):
         valid_extensions = [".png", ".jpg", ".jpeg", ".webp"]
 
         image_files = []
-        for item in os.listdir(sub_input_dir):
+        for item in sorted(os.listdir(sub_input_dir)):
             path = os.path.join(sub_input_dir, item)
             if any(item.lower().endswith(ext) for ext in valid_extensions):
                 image_files.append(path)
@@ -277,7 +277,7 @@ class LoadImageTextDataSetFromFolderNode(io.ComfyNode):
                 image_files.extend(
                     [
                         os.path.join(path, f)
-                        for f in os.listdir(path)
+                        for f in sorted(os.listdir(path))
                         if any(f.lower().endswith(ext) for ext in valid_extensions)
                     ]
                     * repeat

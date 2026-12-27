@@ -1,8 +1,10 @@
 import math
+import os
 from types import SimpleNamespace
 
 import pytest
 import torch
+from PIL import Image
 
 from comfy.cli_args import args as cli_args
 
@@ -11,6 +13,7 @@ if not torch.cuda.is_available():
 
 import comfy.model_management  # noqa: E402
 import comfy.sampler_helpers  # noqa: E402
+import folder_paths  # noqa: E402
 import nodes  # noqa: E402
 from comfy_extras import compositor_blend, nodes_compositing, nodes_dataset, nodes_post_processing, nodes_rebatch, nodes_upscale_model  # noqa: E402
 from comfy_extras import nodes_latent  # noqa: E402
@@ -142,3 +145,30 @@ def test_porter_duff_uses_a_single_input_for_every_frame():
         expected = composite(*(a.expand(4, *a.shape[1:]) for a in args), "SRC_OVER").args
         assert torch.equal(image, expected[0]) and torch.equal(alpha, expected[1])
     assert len(composite(video[:2], mask, video, masks, "SRC_OVER").args[0]) == 2
+
+
+@pytest.fixture
+def dataset(tmp_path, monkeypatch):
+    """Input folder 'set' with img0.png to img3.png and a kohya folder, listed in reverse order."""
+    monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(tmp_path))
+    monkeypatch.setattr(folder_paths, "get_output_directory", lambda: str(tmp_path / "out"))
+    folder = tmp_path / "set"
+    (folder / "2_cat").mkdir(parents=True)
+    for i in range(4):
+        Image.new("RGB", (8, 8), (i, 0, 0)).save(folder / f"img{i}.png")
+        Image.new("RGB", (8, 8), (i + 10, 0, 0)).save(folder / "2_cat" / f"{i}.png")
+        (folder / f"img{i}.txt").write_text(f"caption {i}")
+    listdir = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda path: sorted(listdir(path), reverse=True))
+    return folder
+
+
+def reds(images):
+    return [round(image[0, 0, 0, 0].item() * 255) for image in images]
+
+
+def test_folder_loaders_sort_the_files(dataset):
+    assert reds(nodes_dataset.LoadImageDataSetFromFolderNode.execute("set").args[0]) == [0, 1, 2, 3]
+    images, texts = nodes_dataset.LoadImageTextDataSetFromFolderNode.execute("set").args
+    assert reds(images) == [10, 11, 12, 13] * 2 + [0, 1, 2, 3]
+    assert texts == [""] * 8 + [f"caption {i}" for i in range(4)]
