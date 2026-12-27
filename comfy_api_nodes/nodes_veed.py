@@ -1,8 +1,11 @@
+import uuid
+from io import BytesIO
+
 import av
 from pydantic import BaseModel
 from typing_extensions import override
 
-from comfy_api.latest import IO, ComfyExtension, Input
+from comfy_api.latest import IO, ComfyExtension, Input, Types
 from comfy_api_nodes.apis.veed import (
     VEED_DUBBING_ACCENTS,
     VEED_DUBBING_LANGUAGES,
@@ -29,6 +32,7 @@ from comfy_api_nodes.util import (
     router_op,
     sync_op,
     upload_audio_to_comfyapi,
+    upload_file_to_comfyapi,
     upload_image_to_comfyapi,
     upload_video_to_comfyapi,
     validate_audio_duration,
@@ -55,6 +59,16 @@ DUBBING_PRO_LANGUAGES = sorted(
     [k for k in DUBBING_PRO_SOURCE_LANGUAGES if k not in ("English", "French", "Portuguese", "Spanish")]
     + list(VEED_DUBBING_ACCENTS)
 )
+
+
+async def _upload_video_with_audio(cls: type[IO.ComfyNode], video: Input.Video, purpose: str) -> str:
+    data = BytesIO()
+    video.save_to(data, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
+    data.seek(0)
+    with av.open(data) as container:
+        if not container.streams.audio:
+            raise ValueError(f"The video has no audio track to {purpose}.")
+    return await upload_file_to_comfyapi(cls, data, f"{uuid.uuid4()}.mp4", "video/mp4")
 
 
 async def _run_job(cls: type[IO.ComfyNode], route: str, request: BaseModel) -> VeedJob:
@@ -592,14 +606,11 @@ class VeedCleanVideoAudioNode(IO.ComfyNode):
     @classmethod
     async def execute(cls, video: Input.Video, strength: float, loudness: dict) -> IO.NodeOutput:
         validate_video_duration(video, max_duration=MAX_CLEAN_AUDIO_SECONDS)
-        with av.open(video.get_stream_source()) as container:
-            if not container.streams.audio:
-                raise ValueError("The video has no audio track to clean.")
         job = await _run_job(
             cls,
             "clean-audio-video",
             VeedCleanAudioVideoRequest(
-                video_url=await upload_video_to_comfyapi(cls, video),
+                video_url=await _upload_video_with_audio(cls, video, "clean"),
                 strength=strength,
                 normalize_loudness=loudness["loudness"] == "normalize",
                 target_lufs=loudness.get("target_lufs"),
@@ -675,15 +686,12 @@ class VeedDubbingNode(IO.ComfyNode):
     @classmethod
     async def execute(cls, model: dict) -> IO.NodeOutput:
         validate_video_duration(model["video"], max_duration=MAX_DUBBING_SECONDS)
-        with av.open(model["video"].get_stream_source()) as container:
-            if not container.streams.audio:
-                raise ValueError("The video has no audio track to dub.")
         source = model["source_language"]
         job = await _run_job(
             cls,
             "dubbing-pro" if model["model"] == "pro" else "dubbing",
             VeedDubbingRequest(
-                video_url=await upload_video_to_comfyapi(cls, model["video"]),
+                video_url=await _upload_video_with_audio(cls, model["video"], "dub"),
                 target_language={**VEED_DUBBING_LANGUAGES, **VEED_DUBBING_ACCENTS}[model["target_language"]],
                 source_language=None if source == "auto" else VEED_DUBBING_LANGUAGES[source],
             ),

@@ -7,6 +7,7 @@ from io import BytesIO
 from types import SimpleNamespace
 
 import aiohttp
+import av
 import pytest
 import torch
 from aiohttp import web
@@ -29,7 +30,9 @@ from comfy_api_nodes import (  # noqa: E402
     nodes_openrouter,
     nodes_sonilo,
     nodes_tripo,
+    nodes_veed,
     nodes_wan,
+    nodes_wavespeed,
 )
 from comfy_api_nodes.util import ApiEndpoint, client, upload_helpers  # noqa: E402
 from comfy_api_nodes.util.common_exceptions import ProcessingInterrupted  # noqa: E402
@@ -84,7 +87,7 @@ def uploads(monkeypatch):
         files.append(file.getvalue())
         return f"url{len(files)}"
 
-    for module in (upload_helpers, nodes_openrouter):
+    for module in (upload_helpers, nodes_openrouter, nodes_veed):
         monkeypatch.setattr(module, "upload_file_to_comfyapi", upload, raising=False)
     return files
 
@@ -259,3 +262,50 @@ def test_openrouter_measures_the_video_it_uploads(monkeypatch, uploads):
     with pytest.raises(ValueError, match="exceeds the"):
         asyncio.run(execute(video))
     assert len(uploads) == 1
+
+
+VEED_NODES = {
+    "clean": lambda video: nodes_veed.VeedCleanVideoAudioNode.execute(video, 1.0, {"loudness": "keep"}),
+    "dub": lambda video: nodes_veed.VeedDubbingNode.execute(
+        {"model": "standard", "video": video, "target_language": "English", "source_language": "auto"}
+    ),
+}
+
+
+def count_encodes(monkeypatch, video):
+    encodes = []
+    save_to = video.save_to
+    monkeypatch.setattr(video, "save_to", lambda *a, **k: encodes.append(1) or save_to(*a, **k))
+    return encodes
+
+
+@pytest.mark.parametrize("execute", VEED_NODES.values(), ids=VEED_NODES)
+def test_veed_encodes_a_generated_video_once(monkeypatch, uploads, execute):
+    video = InputImpl.VideoFromComponents(clip(4))
+    encodes = count_encodes(monkeypatch, video)
+    request = request_of(monkeypatch, nodes_veed, lambda: execute(video), op="sync_op")
+    assert request.video_url == "url1"
+    assert len(encodes) == 1
+    with av.open(BytesIO(uploads[0])) as container:
+        assert container.streams.video and container.streams.audio
+    with pytest.raises(ValueError, match="no audio track"):
+        asyncio.run(execute(InputImpl.VideoFromComponents(clip(4, audio=False))))
+    assert len(uploads) == 1
+
+
+def test_flashvsr_encodes_once_and_accepts_mkv(monkeypatch, uploads):
+    video = InputImpl.VideoFromComponents(clip())
+    encodes = count_encodes(monkeypatch, video)
+    execute = nodes_wavespeed.WavespeedFlashVSRNode.execute
+    request_of(monkeypatch, nodes_wavespeed, lambda: execute(video, "1080p"))
+    assert len(encodes) == 1
+
+    mkv = BytesIO()
+    with av.open(mkv, "w", format="matroska") as container:
+        stream = container.add_stream("libx264", rate=4)
+        stream.width = stream.height = 64
+        for _ in range(24):
+            container.mux(stream.encode(av.VideoFrame(64, 64, "yuv420p")))
+        container.mux(stream.encode())
+    assert request_of(monkeypatch, nodes_wavespeed, lambda: execute(InputImpl.VideoFromFile(mkv), "1080p")).video == "url2"
+    assert InputImpl.VideoFromFile(BytesIO(uploads[1])).get_container_format().startswith("mov,mp4")
