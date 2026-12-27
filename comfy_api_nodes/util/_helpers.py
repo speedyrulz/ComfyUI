@@ -309,11 +309,12 @@ async def await_with_interrupt(coro: Coroutine):
     """Await `coro`, checking for interruption every second (cancels it and raises ProcessingInterrupted)."""
     task = asyncio.create_task(coro)
     try:
-        while not task.done():
+        while True:
+            await asyncio.wait({task}, timeout=1.0)
+            if task.done():  # keep an answer that is already here: it can be the ID of a paid job to cancel
+                return task.result()
             if is_processing_interrupted():
                 raise ProcessingInterrupted("Task cancelled")
-            await asyncio.wait({task}, timeout=1.0)
-        return task.result()
     finally:
         if not task.done():
             task.cancel()

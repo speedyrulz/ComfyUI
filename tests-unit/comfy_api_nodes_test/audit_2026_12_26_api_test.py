@@ -115,6 +115,22 @@ def test_cancel_stops_the_download_of_a_json_answer(monkeypatch):
         with_server(monkeypatch, handler, lambda: client.sync_op_raw(NODE, client.ApiEndpoint("/image", "POST"), data={}))
 
 
+def test_cancel_while_a_job_is_submitted_still_cancels_the_provider_task(monkeypatch):
+    requests = []
+
+    async def handler(request):
+        requests.append((request.method, request.path))
+        if request.method == "POST":
+            await asyncio.sleep(0.2)  # after the first interrupt check of the request
+            mm.interrupt_current_processing()
+        return web.json_response({"request_id": "job", "status": "IN_PROGRESS"})
+
+    with pytest.raises(ProcessingInterrupted):
+        with_server(monkeypatch, handler, lambda: client.router_op_raw(NODE, "m", data={}))
+    assert requests[0] == ("POST", "/v2/models/m/requests")
+    assert requests[-1] == ("PUT", "/v2/models/m/requests/job/cancel")
+
+
 def short_video():
     data = BytesIO()
     InputImpl.VideoFromComponents(Types.VideoComponents(images=torch.zeros(2, 64, 64, 3), frame_rate=Fraction(24))).save_to(data)
