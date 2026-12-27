@@ -9,7 +9,7 @@ from typing import Literal
 import torch
 from typing_extensions import override
 
-from comfy_api.latest import IO, ComfyExtension, Input, Types
+from comfy_api.latest import IO, ComfyExtension, Input
 from comfy_api_nodes.apis.openrouter import (
     OpenRouterChatRequest,
     OpenRouterChatResponse,
@@ -41,6 +41,7 @@ from comfy_api_nodes.util import (
     validate_image_dimensions,
     validate_string,
     validate_video_duration,
+    video_to_bytesio,
 )
 
 
@@ -421,8 +422,7 @@ class OpenRouterLLMNode(IO.ComfyNode):
         for video in video_inputs:
             if spec.min_video_duration:
                 validate_video_duration(video, min_duration=spec.min_video_duration)
-            data = BytesIO()
-            video.save_to(data, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
+            data = video_to_bytesio(video)
             video_files.append(data)
             if spec.max_video_bytes:
                 video_size = get_fs_object_size(data)

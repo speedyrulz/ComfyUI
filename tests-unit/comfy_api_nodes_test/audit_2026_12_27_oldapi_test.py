@@ -329,6 +329,20 @@ def test_veed_encodes_a_generated_video_once(monkeypatch, uploads, execute):
     assert len(uploads) == 1
 
 
+@pytest.mark.parametrize("execute", [*VEED_NODES.values(), lambda video: nodes_openrouter.OpenRouterLLMNode.execute(
+    "p", {"model": "meta/muse-ember", "videos": {"video_1": video}}, 0)], ids=[*VEED_NODES, "openrouter"])
+def test_a_video_that_cannot_be_converted_gets_a_helpful_error(monkeypatch, uploads, execute):
+    video = InputImpl.VideoFromComponents(clip(8))
+
+    def save_to(*args, **kwargs):
+        raise av.error.InvalidDataError(1, "avcodec_send_packet()")
+
+    monkeypatch.setattr(video, "save_to", save_to)
+    with pytest.raises(ValueError, match="Could not convert the input video to MP4 for upload"):
+        asyncio.run(execute(video))
+    assert uploads == []
+
+
 def test_flashvsr_encodes_once_and_accepts_mkv(monkeypatch, uploads):
     video = InputImpl.VideoFromComponents(clip())
     encodes = count_encodes(monkeypatch, video)

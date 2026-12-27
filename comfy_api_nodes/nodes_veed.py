@@ -1,11 +1,10 @@
 import uuid
-from io import BytesIO
 
 import av
 from pydantic import BaseModel
 from typing_extensions import override
 
-from comfy_api.latest import IO, ComfyExtension, Input, Types
+from comfy_api.latest import IO, ComfyExtension, Input
 from comfy_api_nodes.apis.veed import (
     VEED_DUBBING_ACCENTS,
     VEED_DUBBING_LANGUAGES,
@@ -39,6 +38,7 @@ from comfy_api_nodes.util import (
     validate_image_aspect_ratio,
     validate_image_dimensions,
     validate_video_duration,
+    video_to_bytesio,
     video_to_images_and_mask,
 )
 
@@ -62,9 +62,7 @@ DUBBING_PRO_LANGUAGES = sorted(
 
 
 async def _upload_video_with_audio(cls: type[IO.ComfyNode], video: Input.Video, purpose: str) -> str:
-    data = BytesIO()
-    video.save_to(data, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
-    data.seek(0)
+    data = video_to_bytesio(video)
     with av.open(data) as container:
         if not container.streams.audio:
             raise ValueError(f"The video has no audio track to {purpose}.")

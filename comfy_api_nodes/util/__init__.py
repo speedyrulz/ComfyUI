@@ -50,6 +50,7 @@ from .upload_helpers import (
     upload_image_to_comfyapi,
     upload_images_to_comfyapi,
     upload_video_to_comfyapi,
+    video_to_bytesio,
 )
 from .validation_utils import (
     get_image_dimensions,
@@ -130,6 +131,7 @@ __all__ = [
     "validate_video_dimensions",
     "validate_video_duration",
     "validate_video_frame_count",
+    "video_to_bytesio",
     # Misc functions
     "get_fs_object_size",
     # Graph helpers
