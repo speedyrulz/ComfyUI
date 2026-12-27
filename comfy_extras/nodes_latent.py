@@ -15,6 +15,14 @@ def reshape_latent_to(target_shape, latent, repeat_batch=True):
     else:
         return latent
 
+def latent_noise_mask(latent):
+    """The noise mask of a latent at the size of its samples, as the sampler resizes it. All ones without a mask."""
+    samples = latent["samples"]
+    shape = (samples.shape[0], 1) + samples.shape[2:]
+    if "noise_mask" not in latent:
+        return torch.ones(shape, device=samples.device, dtype=samples.dtype)
+    return comfy.utils.reshape_mask(latent["noise_mask"].to(samples), shape)
+
 
 class LatentAdd(io.ComfyNode):
     @classmethod
@@ -276,15 +284,7 @@ class LatentBatch(io.ComfyNode):
 
     @classmethod
     def execute(cls, samples1, samples2) -> io.NodeOutput:
-        samples_out = samples1.copy()
-        s1 = samples1["samples"]
-        s2 = samples2["samples"]
-
-        s2 = reshape_latent_to(s1.shape, s2, repeat_batch=False)
-        s = torch.cat((s1, s2), dim=0)
-        samples_out["samples"] = s
-        samples_out["batch_index"] = samples1.get("batch_index", [x for x in range(0, s1.shape[0])]) + samples2.get("batch_index", [x for x in range(0, s2.shape[0])])
-        return io.NodeOutput(samples_out)
+        return io.NodeOutput(comfy_extras.nodes_post_processing.batch_latents([samples1, samples2]))
 
 class LatentBatchSeedBehavior(io.ComfyNode):
     @classmethod

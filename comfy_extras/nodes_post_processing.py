@@ -11,7 +11,7 @@ import kornia
 import comfy.utils
 import comfy.model_management
 from comfy.ldm.seedvr.color_fix import wavelet_reconstruction
-from comfy_extras.nodes_latent import reshape_latent_to
+from comfy_extras.nodes_latent import latent_noise_mask, reshape_latent_to
 import node_helpers
 from comfy_api.latest import ComfyExtension, io
 from nodes import MAX_RESOLUTION
@@ -599,6 +599,8 @@ def batch_latents(latents: list[dict[str, torch.Tensor]]) -> dict[str, torch.Ten
         # next, deal with batch_index
         samples_out["batch_index"].extend(latent.get("batch_index", [x for x in range(0, latent["samples"].shape[0])]))
     samples_out["samples"] = torch.cat(tensors, dim=0)
+    if any("noise_mask" in latent for latent in latents):
+        samples_out["noise_mask"] = torch.cat([reshape_latent_to((1, 1) + first_samples.shape[2:], latent_noise_mask(latent), repeat_batch=False) for latent in latents], dim=0)
     return samples_out
 
 class BatchImagesNode(io.ComfyNode):
