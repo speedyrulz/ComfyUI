@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import json
@@ -62,12 +63,20 @@ def secure_subfolder_path(base_dir, folder_name):
     return target
 
 
-def fingerprint_folder(folder):
-    """Changes when a file in folder or in one of its subfolders is added, removed or edited."""
+def get_input_subfolder(folder_name):
+    return secure_subfolder_path(folder_paths.get_input_directory(), folder_name)
+
+
+def fingerprint_folder(find_folder, name):
+    """Changes when a file in the folder or in one of its subfolders is added, removed or edited."""
+    if name is None:  # linked to another node, the name is not known yet
+        return None
     files = []
-    for entry in os.scandir(folder):
+    for entry in os.scandir(find_folder(name)):
         files.extend(os.scandir(entry.path) if entry.is_dir() else [entry])
-    return sorted((f.path, f.stat().st_mtime_ns, f.stat().st_size) for f in files if f.is_file())
+    files = sorted((f.path, f.stat().st_mtime_ns, f.stat().st_size) for f in files if f.is_file())
+    # hashed because the result is saved in the workflow metadata of images
+    return hashlib.sha256(repr(files).encode()).hexdigest()
 
 
 def list_dataset_folders():
@@ -228,7 +237,7 @@ class LoadImageDataSetFromFolderNode(io.ComfyNode):
 
     @classmethod
     def fingerprint_inputs(cls, folder):
-        return fingerprint_folder(secure_subfolder_path(folder_paths.get_input_directory(), folder))
+        return fingerprint_folder(get_input_subfolder, folder)
 
     @classmethod
     def execute(cls, folder):
@@ -276,7 +285,7 @@ class LoadImageTextDataSetFromFolderNode(io.ComfyNode):
 
     @classmethod
     def fingerprint_inputs(cls, folder):
-        return fingerprint_folder(secure_subfolder_path(folder_paths.get_input_directory(), folder))
+        return fingerprint_folder(get_input_subfolder, folder)
 
     @classmethod
     def execute(cls, folder):
@@ -351,7 +360,7 @@ class LoadVideoDataSetFromFolderNode(io.ComfyNode):
 
     @classmethod
     def fingerprint_inputs(cls, folder):
-        return fingerprint_folder(secure_subfolder_path(folder_paths.get_input_directory(), folder))
+        return fingerprint_folder(get_input_subfolder, folder)
 
     @classmethod
     def execute(cls, folder):
@@ -402,7 +411,7 @@ class LoadVideoTextDataSetFromFolderNode(io.ComfyNode):
 
     @classmethod
     def fingerprint_inputs(cls, folder):
-        return fingerprint_folder(secure_subfolder_path(folder_paths.get_input_directory(), folder))
+        return fingerprint_folder(get_input_subfolder, folder)
 
     @classmethod
     def execute(cls, folder):
@@ -2127,7 +2136,7 @@ class LoadTrainingDataset(io.ComfyNode):
 
     @classmethod
     def fingerprint_inputs(cls, folder_name):
-        return fingerprint_folder(get_dataset_dir(folder_name))
+        return fingerprint_folder(get_dataset_dir, folder_name)
 
     @classmethod
     def execute(cls, folder_name):

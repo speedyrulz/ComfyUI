@@ -212,6 +212,10 @@ def test_folder_loaders_notice_changed_files(dataset, node, monkeypatch):
     (dataset / "img1.png").unlink()
     seen.append(node.fingerprint_inputs("set"))
     assert all(a != b for a, b in zip(seen, seen[1:]))
+    # saved in the metadata of every image, so it must be short and name no files
+    assert all(isinstance(s, str) and len(s) == 64 for s in seen)
+    # None is what the executor passes for a linked folder, an error would run the node every time
+    assert node.fingerprint_inputs(None) is None
 
 
 @pytest.mark.parametrize("mode", ["overwrite", "increment"])
