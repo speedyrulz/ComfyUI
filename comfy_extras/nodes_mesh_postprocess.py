@@ -3226,8 +3226,6 @@ class UnwrapMesh(IO.ComfyNode):
             bar.update(1)
 
         out_mesh = _pack_uv_meshes(out_v, out_f, out_uv, out_c if out_c else None)
-        if mesh.texture is not None:
-            out_mesh.texture = mesh.texture
 
         if cls.hidden.unique_id:
             PromptServer.instance.send_progress_text(

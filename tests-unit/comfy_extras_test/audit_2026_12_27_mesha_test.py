@@ -67,3 +67,9 @@ def test_mesh_edit_that_changes_one_item_drops_the_uvs():
     mesh = textured_grid(batch=2)
     mesh.vertices[1, 1] = mesh.vertices[1, 0]
     assert pp.WeldVertices.execute(mesh, 1e-5, 0.0).result[0].uvs is None
+
+
+def test_unwrap_drops_the_texture_of_the_old_uvs(monkeypatch):
+    monkeypatch.setattr(pp.UnwrapMesh, "hidden", SimpleNamespace(unique_id=None), raising=False)
+    out = pp.UnwrapMesh.execute(textured_grid(), "adaptive", 64, 1, 0.0).result[0]
+    assert out.uvs is not None and out.texture is None
