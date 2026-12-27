@@ -1155,7 +1155,7 @@ class BuildPoseFile(io.ComfyNode):
                                                         options=["white", "rainbow_y"],
                                                         default="rainbow_y",
                                                         tooltip=(
-                                                            "Per-bone vertex colors (unlit material). "
+                                                            "Per-bone vertex colors. "
                                                             "'white' = none, 'rainbow_y' = head→toe jet."
                                                         ),
                                                     ),
@@ -1194,7 +1194,7 @@ class BuildPoseFile(io.ComfyNode):
                                             ],
                                             tooltip=(
                                                 "Bake per-vertex colors matching the Render node's shaders "
-                                                "(COLOR_0 + KHR_materials_unlit). 'default' = no colors."
+                                                "(COLOR_0, lit material). 'default' = no colors."
                                             ),
                                         ),
                                     ]),
@@ -1213,7 +1213,7 @@ class BuildPoseFile(io.ComfyNode):
                                                         options=["white", "rainbow_y"],
                                                         default="rainbow_y",
                                                         tooltip=(
-                                                            "Per-bone vertex colors (unlit material). "
+                                                            "Per-bone vertex colors. "
                                                             "'white' = none, 'rainbow_y' = head→toe jet."
                                                         ),
                                                     ),

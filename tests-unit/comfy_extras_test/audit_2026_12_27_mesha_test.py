@@ -16,9 +16,14 @@ import comfy_extras.nodes_gaussian_splat as splat  # noqa: E402
 import comfy_extras.nodes_mesh_postprocess as pp  # noqa: E402
 from comfy_api.latest import Types  # noqa: E402
 from comfy_extras import nodes_sam3d_body  # noqa: E402
+from comfy_extras.compositor_blend import linear_to_srgb  # noqa: E402
 from comfy_extras.mesh3d.fileio import gltf_read  # noqa: E402
 from comfy_extras.nodes_hunyuan3d import voxel_to_mesh_surfnet  # noqa: E402
 from comfy_extras.nodes_save_3d import mesh_item_to_glb_bytes  # noqa: E402
+from comfy_extras.sam3d_body.export.glb_openpose import build_glb_openpose  # noqa: E402
+from comfy_extras.sam3d_body.export.glb_shared import bake_vertex_colors  # noqa: E402
+from comfy_extras.sam3d_body.export.glb_skeletal import build_glb_skeletal  # noqa: E402
+from comfy_extras.sam3d_body.utils import jet_colormap  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -192,3 +197,32 @@ def test_body_render_takes_a_camera_list(xs, cameras, picks):
     images = render([camera(x) for x in cameras])
     assert not torch.equal(single[0], single[1])
     assert torch.equal(images, torch.stack([single[cam][frame] for frame, cam in picks]))
+
+
+def displayed_colors(glb):
+    """COLOR_0 of every primitive as a viewer shows it: glTF stores it linear, the screen is sRGB."""
+    gltf, bin_chunk = gltf_read.parse_container(glb)
+    buffers = gltf_read.load_buffers(gltf, bin_chunk, None)
+    return [linear_to_srgb(gltf_read.read_accessor(gltf, buffers, p["attributes"]["COLOR_0"])[0])
+            for mesh in gltf["meshes"] for p in mesh["primitives"]]
+
+
+def test_openpose_glb_shows_the_palette_colors():
+    shown = np.concatenate(displayed_colors(build_glb_openpose(pose_data([0.0]), shape="ellipsoid"))) * 255
+    assert np.abs(shown - [0, 85, 255]).max(1).min() < 0.5
+
+
+def test_skeletal_glb_shows_the_render_colors():
+    v = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], np.float32)
+    faces = np.array([[0, 1, 2], [0, 2, 3]], np.uint32)
+    joints = np.array([[0, 0, 0], [0, 1, 0], [0, 2, 0]], np.float32)
+    bind = np.concatenate([joints, np.tile(np.float32([0, 0, 0, 1, 1]), (3, 1))], 1)
+    weights = np.zeros((4, 8), np.float32)
+    weights[:, 0] = 1
+    data = {"frames": [[{"pred_global_rots": np.stack([np.eye(3)] * 3), "pred_joint_coords": joints, "pred_cam_t": np.zeros(3)}]],
+            "faces": faces, "image_size": (64, 64), "canonical_colors": {"positions": v},
+            "_skeleton_override": {"parents": [-1, 0, 1], "bind_global_m": bind, "rest_verts_m": v, "faces": faces,
+                                   "lbs_compact_joints": np.zeros((4, 8), np.uint16), "lbs_compact_weights": weights, "lbs_compact_max_inf": 1}}
+    body, bones = displayed_colors(build_glb_skeletal(data, shader="rainbow", bone_vis="octahedrons", bone_vis_color="rainbow_y"))
+    np.testing.assert_allclose(body, bake_vertex_colors(data["canonical_colors"], "rainbow", 0.0, 0.0, 0.0), atol=1e-4)
+    np.testing.assert_allclose(bones, np.broadcast_to(jet_colormap(np.float32([1.0])), bones.shape), atol=1e-4)
