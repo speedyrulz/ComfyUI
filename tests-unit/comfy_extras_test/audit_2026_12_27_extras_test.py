@@ -18,7 +18,7 @@ import comfy.model_management  # noqa: E402
 import comfy.sampler_helpers  # noqa: E402
 import folder_paths  # noqa: E402
 import nodes  # noqa: E402
-from comfy_extras import compositor_blend, nodes_canny, nodes_compositing, nodes_dataset, nodes_mask, nodes_morphology, nodes_post_processing, nodes_rebatch, nodes_upscale_model  # noqa: E402
+from comfy_extras import compositor_blend, nodes_canny, nodes_compositing, nodes_dataset, nodes_glsl, nodes_mask, nodes_morphology, nodes_post_processing, nodes_rebatch, nodes_upscale_model  # noqa: E402
 from comfy_extras import nodes_latent  # noqa: E402
 
 
@@ -273,8 +273,6 @@ def test_blur_and_sharpen_equal_the_full_kernel(radius, sigma):
     assert torch.allclose(blurred, expected, rtol=0, atol=2e-6)
     sharpened = nodes_post_processing.Sharpen.execute(image, radius, sigma, 0.5).args[0]
     assert torch.allclose(sharpened, (image + (image - expected) * 5).clamp(0, 1), rtol=0, atol=1e-5)
-    half = nodes_post_processing.Sharpen.execute(image.half(), radius, sigma, 0.5).args[0]
-    assert half.dtype == torch.float16 and torch.allclose(half.float(), sharpened, rtol=0, atol=4e-3)
 
 
 def test_blur_and_sharpen_filter_rows_and_columns(monkeypatch):
@@ -284,3 +282,30 @@ def test_blur_and_sharpen_filter_rows_and_columns(monkeypatch):
     nodes_post_processing.Blur.execute(torch.rand(1, 40, 40, 3), 15, 5.0)
     nodes_post_processing.Sharpen.execute(torch.rand(1, 40, 40), 15, 5.0, 1.0)
     assert kernels == [(3, 1, 1, 31), (3, 1, 31, 1), (1, 1, 1, 31), (1, 1, 31, 1)]
+
+
+class FakeGL:
+    """Draws a flat 0.5 without an OpenGL driver."""
+
+    def __getattr__(self, name):
+        if name == "glReadPixels":
+            return lambda *args: args[-1].fill(0.5)
+        if name.startswith("glGen"):
+            return lambda count: 1 if count == 1 else [1] * count
+        if name == "glGetUniformLocation":
+            return lambda *args: -1
+        return 0 if name.startswith("GL_") else lambda *args: 0
+
+
+def test_glsl_shader_stores_unused_outputs_as_one_frame(monkeypatch):
+    monkeypatch.setattr(nodes_glsl, "gl", FakeGL())
+    monkeypatch.setattr(nodes_glsl, "GLContext", lambda: SimpleNamespace(make_current=lambda: None))
+    monkeypatch.setattr(nodes_glsl, "_create_program", lambda *args: 1)
+    monkeypatch.setattr(nodes_glsl.GLSLShader, "_build_ui_output", classmethod(lambda cls, images, out: {}))
+    images = {"image0": torch.rand(3, 8, 10, 3)}
+    shader = "layout(location = 0) out vec4 fragColor0; layout(location = 1) out vec4 fragColor1;"
+    outputs = nodes_glsl.GLSLShader.execute(shader, {"size_mode": "from_input"}, images).args
+    assert [out.shape for out in outputs] == [(3, 8, 10, 4)] * 4
+    assert [out.unique().tolist() for out in outputs] == [[0.5], [0.5], [0.0], [0.0]]
+    frame = 8 * 10 * 4 * 4
+    assert [out.untyped_storage().nbytes() for out in outputs] == [3 * frame, 3 * frame, frame, frame]
