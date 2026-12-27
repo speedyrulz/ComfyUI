@@ -135,3 +135,40 @@ def test_ray_pose_homography_does_not_build_a_full_u(monkeypatch, points):
     assert max(shapes) <= 9
     torch.testing.assert_close(single, H, atol=2e-3, rtol=0)
     torch.testing.assert_close(batched[0], H, atol=2e-3, rtol=0)
+
+
+def reference_crease_split(vertices, faces, crease_angle):
+    """The plain per-face union-find that the array version replaced."""
+    tris = vertices[faces]
+    face_n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    unit = face_n / np.linalg.norm(face_n, axis=1, keepdims=True)
+    group = list(range(len(faces)))
+    edges = {}
+    for i, face in enumerate(faces.tolist()):
+        for k in range(3):
+            edges.setdefault(tuple(sorted((face[k], face[(k + 1) % 3]))), []).append(i)
+    for pair in edges.values():
+        if len(pair) == 2 and unit[pair[0]] @ unit[pair[1]] >= np.cos(np.radians(crease_angle)):
+            old, new = group[pair[0]], group[pair[1]]
+            group = [new if g == old else g for g in group]
+    index = {}
+    out_faces = [[index.setdefault((v, g), len(index)) for v in face] for face, g in zip(faces.tolist(), group)]
+    remap = np.array([v for v, _ in index])
+    normals = np.zeros((len(remap), 3))
+    for k in range(3):
+        np.add.at(normals, np.array(out_faces)[:, k], face_n)
+    return vertices[remap], np.array(out_faces), (normals / np.linalg.norm(normals, axis=1, keepdims=True)).astype(np.float32), remap
+
+
+@pytest.mark.parametrize("crease_angle", (0.0, 20.0, 45.0))
+def test_crease_split_matches_the_union_find(monkeypatch, crease_angle):
+    vertices, faces = sphere()
+    vertices += np.random.default_rng(0).normal(size=vertices.shape).astype(np.float32) * 0.04
+    faces = np.concatenate([faces[:-9], faces[:3]])  # open edges and edges with more than two faces
+    calls = []
+    components = nodes_mesh_postprocess.connected_components
+    monkeypatch.setattr(nodes_mesh_postprocess, "connected_components", lambda *args, **kwargs: calls.append(1) or components(*args, **kwargs))
+    out = nodes_mesh_postprocess._compute_vertex_face_normals(vertices, faces, crease_angle)
+    assert calls == [1]
+    for got, expected in zip(out, reference_crease_split(vertices, faces, crease_angle), strict=True):
+        np.testing.assert_array_equal(got, expected)

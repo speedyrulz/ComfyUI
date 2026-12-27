@@ -1076,44 +1076,27 @@ def _compute_vertex_face_normals(vertices_np, faces_np, crease_angle=None):
     face_unit = face_n / np.where(areas > 1e-12, areas, 1.0)
     cos_thresh = math.cos(math.radians(crease_angle))
 
-    # Union faces that share an edge whose dihedral angle is below the crease
+    # Join faces that share an edge whose dihedral angle is below the crease
     # threshold; each connected component becomes one smoothing group.
-    parent = list(range(M))
+    N = vertices_np.shape[0]
+    edges = np.sort(faces_i[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    key = edges[:, 0] * N + edges[:, 1]
+    order = np.argsort(key, kind="stable")
+    _, start, count = np.unique(key[order], return_index=True, return_counts=True)
+    start = start[count == 2]
+    fa, fb = order[start] // 3, order[start + 1] // 3
+    smooth = (face_unit[fa] * face_unit[fb]).sum(axis=1) >= cos_thresh
+    fa, fb = fa[smooth], fb[smooth]
+    _, group = connected_components(csr_matrix((np.ones(fa.shape[0], dtype=bool), (fa, fb)), shape=(M, M)), directed=False)
 
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    edge_faces = {}
-    for fi in range(M):
-        a, b, c = int(faces_i[fi, 0]), int(faces_i[fi, 1]), int(faces_i[fi, 2])
-        for u, v in ((a, b), (b, c), (c, a)):
-            edge_faces.setdefault((u, v) if u < v else (v, u), []).append(fi)
-    for fl in edge_faces.values():
-        if len(fl) == 2 and float(np.dot(face_unit[fl[0]], face_unit[fl[1]])) >= cos_thresh:
-            ra, rb = find(fl[0]), find(fl[1])
-            if ra != rb:
-                parent[ra] = rb
-
-    # Emit one output vertex per (original vertex, smoothing group) pair.
-    new_index = {}
-    remap = []
-    out_faces = np.empty((M, 3), dtype=np.int64)
-    for fi in range(M):
-        g = find(fi)
-        for k in range(3):
-            ov = int(faces_i[fi, k])
-            key = (ov, g)
-            ni = new_index.get(key)
-            if ni is None:
-                ni = len(remap)
-                new_index[key] = ni
-                remap.append(ov)
-            out_faces[fi, k] = ni
-
-    remap = np.asarray(remap, dtype=np.int64)
+    # Emit one output vertex per (original vertex, smoothing group) pair, numbered in order of first use.
+    corner = faces_i.reshape(-1)
+    _, first, inverse = np.unique(corner * M + np.repeat(group, 3), return_index=True, return_inverse=True)
+    order = np.argsort(first)
+    rank = np.empty_like(order)
+    rank[order] = np.arange(order.shape[0])
+    out_faces = rank[inverse].reshape(M, 3)
+    remap = corner[first[order]]
     normals = np.zeros((remap.shape[0], 3), dtype=np.float64)
     for k in range(3):
         np.add.at(normals, out_faces[:, k], face_n)
