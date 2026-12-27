@@ -6,10 +6,15 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.latent_formats  # noqa: E402
 import comfy.sd  # noqa: E402
 import comfy.taesd.taehv  # noqa: E402
 import comfy.taesd.taesd  # noqa: E402
+import comfy.utils  # noqa: E402
+import folder_paths  # noqa: E402
+import latent_preview  # noqa: E402
 import nodes  # noqa: E402
+from comfy.cli_args import LatentPreviewMethod  # noqa: E402
 
 CPU = torch.device("cpu")
 
@@ -60,3 +65,25 @@ def test_ltx2_tae_is_32x_in_space_and_8x_in_time():
     assert encoded.shape == (1, 128, 2, 3, 4)
     assert nodes.VAEEncodeTiled().encode(vae, torch.rand(9, 112, 144, 3), 64, 32)[0]["samples"].shape == encoded.shape
     assert vae.downscale_index_formula == (8, 32, 32)
+
+
+@pytest.mark.parametrize("latent_format, dtype", [
+    (comfy.latent_formats.HunyuanVideo, torch.float16),
+    (comfy.latent_formats.Wan21, torch.float32),
+    (comfy.latent_formats.Wan22, torch.float32),
+    (comfy.latent_formats.MiniMaxH3Video, torch.float32),
+])
+def test_video_preview_shows_what_vae_decode_shows(monkeypatch, latent_format, dtype):
+    latent_format = latent_format()
+    model = random_weights(comfy.taesd.taehv.TAEHV(latent_channels=latent_format.latent_channels)).to(dtype)
+    monkeypatch.setattr(cli_args, "preview_method", LatentPreviewMethod.TAESD)
+    monkeypatch.setattr(folder_paths, "get_filename_list", lambda folder: [latent_format.taesd_decoder_name + ".safetensors"])
+    monkeypatch.setattr(folder_paths, "get_full_path", lambda folder, name: name)
+    monkeypatch.setattr(comfy.utils, "load_torch_file", lambda path: model.state_dict())
+    previewer = latent_preview.get_previewer(CPU, latent_format)
+
+    x0 = torch.randn(1, latent_format.latent_channels, 1, 4, 4, generator=torch.Generator().manual_seed(0))
+    seen = []
+    monkeypatch.setattr(latent_preview, "preview_to_image", lambda image, do_scale: seen.append(image.clone()))
+    previewer.decode_latent_to_preview(x0)
+    assert torch.equal(seen[0], previewer.taesd.decode(latent_format.process_out(x0))[0, 0])

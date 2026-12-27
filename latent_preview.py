@@ -45,12 +45,15 @@ class TAESDPreviewerImpl(LatentPreviewer):
         return preview_to_image(x_sample)
 
 class TAEHVPreviewerImpl(TAESDPreviewerImpl):
-    def __init__(self, taesd, compile_preview=False):
+    def __init__(self, taesd, compile_preview=False, latent_format=None):
         super().__init__(taesd)
         self.compile_preview = compile_preview
+        self.latent_format = latent_format
 
     def decode_latent_to_preview(self, x0):
         samples = x0[:1, :, :1]
+        if self.latent_format is not None:
+            samples = self.latent_format.process_out(samples)
         if self.compile_preview and comfy.model_prefetch.malloc_graph_enabled(self.taesd.device):
             comfy.model_prefetch.malloc_graph_begin(self.taesd.device)
         x_sample = self.taesd.decode(samples)[0][0]
@@ -110,7 +113,7 @@ def get_previewer(device, latent_format):
                         logging.warning("Warning: {} is not a video tiny VAE ComfyUI can load, using latent2rgb previews instead.".format(taesd_decoder_path))
                     else:
                         taesd.first_stage_model.show_progress_bar = False
-                        previewer = TAEHVPreviewerImpl(taesd, compile_preview=latent_format.compile_preview)
+                        previewer = TAEHVPreviewerImpl(taesd, compile_preview=latent_format.compile_preview, latent_format=latent_format)
                 else:
                     taesd = TAESD(None, taesd_decoder_path, latent_channels=latent_format.latent_channels).to(device)
                     previewer = TAESDPreviewerImpl(taesd)
