@@ -25,6 +25,8 @@ import comfy.hooks  # noqa: E402
 import comfy.model_management  # noqa: E402
 import comfy.model_patcher  # noqa: E402
 import comfy.ops  # noqa: E402
+import comfy.sd  # noqa: E402
+import comfy.utils  # noqa: E402
 import execution  # noqa: E402
 import folder_paths  # noqa: E402
 import main  # noqa: E402
@@ -33,6 +35,7 @@ import server  # noqa: E402
 from app.assets.manager import NoAssets  # noqa: E402
 from comfy_api.latest import io, ui  # noqa: E402
 from comfy.text_encoders import bpe_tokenizer, gemma4, gpt_oss, muse_glimmer  # noqa: E402
+from comfy_extras.nodes_model_merging import VAESave  # noqa: E402
 from comfy_execution.graph import DynamicPrompt  # noqa: E402
 from comfy_execution.graph_utils import ExecutionBlocker  # noqa: E402
 from comfy_execution.progress import ProgressRegistry, WebUIProgressHandler  # noqa: E402
@@ -336,3 +339,17 @@ def test_saving_does_not_patch_loaded_weights_twice(monkeypatch, dynamic):
     saved = {k: v.to("cpu") for k, v in patcher.model_state_dict_for_saving().items()}
     assert torch.equal(saved["small.weight"], torch.full((4, 4), 3.0))
     assert torch.equal(saved["resized.weight"], torch.nn.functional.pad(torch.ones(4, 4), (0, 2)) + 2)
+
+
+def test_save_vae_keeps_the_metadata_the_vae_was_detected_with(monkeypatch, tmp_path):
+    monkeypatch.setattr(folder_paths, "get_output_directory", lambda: str(tmp_path))
+    config = {"params": {"embed_dim": 4, "ddconfig": {"double_z": True, "z_channels": 4, "resolution": 8, "in_channels": 3, "out_ch": 3, "ch": 32,
+                                                      "ch_mult": [1], "num_res_blocks": 1, "attn_resolutions": [], "dropout": 0.0}}}
+
+    def save(metadata):
+        vae = comfy.sd.VAE(sd={}, config=config, dtype=torch.float32, metadata=metadata)
+        VAESave().save(vae.clone(), str(len(list(tmp_path.iterdir()))), prompt={"new": 1})
+        return comfy.utils.load_torch_file(str(max(tmp_path.iterdir())), return_metadata=True)[1]
+
+    assert save({"config": "{}", "prompt": "old", "tae_latent_channels": 128}) == {"config": "{}", "prompt": '{"new": 1}'}
+    assert save(None) == {"prompt": '{"new": 1}'}

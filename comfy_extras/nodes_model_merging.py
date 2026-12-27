@@ -332,7 +332,7 @@ class VAESave:
         output_checkpoint = f"{filename}_{counter:05}_.safetensors"
         output_checkpoint = os.path.join(full_output_folder, output_checkpoint)
 
-        comfy.utils.save_torch_file(vae.get_sd(), output_checkpoint, metadata=metadata)
+        comfy.utils.save_torch_file(vae.get_sd(), output_checkpoint, metadata={**vae.detection_metadata, **metadata})
         return {}
 
 class ModelSave:

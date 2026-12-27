@@ -518,10 +518,12 @@ SEAMLESS_PAD = 18  # latent cells wrapped around each tiling edge
 
 class VAE:
     seamless_tiling = (False, False)  # (y, x) edges that wrap around
+    detection_metadata = {}  # file metadata the detection used, saved with the VAE
 
     def __init__(self, sd=None, device=None, config=None, dtype=None, metadata=None, no_init=False):
         if no_init:
             return
+        self.detection_metadata = {k: v for k, v in (metadata or {}).items() if k in ("config", "h3_t1_direct", "h3_t1_output_slice")}
         fast_disk = comfy.storage.state_dict_fast_disk(sd)
         is_seedvr2_vae = "decoder.up_blocks.2.upsamplers.0.upscale_conv.weight" in sd
         if not is_seedvr2_vae and 'decoder.up_blocks.0.resnets.0.norm1.weight' in sd.keys(): #diffusers format
@@ -1233,6 +1235,7 @@ class VAE:
 
     def clone(self):
         n = VAE(no_init=True)
+        n.detection_metadata = self.detection_metadata
         n.patcher = self.patcher.clone()
         n.first_stage_model = self.first_stage_model
         n.first_stage_model.current_patcher = n.patcher
