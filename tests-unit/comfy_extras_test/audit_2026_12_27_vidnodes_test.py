@@ -188,3 +188,16 @@ def test_sequential_context_windows_tell_the_model_which_window_runs():
     samples = torch.zeros(1, 16, 7, 4, 4)
     comfy.sample.sample(model, comfy.sample.prepare_noise(samples, 1), 2, 1.0, "euler", "simple", cond(1), cond(2), samples, disable_pbar=True, seed=1)
     assert seen == [(4, 0), (4, 3)] * 2
+
+
+@pytest.mark.parametrize("node, temporal", [(nodes_cosmos.CosmosImageToVideoLatent, 8), (nodes_cosmos.CosmosPredict2ImageToVideoLatent, 4)])
+@pytest.mark.parametrize("frames", [1, 9, 12, 40])
+def test_cosmos_end_clip_of_any_length(node, temporal, frames):
+    clip = torch.rand(frames, 32, 32, 3)
+    vae = MeanVAE(temporal=temporal)
+    out = node.execute(vae, 32, 32, 33, 1, end_image=clip).args[0]
+    count = (min(frames, 33) - 1) // temporal + 1
+    encoded = vae.encode(clip[:(count - 1) * temporal + 1])
+    assert out["samples"].shape[2] == 32 // temporal + 1
+    assert out["noise_mask"][0, 0, :, 0, 0].sum() == 32 // temporal + 1 - count
+    assert torch.allclose(out["samples"][:, :, -count:], encoded, atol=1e-5)

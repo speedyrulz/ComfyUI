@@ -35,7 +35,7 @@ def vae_encode_with_padding(vae, image, width, height, length, padding=0, tempor
     pixel_len = min(pixels.shape[0], length)
     padded_length = min(length, ((pixel_len - 1) // temporal_compression + padding) * temporal_compression + 1)
     padded_pixels = torch.ones((padded_length, height, width, 3)) * 0.5
-    padded_pixels[:pixel_len] = pixels[:pixel_len]
+    padded_pixels[:pixel_len] = pixels[:padded_length]
     latent_len = ((pixel_len - 1) // temporal_compression) + 1
     latent_temp = vae.encode(padded_pixels)
     return latent_temp[:, :, :latent_len]
