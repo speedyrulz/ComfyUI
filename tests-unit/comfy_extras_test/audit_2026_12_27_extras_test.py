@@ -10,7 +10,7 @@ if not torch.cuda.is_available():
 
 import comfy.sampler_helpers  # noqa: E402
 import nodes  # noqa: E402
-from comfy_extras import compositor_blend, nodes_dataset, nodes_post_processing  # noqa: E402
+from comfy_extras import compositor_blend, nodes_dataset, nodes_post_processing, nodes_rebatch  # noqa: E402
 from comfy_extras import nodes_latent  # noqa: E402
 
 
@@ -94,3 +94,25 @@ def test_crop_latent_crops_the_noise_mask():
     assert repainted_columns(crop(left, 64, 64, 64, 0)[0]) == [[]]
     video = {"samples": torch.zeros(1, 4, 3, 8, 16), "noise_mask": left["noise_mask"]}
     assert crop(video, 64, 64, 64, 0)[0]["noise_mask"].shape == (1, 1, 3, 8, 8)
+
+
+def test_rebatch_latents_keeps_the_other_keys():
+    empty = {"samples": torch.zeros(3, 4, 8, 8), "downscale_ratio_spacial": 8}
+    other = {"samples": torch.ones(1, 4, 8, 4), "type": "x"}
+    out = nodes_rebatch.LatentRebatch.execute([empty, other], [2]).args[0]
+    assert [set(o) for o in out] == [{"samples", "batch_index", "downscale_ratio_spacial"}] * 2 + [{"samples", "batch_index", "type"}]
+    assert [o["batch_index"] for o in out] == [[0, 1], [2], [3]]
+
+
+def test_rebatch_latents_takes_audio_and_video():
+    audio = {"samples": torch.rand(3, 64, 10), "type": "audio"}
+    out = nodes_rebatch.LatentRebatch.execute([audio], [2]).args[0]
+    assert torch.equal(torch.cat([o["samples"] for o in out]), audio["samples"])
+    assert all(o["type"] == "audio" and "noise_mask" not in o for o in out)
+
+    mask = torch.rand(1, 1, 3, 8, 8)
+    video = {"samples": torch.rand(2, 4, 3, 8, 8), "noise_mask": mask}
+    longer = {"samples": torch.rand(1, 4, 5, 8, 8)}
+    out = nodes_rebatch.LatentRebatch.execute([video, longer], [1]).args[0]
+    assert [o["samples"].shape[2] for o in out] == [3, 3, 5]
+    assert torch.equal(out[0]["noise_mask"], mask) and torch.equal(out[1]["noise_mask"], mask) and "noise_mask" not in out[2]

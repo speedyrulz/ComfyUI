@@ -1,6 +1,7 @@
 from typing_extensions import override
 import torch
 
+import comfy.utils
 from comfy_api.latest import ComfyExtension, io
 
 
@@ -26,7 +27,11 @@ class LatentRebatch(io.ComfyNode):
         '''prepare a batch out of the list of latents'''
         samples = latents[list_ind]['samples']
         shape = samples.shape
-        mask = latents[list_ind]['noise_mask'] if 'noise_mask' in latents[list_ind] else torch.ones((shape[0], 1, shape[2]*8, shape[3]*8), device='cpu')
+        if samples.ndim != 4: # audio and video
+            mask = latents[list_ind].get('noise_mask', torch.ones((1, 1) + shape[2:], device='cpu'))
+            mask = comfy.utils.reshape_mask(mask, (shape[0], 1) + shape[2:])
+        else:
+            mask = latents[list_ind]['noise_mask'] if 'noise_mask' in latents[list_ind] else torch.ones((shape[0], 1, shape[2]*8, shape[3]*8), device='cpu')
         if mask.shape[0] < samples.shape[0]:
             mask = mask.repeat((shape[0] - 1) // mask.shape[0] + 1, 1, 1, 1)[:shape[0]]
         if 'batch_index' in latents[list_ind]:
@@ -74,11 +79,13 @@ class LatentRebatch(io.ComfyNode):
             # set to current if current is None
             if current_batch[0] is None:
                 current_batch = next_batch
+                source = latents[i]
             # add previous to list if dimensions do not match
-            elif next_batch[0].shape[-1] != current_batch[0].shape[-1] or next_batch[0].shape[-2] != current_batch[0].shape[-2]:
+            elif next_batch[0].shape[2:] != current_batch[0].shape[2:]:
                 sliced, _ = cls.slice_batch(current_batch, 1, batch_size)
-                output_list.append({'samples': sliced[0][0], 'noise_mask': sliced[1][0], 'batch_index': sliced[2][0]})
+                output_list.append({**source, 'samples': sliced[0][0], 'noise_mask': sliced[1][0], 'batch_index': sliced[2][0]})
                 current_batch = next_batch
+                source = latents[i]
             # cat if everything checks out
             else:
                 if next_batch[1].shape[-2:] != current_batch[1].shape[-2:]:
@@ -91,14 +98,14 @@ class LatentRebatch(io.ComfyNode):
                 sliced, remainder = cls.slice_batch(current_batch, num, batch_size)
 
                 for i in range(num):
-                    output_list.append({'samples': sliced[0][i], 'noise_mask': sliced[1][i], 'batch_index': sliced[2][i]})
+                    output_list.append({**source, 'samples': sliced[0][i], 'noise_mask': sliced[1][i], 'batch_index': sliced[2][i]})
 
                 current_batch = remainder
 
         #add remainder
         if current_batch[0] is not None:
             sliced, _ = cls.slice_batch(current_batch, 1, batch_size)
-            output_list.append({'samples': sliced[0][0], 'noise_mask': sliced[1][0], 'batch_index': sliced[2][0]})
+            output_list.append({**source, 'samples': sliced[0][0], 'noise_mask': sliced[1][0], 'batch_index': sliced[2][0]})
 
         #get rid of empty masks
         for s in output_list:
