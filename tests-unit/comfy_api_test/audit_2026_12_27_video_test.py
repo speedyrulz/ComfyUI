@@ -146,6 +146,16 @@ def test_concatenated_clips_that_start_apart_stay_in_sync(tmp_path, video_start,
             assert sound == pytest.approx(picture, abs=0.06)
 
 
+def test_flv_clips_are_concatenated_with_their_sound(tmp_path):
+    path = make_clip(str(tmp_path / "clip.flv"))
+    buffer = io.BytesIO()
+    VideoFromList([VideoFromFile(path), VideoFromFile(path)]).save_to(buffer, format=VideoContainer.MP4)
+    components = VideoFromFile(buffer).get_components()
+    picture, sound = cues(components)
+    assert components.images.shape[0] == 6 * FPS
+    assert sound == pytest.approx(picture, abs=0.06)
+
+
 def test_sound_after_the_last_picture_is_not_moved_into_the_video(tmp_path):
     path = make_clip(str(tmp_path / "clip.mkv"), audio_start=2.0)
     assert reencode(VideoFromFile(path, duration=1.0)).get_components().audio is None

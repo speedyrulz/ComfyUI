@@ -2014,7 +2014,10 @@ class VideoFromList(VideoInput):
                     clip_start, video_offset = video_offset, video_end
                     if audio_stream is not None:
                         end_pts = round(float(video_offset) * output_audio.rate)
-                        container.seek(0, stream=audio_stream)
+                        try:
+                            container.seek(0, stream=audio_stream)
+                        except av.error.PermissionError:  # FLV has no index for its sound
+                            container.seek(0)
                         frames = itertools.chain.from_iterable(map(decode_audio, container.demux(audio_stream)))
                         first_frame = next(frames, None)
                         if first_frame is None:
