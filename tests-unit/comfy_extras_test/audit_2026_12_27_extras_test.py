@@ -1,4 +1,5 @@
 import math
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -8,9 +9,10 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.model_management  # noqa: E402
 import comfy.sampler_helpers  # noqa: E402
 import nodes  # noqa: E402
-from comfy_extras import compositor_blend, nodes_dataset, nodes_post_processing, nodes_rebatch  # noqa: E402
+from comfy_extras import compositor_blend, nodes_dataset, nodes_post_processing, nodes_rebatch, nodes_upscale_model  # noqa: E402
 from comfy_extras import nodes_latent  # noqa: E402
 
 
@@ -116,3 +118,16 @@ def test_rebatch_latents_takes_audio_and_video():
     out = nodes_rebatch.LatentRebatch.execute([video, longer], [1]).args[0]
     assert [o["samples"].shape[2] for o in out] == [3, 3, 5]
     assert torch.equal(out[0]["noise_mask"], mask) and torch.equal(out[1]["noise_mask"], mask) and "noise_mask" not in out[2]
+
+
+def test_upscale_with_model_does_not_copy_the_result(monkeypatch):
+    patcher = SimpleNamespace(load_device=torch.device("cpu"))
+    model = type("Model", (), {"scale": 2.0, "patcher": patcher, "__call__": lambda self, x: torch.nn.functional.interpolate(x, scale_factor=2) * 3 - 1})()
+    monkeypatch.setattr(comfy.model_management, "load_models_gpu", lambda *a, **k: None)
+    buffers = []
+    empty = torch.empty
+    monkeypatch.setattr(torch, "empty", lambda *a, **k: buffers.append(empty(*a, **k)) or buffers[-1])
+    image = torch.rand(2, 16, 24, 3)
+    out = nodes_upscale_model.ImageUpscaleWithModel.execute(model, image).args[0]
+    assert any(b.data_ptr() == out.data_ptr() for b in buffers)
+    assert torch.allclose(out, (image * 3 - 1).clamp(0, 1).repeat_interleave(2, 1).repeat_interleave(2, 2), atol=1e-5)
