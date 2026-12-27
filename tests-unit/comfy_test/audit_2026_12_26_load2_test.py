@@ -291,14 +291,15 @@ def test_checkpoint_loader_uses_metadata_of_diffusion_model_only_files(ltxv_file
     assert model.model.model_config.unet_config == comfy.sd.load_diffusion_model(path).model.model_config.unet_config
 
 
+@pytest.mark.parametrize("inplace_update", [False, True])
 @pytest.mark.parametrize("fmt", ["float8_e4m3fn", "int8_tensorwise", None])
-def test_patches_apply_to_quantized_embedding(fmt):
+def test_patches_apply_to_quantized_embedding(fmt, inplace_update):
     g = torch.Generator().manual_seed(0)
     weight, other = torch.randn(32, 16, generator=g) * 0.1, torch.randn(32, 16, generator=g) * 0.1
     model = torch.nn.Module()
     model.emb = comfy.ops.mixed_precision_ops({}, torch.float32).Embedding(32, 16)
     model.load_state_dict({"emb.weight": weight} if fmt is None else quantize_sd({"emb": weight}, fmt))
-    patcher = comfy.model_patcher.ModelPatcher(model, CPU, CPU)
+    patcher = comfy.model_patcher.ModelPatcher(model, CPU, CPU, weight_inplace_update=inplace_update)
     before = patcher.model.emb(torch.arange(32)).detach().clone()
 
     merged = patcher.clone()
