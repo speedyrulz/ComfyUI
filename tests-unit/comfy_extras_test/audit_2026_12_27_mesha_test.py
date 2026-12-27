@@ -14,6 +14,7 @@ if not torch.cuda.is_available():
 import comfy_extras.nodes_mesh_postprocess as pp  # noqa: E402
 from comfy_api.latest import Types  # noqa: E402
 from comfy_extras.mesh3d.fileio import gltf_read  # noqa: E402
+from comfy_extras.nodes_hunyuan3d import voxel_to_mesh_surfnet  # noqa: E402
 from comfy_extras.nodes_save_3d import mesh_item_to_glb_bytes  # noqa: E402
 
 
@@ -113,3 +114,19 @@ def test_baked_normal_map_points_right_and_up(axis, channel):
 def test_mesh_without_a_roughness_map_gives_a_rough_image():
     _, metallic, roughness, occlusion, _ = pp.MeshTextureToImage.execute(textured_grid()).result
     assert (metallic == 0).all() and (roughness == 1).all() and (occlusion == 1).all()
+
+
+def signed_ball(n):
+    """Positive inside; no value is exactly zero, so every surface edge has one well-defined crossing."""
+    x = torch.linspace(-1, 1, n)
+    return 0.71 - (x[:, None, None] ** 2 + x[None, :, None] ** 2 + x[None, None, :] ** 2).sqrt()
+
+
+def test_surface_net_does_not_loop_over_cells(monkeypatch):
+    calls = []
+    tensor = torch.tensor
+    monkeypatch.setattr(torch, "tensor", lambda *a, **k: calls.append(1) or tensor(*a, **k))
+    v, f = voxel_to_mesh_surfnet(signed_ball(12), threshold=0.0)
+    assert len(f) > 500 and len(calls) < 50
+    radius = (v - v.mean(0)).norm(dim=1)
+    torch.testing.assert_close(radius, torch.full((len(v),), 0.71 * 11 / 12), atol=0.03, rtol=0)
