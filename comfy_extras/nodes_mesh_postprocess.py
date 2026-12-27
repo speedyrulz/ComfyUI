@@ -1132,7 +1132,7 @@ def _compute_vertex_tangents(verts, faces, uvs, normals):
     denom = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]
     r = 1.0 / torch.where(denom.abs() < 1e-20, torch.full_like(denom, 1e-20), denom)
     tan = (d2[:, 1:2] * e1 - d1[:, 1:2] * e2) * r[:, None]          # [F,3]
-    bit = (d1[:, 0:1] * e2 - d2[:, 0:1] * e1) * r[:, None]
+    bit = (d2[:, 0:1] * e1 - d1[:, 0:1] * e2) * r[:, None]          # -dP/dv: glTF v runs down the image, +Y of a normal map up
     tacc = torch.zeros((N, 3), device=verts.device, dtype=verts.dtype)
     bacc = torch.zeros((N, 3), device=verts.device, dtype=verts.dtype)
     for idx in (i0, i1, i2):

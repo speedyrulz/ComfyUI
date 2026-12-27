@@ -89,3 +89,22 @@ def test_base_color_of_a_loaded_material_survives_saving(pbr):
     material = gltf_read.extract_material({"materials": [{"pbrMetallicRoughness": pbr}]}, [], None, 0, None)["material"]
     saved = glb_json(mesh_item_to_glb_bytes(Types.MESH(v[None], f[None], material=material), 0))
     assert saved["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] == pbr.get("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
+
+
+def test_tangent_frame_follows_the_gltf_convention():
+    # u to the right, v down, normal towards the viewer: the bitangent w * cross(N, T) has to point up the image
+    v, f, uv = quad_grid(1)
+    normals = torch.tensor([0.0, 0.0, 1.0]).expand_as(v)
+    torch.testing.assert_close(pp._compute_vertex_tangents(v, f, uv, normals), torch.tensor([1.0, 0.0, 0.0, 1.0]).expand(4, 4))
+    mirrored = pp._compute_vertex_tangents(v, f, uv * torch.tensor([-1.0, 1.0]) + torch.tensor([1.0, 0.0]), normals)
+    torch.testing.assert_close(mirrored, torch.tensor([-1.0, 0.0, 0.0, -1.0]).expand(4, 4))
+
+
+@pytest.mark.parametrize("axis, channel", [(0, 0), (1, 1)])
+def test_baked_normal_map_points_right_and_up(axis, channel):
+    v, f, uv = quad_grid(1)
+    hv, hf, _ = quad_grid(8, height=lambda *xy: -0.3 * (xy[axis] - 0.5))  # leans towards +X or +Y
+    image = pp.BakeNormalMapFromMesh.execute(Types.MESH(v[None], f[None], uvs=uv[None]), Types.MESH(hv[None], hf[None]), 32, 0.3, True).result[0]
+    expected = [0.5, 0.5, 0.979]
+    expected[channel] = 0.644
+    torch.testing.assert_close(image[0, 16, 16], torch.tensor(expected), atol=2e-3, rtol=0)
