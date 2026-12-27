@@ -6,7 +6,10 @@ import numpy as np
 import pytest
 import torch
 
+import folder_paths
 from comfy_api.latest._input_impl.video_types import VideoFromComponents, VideoFromFile, VideoFromList
+from comfy_api.latest._io import FolderType
+from comfy_api.latest._ui import AudioSaveHelper
 from comfy_api.latest._util import VideoComponents, VideoContainer
 from comfy_extras.nodes_audio import load
 
@@ -217,3 +220,10 @@ def test_video_audio_is_resampled_to_a_rate_aac_supports(tmp_path, sample_rate, 
     assert_tone(path, saved_rate)
     for video in (VideoFromFile(source), VideoFromList([VideoFromFile(source)])):
         assert reencode(video).get_components().audio["sample_rate"] == saved_rate
+
+
+@pytest.mark.parametrize("sample_rate,saved_rate", [(96000, 48000), (37800, 44100), (44100, 44100)])
+def test_mp3_audio_is_resampled_to_a_rate_mp3_supports(tmp_path, monkeypatch, sample_rate, saved_rate):
+    monkeypatch.setattr(folder_paths, "get_output_directory", lambda: str(tmp_path))
+    result, = AudioSaveHelper.save_audio(tone(sample_rate), "tone", FolderType.output, None, format="mp3")
+    assert_tone(str(tmp_path / result.filename), saved_rate)
