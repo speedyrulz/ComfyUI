@@ -312,3 +312,28 @@ def test_saving_and_decoding_a_video_can_be_cancelled(tmp_path, monkeypatch):
     with pytest.raises(Cancelled):
         video.save_to(str(tmp_path / "cancelled.mp4"))
     assert not (tmp_path / "cancelled.mp4").exists()
+
+
+@pytest.mark.parametrize("with_sound", [False, True])
+def test_mkv_with_b_frames_is_saved_with_its_first_frames(tmp_path, with_sound):
+    path = str(tmp_path / "b_frames.mkv")
+    with av.open(path, "w") as container:
+        video = container.add_stream("libx264", rate=25)
+        video.width = video.height = 64
+        video.pix_fmt = "yuv420p"
+        video.codec_context.gop_size = 25
+        audio = container.add_stream("aac", rate=48000, layout="mono") if with_sound else None
+        for i in range(75):
+            container.mux(video.encode(av.VideoFrame.from_ndarray(np.full((64, 64, 3), i * 3, np.uint8), format="rgb24")))
+            if audio:
+                frame = av.AudioFrame.from_ndarray(np.zeros((1, 1920), np.float32), format="fltp", layout="mono")
+                frame.sample_rate, frame.pts = 48000, i * 1920
+                container.mux(audio.encode(frame))
+        for stream in container.streams:
+            container.mux(stream.encode(None))
+    source = VideoFromFile(path).get_components()
+    for name in ("saved.mkv", "saved.mp4"):
+        saved = str(tmp_path / name)
+        VideoFromFile(path).save_to(saved)
+        images = VideoFromFile(saved).get_components().images
+        assert torch.equal(images, source.images) and len(images) == 75

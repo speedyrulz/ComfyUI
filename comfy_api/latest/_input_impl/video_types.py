@@ -513,6 +513,35 @@ def conformed_waveform(audio, sample_rate, channels):
     return torch.from_numpy(np.concatenate([part.to_ndarray() for part in resampled], axis=1)).unsqueeze(0)
 
 
+def with_decode_timestamps(packets):
+    """Fill in the decode timestamps that MKV files with B-frames lack on the first packets of a stream."""
+    pending = {}
+    for packet in packets:
+        leading = pending.get(packet.stream.index)
+        if packet.dts is None:
+            if packet.pts is not None:
+                pending.setdefault(packet.stream.index, []).append(packet)
+            continue
+        if leading:
+            dts = packet.dts
+            for earlier in reversed(leading):
+                dts -= earlier.duration or packet.duration or 1
+                earlier.dts = dts
+            yield from leading
+            leading.clear()
+        yield packet
+    for leading in pending.values():
+        if all(first.pts <= second.pts for first, second in zip(leading, leading[1:])):
+            for packet in leading:
+                packet.dts = packet.pts
+        else:
+            dts = 0
+            for packet in reversed(leading):
+                dts -= packet.duration or 1
+                packet.dts = dts
+        yield from leading
+
+
 class VideoFromFile(VideoInput):
     """
     Class representing video input from a file.
@@ -1067,8 +1096,8 @@ class VideoFromFile(VideoInput):
                         stream_map[stream] = out_stream
 
                 # Write packets to the new container
-                for packet in container.demux():
-                    if packet.stream in stream_map and packet.dts is not None:
+                for packet in with_decode_timestamps(container.demux()):
+                    if packet.stream in stream_map:
                         out_stream = stream_map[packet.stream]
                         hevc_filter = hevc_filters.get(packet.stream)
                         for out_packet in filter_hevc_packet(hevc_filter, packet) if hevc_filter else (packet,):
@@ -1860,32 +1889,6 @@ class VideoFromList(VideoInput):
             for frame in frames:
                 mux_audio_frames(audio_resampler.resample(frame), end_pts)
 
-        def video_packets(container, stream):
-            pending = []
-            for packet in container.demux(stream):
-                if packet.dts is None:
-                    if packet.pts is not None:
-                        pending.append(packet)
-                    continue
-                if pending:
-                    dts = packet.dts
-                    for leading in reversed(pending):
-                        dts -= leading.duration or packet.duration or 1
-                        leading.dts = dts
-                    yield from pending
-                    pending.clear()
-                yield packet
-            if pending:
-                if all(first.pts <= second.pts for first, second in zip(pending, pending[1:])):
-                    for packet in pending:
-                        packet.dts = packet.pts
-                else:
-                    dts = 0
-                    for packet in reversed(pending):
-                        dts -= packet.duration or 1
-                        packet.dts = dts
-                yield from pending
-
         def encoded_signature(container):
             video_stream = container.streams.video[0]
             audio_stream = None if self.complete_audio is not None else last_decodable_audio_stream(container)
@@ -2001,7 +2004,7 @@ class VideoFromList(VideoInput):
                     hevc_filter = isobmff_hevc_filter(output, video_stream, output_video)
                     video_end = video_offset
                     origin = None
-                    for packet in video_packets(container, video_stream):
+                    for packet in with_decode_timestamps(container.demux(video_stream)):
                         time_base = packet.time_base
                         if origin is None:
                             origin = Fraction(packet.pts if packet.pts is not None else packet.dts) * time_base
