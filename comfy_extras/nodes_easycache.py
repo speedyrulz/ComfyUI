@@ -60,7 +60,9 @@ def easycache_forward_wrapper(executor, *args, **kwargs):
                 input_change = (easycache.subsample(x, uuids, clone=False) - easycache.x_prev_subsampled).flatten().abs().mean()
             if easycache.has_output_prev_norm() and easycache.has_relative_transformation_rate():
                 approx_output_change_rate = (easycache.relative_transformation_rate * input_change) / easycache.output_prev_norm
-                easycache.cumulative_change_rate += approx_output_change_rate
+                # here and below, whatever outlives the model call is allocated outside the memory compiler's scope
+                with comfy.model_prefetch.pause_malloc_graph():
+                    easycache.cumulative_change_rate += approx_output_change_rate
                 if easycache.cumulative_change_rate < easycache.reuse_threshold and can_apply_cache_diff:
                     if easycache.verbose:
                         logging.info(f"EasyCache [verbose] - skipping step; cumulative_change_rate: {easycache.cumulative_change_rate}, reuse_threshold: {easycache.reuse_threshold}")
@@ -89,7 +91,8 @@ def easycache_forward_wrapper(executor, *args, **kwargs):
                 easycache.approx_output_change_rates.append(approx_output_change_rate.item())
                 logging.info(f"EasyCache [verbose] - approx_output_change_rate: {approx_output_change_rate}")
         if input_change is not None:
-            easycache.relative_transformation_rate = output_change / input_change
+            with comfy.model_prefetch.pause_malloc_graph():
+                easycache.relative_transformation_rate = output_change / input_change
         if easycache.verbose:
             logging.info(f"EasyCache [verbose] - output_change_rate: {output_change_rate}")
     # TODO: allow cache_diff to be offloaded
@@ -97,9 +100,10 @@ def easycache_forward_wrapper(executor, *args, **kwargs):
     if audio_output is not None:
         easycache.update_cache_diff(audio_output, ax, uuids, is_audio=True)
     if has_first_cond_uuid:
-        easycache.x_prev_subsampled = easycache.subsample(next_x_prev, uuids)
-        easycache.output_prev_subsampled = easycache.subsample(output, uuids)
-        easycache.output_prev_norm = output.flatten().abs().mean()
+        with comfy.model_prefetch.pause_malloc_graph():
+            easycache.x_prev_subsampled = easycache.subsample(next_x_prev, uuids)
+            easycache.output_prev_subsampled = easycache.subsample(output, uuids)
+            easycache.output_prev_norm = output.flatten().abs().mean()
         if easycache.verbose:
             logging.info(f"EasyCache [verbose] - x_prev_subsampled: {easycache.x_prev_subsampled.shape}")
     return full_output
@@ -316,7 +320,8 @@ class EasyCacheHolder:
         if self.first_cond_uuid in uuids and not is_audio:
             self.total_steps_skipped += 1
         cache_diffs = self.uuid_cache_diffs_audio if is_audio else self.uuid_cache_diffs
-        x = x.clone()
+        with comfy.model_prefetch.pause_malloc_graph():
+            x = x.clone()
         batch_offset = x.shape[0] // len(uuids)
         for i, uuid in enumerate(uuids):
             # slice out only what is relevant to this cond
@@ -360,7 +365,8 @@ class EasyCacheHolder:
                     slicing.append(slice(None))
                 skip_dim = False
             x = x[tuple(slicing)]
-        diff = output - x
+        with comfy.model_prefetch.pause_malloc_graph():
+            diff = output - x
         batch_offset = diff.shape[0] // len(uuids)
         for i, uuid in enumerate(uuids):
             cache_diffs[uuid] = diff[i*batch_offset:(i+1)*batch_offset, ...]

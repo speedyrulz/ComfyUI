@@ -456,7 +456,7 @@ class ControlLora(ControlNet):
         controlnet_config["operations"] = control_lora_ops
         controlnet_config["dtype"] = dtype
         self.control_model = comfy.cldm.cldm.ControlNet(**controlnet_config)
-        self.control_model.to(comfy.model_management.get_torch_device())
+        self.control_model.to(model.device)
         diffusion_model = model.diffusion_model
 
         for k in diffusion_model.state_dict():
@@ -469,11 +469,17 @@ class ControlLora(ControlNet):
         for k in self.control_weights:
             if (k not in {"lora_controlnet"}):
                 if (k.endswith(".up") or k.endswith(".down") or k.endswith(".weight") or k.endswith(".bias")) and ("__" not in k):
-                    comfy.utils.set_attr_param(self.control_model, k, self.control_weights[k].to(dtype).to(comfy.model_management.get_torch_device()))
+                    comfy.utils.set_attr_param(self.control_model, k, self.control_weights[k].to(dtype).to(model.device))
 
     def copy(self):
         c = ControlLora(self.control_weights, global_average_pooling=self.global_average_pooling)
         self.copy_to(c)
+        return c
+
+    def deepclone_multigpu(self, load_device, autoregister=False):
+        c = self.copy()  # pre_run builds the control model on the device of the model it gets
+        if autoregister:
+            self.multigpu_clones[load_device] = c
         return c
 
     def cleanup(self):

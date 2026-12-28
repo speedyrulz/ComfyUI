@@ -1,5 +1,9 @@
+import ctypes
+import os
+import sys
 from types import SimpleNamespace
 
+import comfy_aimdo.host_buffer
 import pytest
 import torch
 from tokenizers import Tokenizer
@@ -11,7 +15,9 @@ from comfy.cli_args import args as cli_args
 if not torch.cuda.is_available():
     cli_args.cpu = True
 
+import comfy.memory_management  # noqa: E402
 import comfy.model_management  # noqa: E402
+import comfy.model_patcher  # noqa: E402
 import comfy.model_state  # noqa: E402
 import comfy.ops  # noqa: E402
 import comfy.sd  # noqa: E402
@@ -81,6 +87,34 @@ def test_saved_chat_of_a_model_with_other_layers_is_refused(monkeypatch):
         _, state = _qwen35_turn(first, torch.randn(1, 5, 64), 3, False, comfy.model_state.ModelState())
         with pytest.raises(ValueError, match="layer caches"):
             _qwen35_turn(second, None, 3, False, state)
+
+
+@pytest.mark.skipif(os.name != "nt" and sys.platform != "linux", reason="anonymous files require Linux or Windows")
+def test_dynamic_vram_state_tolerates_an_optional_tensor(monkeypatch):
+    # dynamic VRAM keeps the state in a file; aimdo's file writes and the patcher that streams it to the GPU are replaced here
+    def write_host_to_file(file, offset, size, pointer):
+        file.seek(offset)
+        file.write(ctypes.string_at(pointer, size))
+    cpu = torch.device("cpu")
+    monkeypatch.setattr(comfy_aimdo.host_buffer, "write_host_to_file", write_host_to_file)
+    monkeypatch.setattr(comfy.memory_management, "aimdo_enabled", True)
+    monkeypatch.setattr(comfy.model_management, "is_device_cpu", lambda device: False)
+    monkeypatch.setattr(comfy.model_management, "load_models_gpu", lambda models, **kwargs: None)
+    monkeypatch.setattr(comfy.model_patcher, "ModelPatcherDynamic", lambda model, *devices, **kwargs: comfy.model_patcher.ModelPatcher(model, *devices))
+
+    def cache_model(names):
+        model = torch.nn.Module()
+        for name in names:
+            model.register_buffer(name, torch.empty(2, 3, device="meta"))
+        return model
+    saved = {"body": torch.arange(6.0).reshape(2, 3)}
+    draft = {"draft": torch.ones(2, 3)}
+    for tensors, names in (({**saved, **draft}, ["body"]), (saved, ["body", "draft"])):
+        model = comfy.model_state.ModelState(dict(tensors)).load(cache_model(names), cpu)
+        for name, value in model.state_dict().items():
+            restored = torch.empty(2, 3)
+            assert comfy.memory_management.read_tensor_file_slice_into(value, restored)
+            assert torch.equal(restored, tensors.get(name, torch.zeros(2, 3)))
 
 
 class _WordTokenizer:

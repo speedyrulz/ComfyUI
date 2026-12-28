@@ -2117,6 +2117,7 @@ class ModelPatcherDynamic(ModelPatcher):
                         model_dtype = getattr(m, param + "_comfy_model_dtype", None)
                         casted_weight = weight.to(dtype=model_dtype, device=device_to)
                         comfy.utils.set_attr_param(self.model, key, casted_weight)
+                        self.patch_weight_to_device(key, device_to=device_to)
                         self.model.model_loaded_weight_memory += casted_weight.numel() * casted_weight.element_size()
 
                 move_weight_functions(m, device_to)
@@ -2127,6 +2128,17 @@ class ModelPatcherDynamic(ModelPatcher):
                     unit = end_of_block
                     (unit[0] if isinstance(unit, (list, tuple)) else unit)._v_block = v_block
                     v_block = None
+
+            # Raw parameters of non leaf modules, _load_list() left them on the device
+            for key, weight in list(self.model.named_parameters()):
+                if key not in self.patches or key in self.backup:
+                    continue
+                module, _ = comfy.utils.resolve_attr(self.model, key)
+                if hasattr(module, "comfy_cast_weights") or (modules is not None and module not in modules):
+                    continue
+                self.backup[key] = collections.namedtuple('Dimension', ['weight', 'inplace_update'])(weight, False)
+                self.patch_weight_to_device(key, device_to=device_to)
+                self.model.model_loaded_weight_memory += weight.numel() * weight.element_size()
 
             for key, buf in self.model.named_buffers(recurse=True):
                 module, buf_name = comfy.utils.resolve_attr(self.model, key)
