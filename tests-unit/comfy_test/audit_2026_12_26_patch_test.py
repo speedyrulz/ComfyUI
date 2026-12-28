@@ -98,7 +98,9 @@ def flux():
     model = Flux(image_model="flux", in_channels=16, out_channels=16, patch_size=2, vec_in_dim=768, context_in_dim=4096, hidden_size=128, txt_ids_dims=[],
                  mlp_ratio=4.0, num_heads=1, depth=1, depth_single_blocks=1, axes_dim=[16, 56, 56], theta=10000, qkv_bias=True, guidance_embed=False,
                  operations=comfy.ops.disable_weight_init, dtype=torch.float32)
-    return comfy.sd.load_diffusion_model_state_dict(_random_sd(model), model_options={"dtype": torch.float32})
+    patcher = comfy.sd.load_diffusion_model_state_dict(_random_sd(model), model_options={"dtype": torch.float32})
+    patcher.load_device = CPU  # this fixture is set up before _cpu_only, so with a GPU it would be the GPU
+    return patcher
 
 
 def _run_flux(patcher, channels=16):
