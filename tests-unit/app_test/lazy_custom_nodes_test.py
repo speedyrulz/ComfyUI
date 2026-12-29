@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import os
 import sys
 import textwrap
 import threading
@@ -491,7 +492,14 @@ async def test_disabled_nodes_are_removed_from_deferred_packs(comfy_ui, caplog):
 
 
 @pytest.mark.asyncio
-async def test_a_shared_node_name_stays_with_one_pack(comfy_ui):
+@pytest.mark.parametrize("order, imported", [
+    (["first", "second"], ["second"]),
+    # "Shared" of "second" is replaced before its info is recorded, so "second" is never deferred
+    (["second", "first"], ["first", "second"]),
+])
+async def test_a_shared_node_name_stays_with_one_pack(comfy_ui, monkeypatch, order, imported):
+    listdir = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda path=".": sorted(listdir(path), key=order.index) if path == os.path.realpath(comfy_ui.custom_nodes) else listdir(path))
     comfy_ui.add("first", NODE.format(node="Shared").replace("NODE_CLASS_MAPPINGS = ", "shared = "),
                  node="FirstNode")
     code = (comfy_ui.custom_nodes / "first" / "__init__.py")
@@ -503,12 +511,12 @@ async def test_a_shared_node_name_stays_with_one_pack(comfy_ui):
     code.write_text(code.read_text() + 'NODE_CLASS_MAPPINGS["Shared"] = shared["Shared"]\n')
     await comfy_ui.record_and_restart()
 
-    # listdir decides which pack comes later and so provides the shared node: that one loads at startup
-    later = comfy_ui.imports()
-    assert len(later) == 1 and nodes.NODE_CLASS_MAPPINGS["Shared"].RELATIVE_PYTHON_MODULE == f"custom_nodes.{later[0]}"
+    # the pack that comes later provides the shared node and loads at startup
+    assert comfy_ui.imports() == imported
+    assert nodes.NODE_CLASS_MAPPINGS["Shared"].RELATIVE_PYTHON_MODULE == f"custom_nodes.{order[1]}"
     await comfy_ui.load("FirstNode", "SecondNode")
     assert {"FirstNode", "SecondNode"} <= set(nodes.NODE_CLASS_MAPPINGS.keys())
-    assert nodes.NODE_CLASS_MAPPINGS["Shared"].RELATIVE_PYTHON_MODULE == f"custom_nodes.{later[0]}"
+    assert nodes.NODE_CLASS_MAPPINGS["Shared"].RELATIVE_PYTHON_MODULE == f"custom_nodes.{order[1]}"
 
 
 @pytest.mark.asyncio
