@@ -259,7 +259,8 @@ def test_grow_mask_takes_half_precision():
 
 def test_canny_filters_one_frame_at_a_time(monkeypatch):
     video = torch.nn.functional.interpolate(torch.rand(3, 3, 6, 8, generator=torch.Generator().manual_seed(0)), size=(48, 64), mode="bilinear").movedim(1, -1)
-    edges = kornia.filters.canny(video.movedim(-1, 1), 0.1, 0.3)[1]
+    # one frame at a time here too: some CPUs round a batch differently, which can flip an edge pixel
+    edges = torch.cat([kornia.filters.canny(frame, 0.1, 0.3)[1] for frame in video.movedim(-1, 1).split(1)])
     batches = []
     canny = nodes_canny.canny
     monkeypatch.setattr(nodes_canny, "canny", lambda x, *args: batches.append(len(x)) or canny(x, *args))
