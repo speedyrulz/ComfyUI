@@ -270,7 +270,7 @@ def test_long_video_jobs_are_polled_for_four_hours(monkeypatch):
         asyncio.run(nodes_hitpaw.HitPawVideoEnhance.execute(
             {"model": next(iter(nodes_hitpaw.VIDEO_MODELS_MODELS_MAP)), "resolution": "original"}, video
         ))
-    assert limits == [1440, 720, 1440]
+    assert limits == [2880, 1440, 1440]
 
 
 def clip(frames=24, audio=True):

@@ -116,7 +116,8 @@ def _old_lanczos(samples, width, height):
 
 
 @pytest.mark.parametrize("channels", [3, 1])
-def test_lanczos_writes_frames_into_one_result(channels):
+def test_lanczos_writes_frames_into_one_result(channels, monkeypatch):
+    monkeypatch.setattr(comfy.utils, "hasattr", lambda *args: False, raising=False)  # take the Pillow path used before PyTorch 2.12
     samples = torch.rand(16, channels, 32, 32, generator=torch.Generator().manual_seed(2))
     expected = _old_lanczos(samples, 96, 96)
     with PeakTracker() as tracker:
