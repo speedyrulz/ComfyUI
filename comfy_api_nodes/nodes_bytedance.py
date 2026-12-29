@@ -116,7 +116,6 @@ from comfy_api_nodes.util import (
     validate_video_dimensions,
     validate_video_duration,
 )
-from comfy_api_nodes.util.common_exceptions import ProcessingInterrupted
 from server import PromptServer
 
 BYTEPLUS_IMAGE_ENDPOINT = "/proxy/byteplus/api/v3/images/generations"
@@ -1642,8 +1641,6 @@ class ByteDanceSeedreamLayerSeparationNodeV2(IO.ComfyNode):
                     # the layer math below needs the alpha channel, and ByteDance encodes
                     # alpha-less images as plain RGB (the base plate is one), so force RGBA
                     rgba = bytesio_to_image_tensor(await download_url_as_bytesio(str(item["url"])), mode="RGBA")[0]
-                except ProcessingInterrupted:
-                    raise
                 except Exception as exc:
                     raise RuntimeError(
                         f"Failed to download layer {i + 1} of {len(specs)} (name={item.get('name')!r}): {exc} "
