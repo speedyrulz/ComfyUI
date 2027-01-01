@@ -276,6 +276,7 @@ def test_morphology_equals_kornia(size):
     for operation, name in reference.items():
         expected = getattr(kornia.morphology, name)(image.movedim(-1, 1), torch.ones(size, size)).movedim(1, -1)
         assert torch.equal(nodes_morphology.Morphology.execute(image, operation, size).args[0], expected), operation
+        assert torch.equal(nodes_morphology.Morphology.execute(image[..., 0], operation, size).args[0], expected[..., 0]), operation
 
 
 @pytest.mark.parametrize("radius,sigma", [(1, 1.0), (4, 0.3), (12, 10.0)])
