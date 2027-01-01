@@ -431,14 +431,15 @@ def test_numbered_reference_inputs_reject_a_batch(uploads, execute):
     assert uploads == []
 
 
-@pytest.mark.parametrize("execute, limit", [
-    (lambda images: nodes_quiver.QuiverTextToSVGNode.execute("p", {"model": "arrow-2"}, 0, reference_images=images), 4),
-    (lambda images: nodes_quiver.QuiverTextToSVGNodeV2.execute({"model": "arrow-2.5", "prompt": "p", "reference_images": images}), 14),
-    (lambda images: nodes_quiver.QuiverIconsNode.execute("cat", "arrow-2.5", style_reference_images=images), 14),
+@pytest.mark.parametrize("execute, limit, op", [
+    (lambda images: nodes_quiver.QuiverTextToSVGNode.execute("p", {"model": "arrow-2"}, 0, reference_images=images), 4, "sync_op"),
+    (lambda images: nodes_quiver.QuiverTextToSVGNodeV2.execute({"model": "arrow-2.5", "prompt": "p", "reference_images": images}), 14, "sync_op"),
+    (lambda images: nodes_quiver.QuiverTextToSVGNodeV3.execute({"model": "arrow-2.5", "prompt": "p", "reference_images": images}), 14, "router_op"),
+    (lambda images: nodes_quiver.QuiverIconsNode.execute("cat", "arrow-2.5", style_reference_images=images), 14, "router_op"),
 ])
-def test_quiver_sends_every_image_of_a_reference_batch(monkeypatch, uploads, execute, limit):
+def test_quiver_sends_every_image_of_a_reference_batch(monkeypatch, uploads, execute, limit, op):
     images = {"ref_0": torch.zeros(1, 8, 8, 3), "ref_1": torch.ones(2, 8, 8, 3)}
-    request = request_of(monkeypatch, nodes_quiver, lambda: execute(images), op="sync_op")
+    request = request_of(monkeypatch, nodes_quiver, lambda: execute(images), op=op)
     references = request.style.references if hasattr(request, "style") else request.references
     assert [reference.url for reference in references] == ["url1", "url2", "url3"]
     assert [Image.open(BytesIO(file)).getpixel((0, 0))[0] for file in uploads] == [0, 255, 255]

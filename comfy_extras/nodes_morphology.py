@@ -3,6 +3,7 @@ import torch.nn.functional as F
 import comfy.model_management
 from typing_extensions import override
 from comfy_api.latest import ComfyExtension, io
+from comfy_extras.nodes_post_processing import is_image, init_image_mask_input, finalize_image_mask_input
 
 import kornia.color
 
@@ -30,13 +31,14 @@ def erode(image, size):
 class Morphology(io.ComfyNode):
     @classmethod
     def define_schema(cls):
+        template = io.MatchType.Template("input_type", [io.Image, io.Mask])
         return io.Schema(
             node_id="Morphology",
-            search_aliases=["erode", "dilate"],
-            display_name="Apply Morphology",
+            search_aliases=["erode", "dilate", "mask morphology"],
+            display_name="Apply Morphology to Image/Mask",
             category="image/filters",
             inputs=[
-                io.Image.Input("image"),
+                io.MatchType.Input("image", template=template, display_name="image or mask"),
                 io.Combo.Input(
                     "operation",
                     options=["erode", "dilate", "open", "close", "gradient", "bottom_hat", "top_hat"],
@@ -44,16 +46,17 @@ class Morphology(io.ComfyNode):
                 io.Int.Input("kernel_size", default=3, min=3, max=999, step=1),
             ],
             outputs=[
-                io.Image.Output(),
+                io.MatchType.Output(template=template, display_name="filtered"),
             ],
         )
 
     @classmethod
     def execute(cls, image, operation, kernel_size) -> io.NodeOutput:
         device = comfy.model_management.get_torch_device()
+        is_type_image = is_image(image)
         img_out = torch.empty(image.shape, device=comfy.model_management.intermediate_device())
         for i in range(image.shape[0]):
-            frame = image[i:i + 1].to(device=device, dtype=torch.float32).movedim(-1, 1)
+            frame = init_image_mask_input(image[i:i + 1], is_type_image).to(device=device, dtype=torch.float32)
             if operation == "erode":
                 output = erode(frame, kernel_size)
             elif operation == "dilate":
@@ -70,7 +73,7 @@ class Morphology(io.ComfyNode):
                 output = erode(dilate(frame, kernel_size), kernel_size) - frame
             else:
                 raise ValueError(f"Invalid operation {operation} for morphology. Must be one of 'erode', 'dilate', 'open', 'close', 'gradient', 'tophat', 'bottomhat'")
-            img_out[i:i + 1] = output.movedim(1, -1)
+            img_out[i:i + 1] = finalize_image_mask_input(output, is_type_image)
         return io.NodeOutput(img_out)
 
 
